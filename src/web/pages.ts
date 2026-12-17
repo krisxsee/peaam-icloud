@@ -288,7 +288,7 @@ const checkedFrom = (p: PickerInput): Set<string> => (p.grants.length || p.revok
 
 type PickerInput = { index: AccountIndex; tree: FolderNode[]; grants: Grant[]; revoked: boolean; building: boolean };
 
-const CHOOSE = "Choose what your AIs can see.";
+const CHOOSE = "Choose what AI can see.";
 const pickerHtml = (p: PickerInput) => `<div class="tree">${treeHtml(p.tree, checkedFrom(p))}</div>
 ${p.building ? `<div class="wait" id="folders-wait">${`<div class="ghost" aria-hidden="true">${FOLDER_CHECK}<i></i><i></i></div>`.repeat(2)}<p>Finding your folders. About a minute the first time.</p></div>` : ""}`;
 
