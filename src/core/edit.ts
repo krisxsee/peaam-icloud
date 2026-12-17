@@ -1,0 +1,248 @@
+import { z } from "zod";
+import type { ViewSize } from "../apple/codec/attachmentViewSize";
+import { labelOf } from "../apple/codec/uti";
+
+// Changes as file editing tools take them: old text from read becomes new text.
+const EditSchema = z.object({
+  old: z.string().optional(),
+  new: z.string(),
+  all: z.boolean().optional(),
+});
+export type Edit = z.infer<typeof EditSchema>;
+// One edit or a list: models send both.
+export const EditsSchema = z.preprocess((v) => (Array.isArray(v) ? v : v && typeof v === "object" ? [v] : v), z.array(EditSchema));
+
+export class EditRefused extends Error {}
+/** An old text the note does not hold. */
+export class Missing extends EditRefused {}
+/** A safety check failed on a write the agent sent correctly: a service fault, nothing changed. */
+export class Fault extends Error {}
+
+// A fence opens or closes a code block, inside quotes too.
+export const FENCE = /^(?:\s*>)*\s*(```|~~~)/;
+
+// Markdown line shapes: a table row, a table's separator row, a list item.
+export const ROW = /^\s*\|/;
+export const SEPARATOR = /^\s*\|\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+export const LIST_ITEM = /^\s*([-*+]|\d+[.)])\s/;
+
+// Embed markdown as read writes it and a write parses it: files, cards, Apple-only markers and drawings.
+// The size word may come quoted or bare: ![Photo](url "small") or ![Photo](url small).
+// "photo", "video" or "audio" takes that file from a web page; a size may follow it.
+export const MEDIA = ["photo", "video", "audio"] as const;
+export type Media = (typeof MEDIA)[number];
+const SIZE = `(?:\\s+"?((?:small|medium|large)|(?:photo|video|audio)(?:\\s+(?:small|medium|large))?)"?)?`;
+// A web address may hold brackets in pairs, as Wikipedia's do.
+const WEB_ADDRESS = `https?:\\/\\/(?:[^\\s()"]|\\([^\\s()"]*\\))+`;
+export const FILE_EMBED = `!\\[([^\\]\\n]*)\\]\\(attachment:([A-Za-z0-9-]+)${SIZE}\\)`;
+export const CARD_EMBED = `!\\[([^\\]\\n]*)\\]\\((${WEB_ADDRESS})${SIZE}\\)`;
+export const MARKER_EMBED = `<apple-embed\\b[^>]*>[^<]*<\\/apple-embed>`;
+export const DRAWING_EMBED = `!\\[[^\\]\\n]*\\]\\(drawing:(?<drawing>[0-9a-f]+)\\)`;
+export const DRAWING_LINE = new RegExp(`^${DRAWING_EMBED}$`);
+/** A drawing as one line of the note, with the agent's svg in hex. */
+export const drawingLine = (svg: string) => `![Drawing](drawing:${Buffer.from(svg).toString("hex")})`;
+// A name on one line without brackets, which would end it early.
+const label = (name: string) => name.replace(/[\[\]]/g, "").replace(/\s+/g, " ").trim();
+export const fileDisplay = (name: string, id: string, size?: ViewSize) => `![${label(name)}](attachment:${id}${size ? ` "${size}"` : ""})`;
+export const cardDisplay = (title: string, url: string, size: ViewSize) => `![${label(title)}](${url} "${size}")`;
+// Every card on its own line as read shows it: title, address, optional size.
+export const CARD_LINES = /(?<=^|\n)!\[(.*)\]\((\S+?)( "[a-z]+")?\)(?=\n|$)/g;
+export const withSize = (display: string, size: ViewSize) => display.replace(/(?: "(?:small|medium|large)")?\)$/, ` "${size}")`);
+/** An embed only Apple Notes can show: its type and id are in the marker, so a write puts it back. */
+export const formatEmbedMarker = (typeUti?: string, attachmentIdentifier?: string) =>
+  `<apple-embed type="${typeUti ?? "unknown"}"${attachmentIdentifier === undefined ? "" : ` id="${attachmentIdentifier}"`}>${labelOf(typeUti)}</apple-embed>`;
+export const markerType = (marker: string) => /\btype="([^"]*)"/.exec(marker)?.[1] ?? "unknown";
+/** The id an svg carries: the drawing it was read from. */
+export const svgId = (svg: string) => /^\s*<svg\b[^>]*?\sid\s*=\s*["']([^"']+)["']/i.exec(svg)?.[1];
+const unfenced = (text: string, fn: (line: string) => string) => {
+  let fenced = false;
+  return text.split("\n").map((line) => {
+    if (FENCE.test(line)) { fenced = !fenced; return line; }
+    return fenced ? line : fn(line);
+  }).join("\n");
+};
+const svgOf = (line: string) => { const hex = DRAWING_LINE.exec(line)?.groups?.drawing; return hex && Buffer.from(hex, "hex").toString(); };
+/** The note's lines as the agent reads them, each drawing as a file. */
+export const toMarkdown = (note: string) => unfenced(note, (line) => { const svg = svgOf(line); return svg ? fileDisplay("Drawing", svgId(svg) ?? "") : line; });
+/** The note's drawings as svg. */
+export const drawingsOf = (note: string) => { const out: string[] = []; unfenced(note, (line) => { const svg = svgOf(line); if (svg) out.push(svg); return line; }); return out; };
+/** The note with each drawing line as its svg, from the first of `copies` that has it. */
+export function withDrawings(note: string, copies: string[]): string {
+  const svgs = new Map(copies.toReversed().flatMap(drawingsOf).map((svg) => [svgId(svg), svg]));
+  return unfenced(note, (line) => { const svg = svgs.get(DRAWN_FILE.exec(line)?.[1]); return svg ? drawingLine(svg) : line; });
+}
+/** Text with each of `note`'s drawings as its svg, whether written as the note's line or as a file. */
+export function withSvgs(text: string, note: string): string {
+  const svgs = new Map(drawingsOf(note).map((svg) => [svgId(svg), svg]));
+  return unfenced(text, (line) => svgOf(line) ?? svgs.get(DRAWN_FILE.exec(line)?.[1]) ?? line);
+}
+const DRAWN_FILE = /^\s*!\[[^\]\n]*\]\(attachment:([A-Za-z0-9-]+)\)\s*$/;
+const SVG_END = /<\/svg>/gi;
+/**
+ * The agent's markdown as the note's lines: each <svg> on its own lines outside code becomes one drawing line. Svg code
+ * already in `note`, such as a logo's, stays code.
+ */
+export function fromMarkdown(markdown: string, note = ""): string {
+  if (!/<svg\b/i.test(markdown)) return markdown;
+  let out = "", done = 0, fenced = false, shut: RegExpExecArray | null | undefined;
+  for (let at = 0; at < markdown.length; ) {
+    const stop = markdown.indexOf("\n", at) + 1 || markdown.length, line = markdown.slice(at, stop);
+    const open = fenced ? null : /^[ \t]*<svg\b/i.exec(line);
+    if (FENCE.test(line)) fenced = !fenced;
+    else if (open) {
+      const from = at + open[0].length - 4;
+      // One search per closing tag keeps the scan linear however many svgs stay open.
+      if (shut === undefined || (shut && shut.index < from)) { SVG_END.lastIndex = from; shut = SVG_END.exec(markdown); }
+      if (!shut) break;
+      const to = shut.index + 6, rest = markdown.indexOf("\n", to) + 1 || markdown.length;
+      // Only whitespace may follow the closing tag on its line.
+      if (!markdown.slice(to, rest).trim() && !note.includes(markdown.slice(from, to))) {
+        out += markdown.slice(done, at) + drawingLine(markdown.slice(from, to));
+        done = to; at = rest;
+        continue;
+      }
+    }
+    at = stop;
+  }
+  return out + markdown.slice(done);
+}
+
+const CODE_SPAN = /(`[^`]*`)/;
+// Applies fn to the text outside inline code spans; code stays as written.
+const outsideCode = (s: string, fn: (text: string) => string) => s.split(CODE_SPAN).map((seg, n) => (n % 2 ? seg : fn(seg))).join("");
+
+// Old text matches ignoring escapes, drawn elements' ids, spacing, a link's or file's name and size, a note link's id and the italic mark; exact matches win.
+const SHORT_ID = / id="[0-9a-f]{8}"/y;
+const EMBED_AT = /!?\[[^\]\n]*\]\(((?:[^\s()]|\([^\s()]*\))+)(?:\s+"[^"\n]*")?\)/y;
+const LINK_ID = /\\?\|\s*note:[\w-]+\s*(?=\]\])/y;
+function normalized(s: string): { text: string; map: number[] } {
+  let text = ""; const map: number[] = [];
+  const push = (ch: string, at: number) => { text += ch; map.push(at); };
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!;
+    EMBED_AT.lastIndex = i;
+    const embed = ch === "!" || ch === "[" ? EMBED_AT.exec(s) : null;
+    if (embed) {
+      const at = i + embed[0].indexOf("](") + 2;
+      push("[", i); push("]", at - 2); push("(", at - 1);
+      for (let k = 0; k < embed[1]!.length; k++) push(embed[1]![k]!, at + k);
+      push(")", i + embed[0].length - 1);
+      i += embed[0].length - 1;
+      continue;
+    }
+    // The id the service gave a drawn element, missing from the agent's own copy.
+    SHORT_ID.lastIndex = i;
+    if (ch === " " && SHORT_ID.test(s)) { i = SHORT_ID.lastIndex - 1; continue; }
+    LINK_ID.lastIndex = i;
+    if ((ch === "|" || ch === "\\") && LINK_ID.test(s)) { i = LINK_ID.lastIndex - 1; continue; }
+    if (ch === "\\" && i + 1 < s.length && /[\\`*_{}\[\]()#+\-.!~|<>=&@:]/.test(s[i + 1]!)) continue;
+    if (ch === " " || ch === "\t") {
+      let j = i; while (j + 1 < s.length && (s[j + 1] === " " || s[j + 1] === "\t")) j++;
+      const next = s[j + 1], prev = text[text.length - 1];
+      if (next === undefined || next === "\n" || next === "|" || prev === "|" || prev === "\n" || prev === undefined) { i = j; continue; }
+      push(" ", i); i = j; continue;
+    }
+    if (ch === "-" && text[text.length - 1] === "-") {
+      const lineStart = s.lastIndexOf("\n", i) + 1;
+      const lineEnd = s.indexOf("\n", i);
+      const line = s.slice(lineStart, lineEnd === -1 ? s.length : lineEnd);
+      if (SEPARATOR.test(line)) continue;
+    }
+    push(ch === "_" ? "*" : ch, i);
+  }
+  map.push(s.length);
+  return { text, map };
+}
+
+type Range = { start: number; end: number };
+function ranges(haystack: string, needle: string): Range[] {
+  const out: Range[] = [];
+  for (let i = haystack.indexOf(needle); i !== -1; i = haystack.indexOf(needle, i + needle.length)) out.push({ start: i, end: i + needle.length });
+  if (out.length || !needle.trim()) return out;
+  const h = normalized(haystack), n = normalized(needle).text;
+  for (let i = n ? h.text.indexOf(n) : -1; i !== -1; i = h.text.indexOf(n, i + n.length)) out.push({ start: h.map[i]!, end: h.map[i + n.length - 1]! + 1 });
+  return out;
+}
+
+// The note's line most like the old text's first line, so a retry needs no read.
+function nearest(note: string, old: string): string | undefined {
+  const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]+/gu));
+  const want = words(old.split("\n").find((l) => l.trim()) ?? "");
+  let best: string | undefined, most = 0;
+  for (const line of note.split("\n")) {
+    const shared = [...words(line)].filter((w) => want.has(w)).length;
+    if (shared > most) [best, most] = [line, shared];
+  }
+  return best;
+}
+
+// Applies edits in order to the markdown as read shows it. Without old text, the new text goes after the last line, before the closing line breaks.
+export function applyEdits(markdown: string, edits: Edit[]): string {
+  let out = markdown;
+  for (const e of edits) {
+    if (!e.old) { out = out.replace(/\n*$/, (tail) => `\n${e.new.replace(/^\n/, "")}${tail}`); continue; }
+    const hits = ranges(out, e.old);
+    if (!hits.length) { const line = nearest(out, e.old); throw new Missing(`Not found: ${JSON.stringify(e.old.slice(0, 80))}.${line ? ` The closest line now reads: ${JSON.stringify(line.slice(0, 300))}.` : ""} Copy it from the note as read.`); }
+    if (hits.length > 1 && !e.all) throw new EditRefused(`${JSON.stringify(e.old.slice(0, 80))} occurs ${hits.length} times. Include more of its line, or set all.`);
+    for (const { start, end } of hits.reverse()) {
+      out = out.slice(0, start) + e.new + out.slice(end);
+    }
+  }
+  return out;
+}
+
+// A table block with every row as wide as the widest; an escaped pipe stays cell text.
+const cells = (l: string) => l.trim().replace(/\[\[[^\]\n]*\]\]/g, (link) => link.replace(/(?<!\\)\|/g, "\\|")).replace(/(?<!\\)\|\s*$/, "").replace(/^\|/, "").split(/(?<!\\)\|/);
+export function evenRows(table: string): string {
+  const rows = table.split("\n").map(cells);
+  const width = Math.max(...rows.map((c) => c.length));
+  return rows.map((c, k) => `|${[...c, ...Array(width - c.length).fill(k === 1 && c.every((x) => /^\s*:?-+:?\s*$/.test(x)) ? " - " : " ")].join("|")}|`).join("\n");
+}
+
+// Tidies the agent's markdown: files and cards get their own lines, code stays.
+const CARD_PATTERN = new RegExp(`!\\[[^\\]]*\\]\\((?:attachment:[a-zA-Z0-9-]+|${WEB_ADDRESS})(?:${SIZE}|\\s+"[^"]*")\\)|${MARKER_EMBED}`, "g");
+export function normalize(markdown: string, keep: ReadonlySet<string> = new Set()): string {
+  const lines: string[] = [];
+  const code: boolean[] = [];
+  const push = (isCode: boolean, ...add: string[]) => { for (const l of add) { lines.push(l); code.push(isCode); } };
+  let fenced = false;
+  // A table cell holds no file: files in a row go below the table.
+  const held: string[] = [];
+  const isRowLine = (l: string) => /^(?:\s*>)*\s*\|/.test(l);
+  for (let raw of markdown.split("\n")) {
+    if (held.length && (fenced || !isRowLine(raw))) push(false, ...held.splice(0));
+    // An escaped fence, \`\`\`, is still a fence: nobody means those backslashes as text.
+    raw = raw.replace(/^((?:\s*>)*\s*)\\`\\`\\`(\S*\s*)$/, "$1```$2");
+    if (FENCE.test(raw)) {
+      // Notes code has no language: one on the opening fence becomes the block's first line.
+      const lang = fenced || keep.has(raw) ? null : /^((?:\s*>)*\s*)(```|~~~)\s*(\S.*?)\s*$/.exec(raw);
+      fenced = !fenced;
+      if (lang) push(true, lang[1]! + lang[2]!, lang[1]! + lang[3]!);
+      else push(true, raw);
+      continue;
+    }
+    // Code and lines already in the note stay as they are.
+    if (fenced || keep.has(raw)) { push(fenced, raw); continue; }
+    const last = lines.length - 1;
+    if (/^\s*\|\s*$/.test(raw) && ROW.test(lines[last] ?? "") && !code[last]) { lines[last] = lines[last]!.replace(/\s*\|?\s*$/, " |"); continue; }
+    const prefix = raw.match(/^(?:>\s*)*/)?.[0] ?? "";
+    // A stray ! before a checkbox, note link or bracket is removed; a file written without its ! stays a file.
+    let body = raw.slice(prefix.length).replace(/^(\s*(?:[-*+]|\d+[.)])\s+)!(\[[ xX]\])/, "$1$2");
+    body = outsideCode(body, (t) => t.replace(/!+(?=!\[)/g, "").replace(/(?<!!)\[([^\]]*)\]\(attachment:/g, "![$1](attachment:").replace(/!\[!?\[/g, "[[").replace(/!\[([^\]]*)\](?!\()/g, "[$1]"));
+    const cards: string[] = [];
+    const rest = outsideCode(body, (t) => t.replace(CARD_PATTERN, (card) => { cards.push(prefix + card); return ""; }));
+    // No cards: the line stays as written.
+    if (!cards.length) { push(false, prefix + body); continue; }
+    // Cards with only heading, list or style marks around them: one in a heading or bold stays, else each takes its own line.
+    if (!rest.replace(/<\/?u>|[*_~]/g, "").trim().replace(/^(#{1,6}|[-*+]|\d+[.)])(\s+\[[ xX]\])?$/, "")) {
+      if (cards.length === 1 && !LIST_ITEM.test(body) && body.replace(CARD_PATTERN, "").trim()) push(false, prefix + body);
+      else push(false, ...cards);
+      continue;
+    }
+    // Cards inside a sentence move to their own lines below it, as Notes shows them; in a table, below the table.
+    if (isRowLine(raw)) { push(false, prefix + rest.trim()); held.push(...cards); continue; }
+    push(false, prefix + rest.trim(), ...cards);
+  }
+  push(false, ...held);
+  return lines.join("\n");
+}

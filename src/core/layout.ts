@@ -1,0 +1,195 @@
+import { diffComm, diffPatch } from "node-diff3";
+import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "../apple/codec/noteAttachments";
+import type { FormatParagraph } from "../apple/codec/noteFormat";
+import { FENCE, ROW, SEPARATOR } from "./edit";
+
+// What the reader never sees: control characters, zero-width marks, direction marks and odd spaces.
+const INVISIBLE = "\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u200b-\\u200f\\u2000-\\u200a\\u202a-\\u202f\\u2060-\\u2064\\ufeff";
+export const INVISIBLE_RE = new RegExp(`[${INVISIBLE}]`, "g");
+const INVISIBLE_CHAR = new RegExp(`^[${INVISIBLE}]$`);
+
+/** An embed's display text inside a line, and which of the note's embed slots it is. */
+type Atom = { start: number; end: number; slot: number };
+/** Text in the note that the line doesn't show: invisible characters by position, trailing spaces at the end. */
+type Hidden = { at: number; text: string };
+/** One markdown line the AI reads, and its paragraph (null for a code fence). */
+export type Line = { text: string; para: number | null; atoms: Atom[]; hidden: Hidden[]; trailing: string };
+export type Layout = { lines: Line[]; markdown: string };
+
+// Maps every line the AI sees to its paragraph and every embed to its slot, for read and edit. `rendered` is the
+// markdown with one U+FFFC per embed; `displays` is what each embed reads as, in order.
+export function layoutNote(paragraphs: readonly FormatParagraph[], rendered: string, displays: readonly string[]): Layout {
+  const raw = rendered.split("\n");
+  const owners: (number | null)[] = [];
+  paragraphs.forEach((p, i) => {
+    const code = p.kind === "monospaced";
+    const sameCode = (q?: FormatParagraph) => q?.kind === "monospaced" && q.blockQuoteLevel === p.blockQuoteLevel;
+    if (code && !sameCode(paragraphs[i - 1])) owners.push(null);
+    owners.push(i);
+    if (code && !sameCode(paragraphs[i + 1])) owners.push(null);
+  });
+  if (owners.length !== raw.length) throw new Error(`Layout has ${raw.length} lines for ${owners.length} expected.`);
+
+  const lines: Line[] = [];
+  let slot = 0;
+  raw.forEach((source, i) => {
+    const para = owners[i]!;
+    const own = para === null ? undefined : paragraphs[para];
+    const trailing = own && own.kind !== "monospaced" ? (/[ \t]+$/.exec(own.text)?.[0] ?? "") : "";
+    let text = "";
+    let atoms: Atom[] = [];
+    let hidden: Hidden[] = [];
+    let split = false;
+    for (const ch of source) {
+      if (ch === FFFC) {
+        const at = slot++;
+        const display = displays[at] ?? FFFC;
+        if (display.includes("\n")) {
+          // A table reads as many lines, each starting with its pipe; text beside it gets its own lines.
+          if (text) lines.push({ text, para, atoms, hidden, trailing: "" });
+          for (const part of display.split("\n")) lines.push({ text: part, para, atoms: [], hidden: [], trailing: "" });
+          text = "";
+          atoms = [];
+          hidden = [];
+          split = true;
+          continue;
+        }
+        atoms.push({ start: text.length, end: text.length + display.length, slot: at });
+        text += display;
+      } else if (INVISIBLE_CHAR.test(ch)) {
+        const last = hidden[hidden.length - 1];
+        if (last && last.at === text.length) last.text += ch;
+        else hidden.push({ at: text.length, text: ch });
+      } else text += ch;
+    }
+    if (text || !split) lines.push({ text, para, atoms, hidden, trailing });
+  });
+  return { lines, markdown: lines.map((l) => l.text).join("\n") };
+}
+
+/** Whether a block is a table: the only block of several lines. */
+export const isTable = (block: string) => block.includes("\n");
+
+/** The note's tables: each paragraph's run of two or more pipe lines. */
+export function tableRuns(lines: readonly Line[]): Line[][] {
+  const runs: Line[][] = [];
+  for (let i = 0; i < lines.length; ) {
+    let end = i + 1;
+    if (lines[i]!.para !== null && ROW.test(lines[i]!.text)) while (end < lines.length && lines[end]!.para === lines[i]!.para && ROW.test(lines[end]!.text)) end++;
+    if (end - i > 1) runs.push(lines.slice(i, end));
+    i = end;
+  }
+  return runs;
+}
+
+// Markdown lines as blocks: a table is one block, any other line its own. A known table, matched verbatim, includes pipe
+// rows added under it; elsewhere, outside code, a row then a separator starts a table.
+export function blocks(lines: readonly string[], tables: readonly Line[][]): string[] {
+  const out: string[] = [];
+  const known = (at: number) => tables.find((t) => t.every((l, k) => lines[at + k] === l.text));
+  const rows = (from: number) => { let end = from; while (end < lines.length && ROW.test(lines[end]!) && !known(end)) end++; return end; };
+  let fenced = false;
+  for (let i = 0; i < lines.length; ) {
+    const table = known(i);
+    let end = i;
+    if (table) end = rows(i + table.length);
+    else if (FENCE.test(lines[i]!)) fenced = !fenced;
+    else if (!fenced && ROW.test(lines[i]!) && SEPARATOR.test(lines[i + 1] ?? "")) end = rows(i + 2);
+    if (end > i) { out.push(lines.slice(i, end).join("\n")); i = end; } else out.push(lines[i++]!);
+  }
+  return out;
+}
+
+/** A change to blocks as they were: [start, end) become `to`. */
+type Change = { start: number; end: number; to: string[] };
+/** Lines the user changed since the read. */
+type Report = { removed: string[]; added: string[] };
+/** Lines both changed: the user's version stays, the AI's is left out. */
+export type Kept = { user: string[]; ai: string[] };
+
+// What `to` changes in `from`; a stretch rewritten one for one counts block by block.
+function changes(from: string[], to: string[]): Change[] {
+  return diffPatch(from, to).flatMap(({ buffer1: a, buffer2: b }) => a.length === b.length
+    ? a.chunk.flatMap((x, i) => x === b.chunk[i] ? [] : [{ start: a.offset + i, end: a.offset + i + 1, to: [b.chunk[i]!] }])
+    : [{ start: a.offset, end: a.offset + a.length, to: b.chunk }]);
+}
+
+const flat = (list: string[]) => list.flatMap((b) => b.split("\n"));
+const same = (a: string[], b: string[]) => JSON.stringify(a) === JSON.stringify(b);
+
+// Puts the AI's changes on the note as it is now. Both sides apply, the user's first at one place. Where both changed
+// the same blocks, the user's stay and the AI's are kept aside; a table merges by rows.
+function weave(base: string[], now: string[], ai: string[], rows = false): { out: string[]; kept: Kept[]; user: Report[] } {
+  const users = changes(base, now);
+  const landed: Change[] = [];
+  const clashed = new Set<Change>();
+  const kept: Kept[] = [];
+  const user: Report[] = [];
+  for (const m of changes(base, ai)) {
+    const hit = users.filter((u) => m.start < u.end && u.start < m.end);
+    const [u] = hit;
+    hit.forEach((c) => clashed.add(c));
+    if (!u) landed.push(m);
+    else if (same(hit.flatMap((c) => c.to), m.to)) continue;
+    else if (!rows && hit.length === 1 && u.start === m.start && u.end === m.end && m.end === m.start + 1 && u.to.length === 1 && m.to.length === 1 && [base[m.start]!, u.to[0]!, m.to[0]!].every(isTable)) {
+      const sub = weave(base[m.start]!.split("\n"), u.to[0]!.split("\n"), m.to[0]!.split("\n"), true);
+      u.to = [sub.out.join("\n")];
+      kept.push(...sub.kept);
+      user.push(...sub.user);
+    } else kept.push({ user: flat(hit.flatMap((c) => c.to)), ai: flat(m.to) });
+  }
+  for (const u of users) {
+    if (clashed.has(u)) continue;
+    for (const part of diffComm(flat(base.slice(u.start, u.end)), flat(u.to))) if (!part.common) user.push({ removed: part.buffer1, added: part.buffer2 });
+  }
+  const out: string[] = [];
+  let at = 0;
+  for (const c of [...users, ...landed].sort((a, b) => a.start - b.start || a.end - b.end)) {
+    out.push(...base.slice(at, c.start), ...c.to);
+    at = c.end;
+  }
+  return { out: [...out, ...base.slice(at)], kept, user };
+}
+
+// The merged note, what the user changed since the read, and what the AI wrote that gave way.
+export function merge(base: readonly string[], now: readonly string[], ai: readonly string[], tables: readonly Line[][]): { markdown: string; user: Report[]; kept: Kept[] } {
+  const { out, kept, user } = weave(blocks(base, tables), blocks(now, tables), blocks(ai, tables));
+  return { markdown: out.join("\n"), user, kept };
+}
+
+/** Equal stretches between two strings: old offset, new offset, length. */
+export type Same = { a: number; b: number; length: number };
+export function sameRuns(a: string, b: string): Same[] {
+  const out: Same[] = [];
+  let i = 0;
+  let j = 0;
+  for (const part of diffComm([...a], [...b])) {
+    if (part.common) {
+      const length = part.common.join("").length;
+      out.push({ a: i, b: j, length });
+      i += length;
+      j += length;
+    } else {
+      i += part.buffer1.join("").length;
+      j += part.buffer2.join("").length;
+    }
+  }
+  return out;
+}
+
+// Where an old position lands in the new text, when the characters around it stayed. Line ends count as kept when both lines end in the same stretch.
+export function carry(runs: readonly Same[], at: number, oldLength: number, newLength: number): number | null {
+  for (const r of runs) {
+    if (r.a < at && at < r.a + r.length) return r.b + at - r.a;
+    if (at === 0 && r.a === 0 && r.b === 0) return 0;
+    if (at === oldLength && r.a + r.length === oldLength && r.b + r.length === newLength) return newLength;
+  }
+  if (oldLength === 0 && newLength === 0) return 0;
+  return null;
+}
+
+// Where an old range lands, when every character of it stayed in one stretch.
+export function carryRange(runs: readonly Same[], start: number, end: number): number | null {
+  for (const r of runs) if (r.a <= start && end <= r.a + r.length) return r.b + start - r.a;
+  return null;
+}

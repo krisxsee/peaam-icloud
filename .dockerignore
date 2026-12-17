@@ -1,0 +1,8 @@
+node_modules
+data
+.git
+.ok
+.claude
+docs
+*.md
+.env*

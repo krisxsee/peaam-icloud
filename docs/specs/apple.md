@@ -1,0 +1,71 @@
+# Apple
+Apple's unofficial web API and the rules Notes expects, each checked against real notes. Breaking one loses text or crashes a device.
+## Sign-in
+1. `idmsa.apple.com/appleauth/auth`: `/authorize/signin`, `/federate`, `/signin/init`, `/signin/complete`. The browser runs SRP, the service relays and holds the cookie jar in memory 30 minutes.
+2. 2FA: page load pushes a code to devices, or SMS when boot args route to `auth/bridge/step`. `/2sv/trust` returns trust and session tokens.
+3. `setup.icloud.com/setup/ws/1/accountLogin` with session token, `extended_login` and trust token. Connected only with `X-APPLE-WEBAUTH-TOKEN` set and `termsUpdateNeeded` false.
+
+- Honor Apple's cookie deletions, or every later call fails.
+- Sealed per account: jar, clientId, CloudKit host, trust and session tokens.
+- Renewal repeats step 3. A refusal needs a fresh sign-in.
+## New terms
+- `accountLogin` answers 200 with `termsUpdateNeeded: true` and no `X-APPLE-WEBAUTH-TOKEN`. Reads then fail with 401 and `requestPCS` with 500.
+- Signing in again leaves it so. The user accepts on iCloud.com, then checks again.
+- Keep the Apple session and MCP tokens, so a live session skips 2FA.
+## ADP keys
+`POST /setup/ws/1/requestPCS`, app name `notes3`. Ask only after CloudKit 403 "private db access disabled".
+
+| Answer | Next |
+| --- | --- |
+| consent false | `derivedFromUserAction: true` once pushes the prompt, then poll with `false`. Consent lasts an hour. |
+| consent true, "Cookies not available yet" | `derivedFromUserAction: true` once asks the device to upload. Keys arrive in seconds, no prompt. |
+| success | Keys sit in the jar and outlive consent. |
+| `isWebAccessAllowed: false` | The user turns on Access iCloud Data on the Web. |
+| "Missing X-APPLE-WEBAUTH-TOKEN cookie" | Sign-in is incomplete. |
+## CloudKit
+Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `Notes`.
+- `changes/zone`: the only source of folders and placement. Pages come in sequence. A rejected sync token is `BAD_REQUEST` inside HTTP 200: walk again.
+- `records/query`: Note and Folder are not indexable. `SearchIndexes` with `indexName` "recents" lists notes with folders but hides empty folders.
+- `records/lookup`: 200 per call, honors `desiredKeys`. Fetches note text.
+- `records/modify`: atomic batch, `recordChangeTag` per update. `CONFLICT` means a stale tag, `TRY_AGAIN_LATER` a device syncing the record. `forceUpdate` saves over any tag. `parent` may point only at a record the batch leaves alone.
+- Assets: signed `cvws.icloud-content.com` URLs, no cookies.
+- HTTP 421, 450 or 401 means a dead session: renew, keys, retry once.
+- Client identity: `clientBuildNumber` and `clientMasteringNumber` from `data-cw-private-build-number` on www.icloud.com, `ckjsBuildVersion` and `ckjsVersion` from `/applications/notes3/current/en-us/index.html`. Records carry device id "2".
+## Notes and folders
+- Note: `TitleEncrypted` and `SnippetEncrypted` are base64 UTF-8. `TextDataEncrypted` is gzip over `versioned_document.Document` wrapping `topotext.String`. `TextDataAsset` marks huge read-only notes.
+- Note text ends with a newline, or a Mac adds one and saves the note.
+- Recently Deleted: folder `TrashFolder-CloudKit`. Notes stay live and move out to restore.
+- Quick Notes: `Note_UserSpecific.IsSystemPaper` 1, shown as folder `SystemPaper-CloudKit` from its `Folder_UserSpecific` record. The note's `Folder` stays Notes, so read both. Only devices move notes in or out.
+- Folder: title, optional `ParentFolder`. One deleted while a device still syncs it can come back empty.
+- Folder order: `AccountData.MergeableDataEncrypted` for top folders, the parent's `Folder.MergeableDataEncrypted` for subfolders: ids with sort keys, smallest first. Unlisted folders sit above, by name.
+## Text
+- Highlight: `AttributeRun.emphasis` 1 purple, 2 pink, 3 orange, 4 mint, 5 blue. Inline code is Courier plus mint.
+- Bold and italic: `fontHints` alone, 1 bold, 2 italic, with no font name. Omit it to clear, since 0 renders a heading thin.
+- Devices style a line by its first character and treat a shared paragraph id as one line, so give each line one style and its own id.
+- An embed is its placeholder character. Add a new one, never switch one to another record.
+## Attachments
+- Named by the note's `attachmentIdentifier`. `Deleted` 1 removes, 0 restores.
+- Tables carry `MergeableDataEncrypted`. Files point at a `Media` record holding the asset.
+- Image: `Width` and `Height` in pixels, else devices frame the wrong shape.
+- Card size: `Attachment_UserSpecific` when set, else large when `MetadataData` says `small_icons: false`, small otherwise.
+- Tag: an `InlineAttachment` (`AltTextEncrypted` `#tag`, `TokenContentIdentifierEncrypted` upper case without accents) plus one account-wide `Hashtag` record (`StandardizedContentEncrypted` same, `DisplayTextEncrypted` without #, no parent). Without it the tag stays grey.
+- Note link: an `InlineAttachment` with `TokenContentIdentifierEncrypted` `applenotes:note/<lowercase id>?ownerIdentifier=<zone owner>` and `AltTextEncrypted`.
+- Tags and links in table cells point to `InlineAttachment` records outside the note's list.
+- New table: one author in `version` and `ttTimestamp`, no tombstones, fresh row and column ids. Each cell run carries a paragraph `uuid`, `writingDirection` 1 and a `timestamp`.
+## Merging
+- Replica version map: `ReplicaIDToNotesVersionDataEncrypted` on every note and attachment a device writes, beside `ReplicaIDToUserIDEncrypted` on notes.
+- The replica table, in notes and table cells, sorts by UUID bytes, and runs name replicas by rank. A writer joins at its sorted place and shifts later ranks up. Appending hands text to another device and crashes a merging Mac on every launch.
+- A run whose only child is the next run, with continuing ids, same stamp and deletion state, must be joined.
+- Devices omit a zero replica clock: keep it optional so records re-encode byte for byte.
+## Drawings
+- `MinimumSupportedNotesVersion` follows the newest ink in `MetadataData`: 9 enhanced canvas only, 10 `hasNewInksKey`, 13 `hasNewInks2023Key`, 14 `hasNewInksSpring2024Key`, 15 `hasMathKey`.
+- Canvas: its record id is 0x02 plus the attachment's id. With another id, a device starts an empty canvas and keeps only the text boxes.
+- Root: the record `ff` names the drawing record in field 3, `default` or an id of its own.
+- Only the drawing's listed children are on the page. An erased stroke keeps its record but leaves the list, or stays with retain count 0.
+- A device's pen stores no width and its marker width 0: both keep their size as the ink's weight.
+- An ink record may carry a `transform`, six big-endian doubles a, b, c, d, x, y, which moves and scales the stored points and width. Ink may sit down a chain of inherited styles.
+- Lists of strokes and text boxes: field 1 holds the elements in page order, each a value and a stamp, with a clock vector. Field 2 is the order as substrings of character ids (site, clock), chained start to end, where no timestamp means erased. Field 3 has one table entry per element. Sites index the record's uuid table.
+- Erasing drops the element and its records and keeps its character without a timestamp. Adding takes a new site, clocks after the highest, and saves the chain in page order.
+- Each row's version and the root list clocks per replica. A record's map pairs entries with keys through its key index list, which a device reorders on save.
+- Stroke width: Notes paints a liner or pen stroke of stored width w as 2w - 4 points, so store half the wanted width plus 2.
+- Thumbnails: devices show their own from `PreviewImages` and the `Preview*` lists over a newer `FallbackImage`. Empty the lists to clear them, since null on the asset list is refused with `missing upload receipt`.

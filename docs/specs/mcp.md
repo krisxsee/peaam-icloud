@@ -1,0 +1,99 @@
+# MCP
+What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, stateless, requests up to 4 MB.
+## Authorization
+- OAuth with discovery, PKCE, dynamic registration and client ID metadata documents.
+- Redirects use https, or http on this computer.
+- Access is always to the shared folders, whatever extra scopes a client asks for.
+- Access tokens last 1 hour. Refresh tokens last 30 days and rotate. Both are stored hashed.
+- A used refresh token works one more minute, for a lost reply. Replayed later, it revokes its chain.
+- Disconnect revokes one app, sign out all.
+## Rules for every tool
+- Each tool states what it does and its defaults, once.
+- Inputs take the forms models send: one item or a list, a title or path as reference.
+- References: `note:<id>`, `folder:<id>`, a note title, a folder path or its end.
+- When a title fits several notes, the reply lists them to choose from.
+- Many items answer one by one. Edits to one note land as one write.
+- A refusal names the fix.
+- Every tool sets `readOnlyHint` and `destructiveHint`, with `openWorldHint` false. search and read only read. edit and delete are destructive.
+- Server instructions name what the tools do, the shared folders and the settings link, and ask to delete only what the user asks.
+## Limits
+Per account:
+- 120 calls at once, refilling at 60 a minute, at most 1,000 an hour.
+- The same call failing the same way 5 times in a row pauses calls 5 minutes.
+- Writes change at most 10 notes a minute. Moving or renaming a folder counts as one, deleting it as every note inside.
+
+Per address, the connect page takes 30 requests a minute. A refusal says how long to wait.
+## Tools
+### search
+`{query?, folder?, after?, before?, type?, related?, cursor?}`
+- 25 notes per page, best first, each with a marked excerpt.
+- `type`: image, drawing, scan, pdf, audio, video, link, file.
+- `related` lists notes that share words and tags with one note.
+- With nothing passed: folders, tags and newest notes.
+### read
+`{reference | references, attachments?, svg?, history?, cursor?}`
+- A note as markdown, files in place with name and id.
+- `attachments` returns file contents: pictures as images, PDFs as text, scanned pages as pictures.
+- `svg` returns drawings as code.
+- `history: true` lists the note's versions, with time and change. `history` with a time returns that version whole.
+- A long note comes in parts of about 40,000 characters, each with the cursor for the next. A heading as the cursor reads its section.
+- Several notes share one part. Those that don't fit are named to read next.
+- A folder lists its notes, 100 per page.
+- `guide:drawing` returns the drawing guide, with no sign-in.
+### create
+`{markdown? | notes?, folder?}`
+- The first line is the title.
+- Default folder: Notes when shared, else the first shared.
+- A missing folder is made inside a shared one. `folder` alone makes only the folder.
+- `notes` creates several, linkable by `[[Title]]`.
+- A resent create makes one note.
+### edit
+`{reference | references, markdown? | edits? | restore?}`
+- `markdown` is the whole note.
+- `edits` are `{old, new}` pairs, applied in order to the note as it is now. `all` changes every match, `new` alone appends.
+- Every reply gives the edit's time and the time that undoes it.
+- `restore` with a time returns the whole note to how it was then, files included. The reply lists the lines taken out and the lines back.
+- Going back makes a version too, so the one left can come back.
+- A note keeps every version for a day, then the last of each hour and the oldest, for 7 days.
+- A resent edit that already landed answers so and changes nothing.
+- The reply lists files attached, lines others changed and lines that differ from those sent.
+### move
+`{reference | references, folder?, name?}`
+- Moves notes and folders, and brings back a deleted note.
+- `name` renames a folder or note.
+### delete
+`{reference | references}`
+- To Recently Deleted for 30 days, a folder with its notes. A folder holding an unshared one stays.
+## Markdown
+A note is one markdown document, and each line break is a paragraph. Beyond standard markdown:
+
+| Write | Get |
+| --- | --- |
+| `#word` | Tag |
+| `[[Title\|note:id]]` | Link to a note. `[[Title]]` works while the title is unique. |
+| `+ item` | Dashed list |
+| `==text==` | Orange highlight |
+| `<mark color="purple\|pink\|mint\|blue">` | Other highlights |
+| `![name](page "photo\|video\|audio")` | The file from that page, full size |
+| `![name](address)` | The file at its own address |
+| `![name](url "small\|large")` | Preview card |
+| `![name](attachment:id "small\|medium\|large")` | Resize, copy or bring back a file. `medium` is for PDFs and scans. |
+| `name = value`, one per line | Math with its result |
+| `<svg>` on its own lines | Drawing |
+
+- Headings deeper than ### land as ###.
+- A `[[Title]]` with no matching note stays text.
+- Where markdown would misread a style, it reads as `<b>`, `<i>`, `<s>` or `<code>`.
+- A photo, video or recording not found gets up to three Wikimedia Commons pages to try.
+## Drawing
+The guide in `src/mcp.ts` teaches the agent to draw. This is the contract:
+- An svg becomes a native drawing: one unit a point, 768 wide, growing down to fit.
+- `ink`, `weight`, `stroke-width` and `sway` work on the svg or any element.
+- `mode="dark"` means colors as seen on dark.
+- Text becomes editable text boxes.
+- Shapes, gradients as their first color, patterns, clip paths and masks draw. Filters, style blocks and images draw nothing.
+- Over 100,000 points, a drawing lands coarser.
+- It reads as a file, as a picture with `attachments`, as code with `svg`. The agent's own shapes read as written, a person's strokes as paths.
+- An edit lands in the same spot under a new id, and unchanged elements keep their strokes.
+- A drawing with strokes the service can't place reads as a file and stays untouched.
+- Create and edit reply with a picture of each new drawing.

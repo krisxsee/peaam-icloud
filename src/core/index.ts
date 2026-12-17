@@ -1,0 +1,505 @@
+import { AppleClient, CloudKitError, ReconnectError, type ReconnectReason } from "../apple/client";
+import type { CloudKitRecord } from "../apple/codec/cloudkit";
+import { isGone } from "../apple/codec/decodeNoteRecord";
+import { TRASH_FOLDER_RECORD_NAME } from "../apple/codec/encodeNoteRecord";
+import { decodeNoteString } from "../apple/codec/noteText";
+import { decodeNoteEmbedSlots, OBJECT_REPLACEMENT_CHARACTER } from "../apple/codec/noteAttachments";
+import { gridFromTableDocument, parseTableDocument, showCellEmbeds, tableEmbedIds } from "../apple/codec/decodeTableRecord";
+import { TABLE_UTI } from "../apple/codec/uti";
+import { folderOrder } from "../apple/codec/folderOrder";
+import { accounts, db, grants, kept, noteIndex, type Grant } from "../store";
+import { lock, lockIdle } from "../crypto";
+import { EditRefused } from "./edit";
+
+export const DEFAULT_FOLDER = "DefaultFolder-CloudKit";
+/** Quick Notes: Apple flags its notes on their per-user record while their own folder stays Notes. */
+export const QUICK_NOTES = "SystemPaper-CloudKit";
+// Apple's own folders, Quick Notes and Recently Deleted: they take no new notes and never change.
+export const fixedFolder = (id: string) => id === QUICK_NOTES || id === TRASH_FOLDER_RECORD_NAME;
+/** Whether a folder reference, path or name means Recently Deleted, in English or the account's language. */
+export const isTrash = (index: AccountIndex, folder: string) => {
+  const name = folder.trim().replace(/^folder:\s*/, "").replace(/^\/+|\/+$/g, "").toLowerCase();
+  return [TRASH_FOLDER_RECORD_NAME, "Recently Deleted", index.folders.get(TRASH_FOLDER_RECORD_NAME)?.title].some((t) => t?.toLowerCase() === name);
+};
+
+/**
+ * Every note's structure comes from the zone walk; title, snippet and body are fetched only in granted folders.
+ * `textTag` is the change tag the text was fetched at; text is fresh while it equals `tag`.
+ */
+export type NoteMeta = { id: string; title: string; snippet: string; body: string; folderId: string; modified: number; created: number; tag?: string; textTag?: string; /** Attachment types the note holds, for the search type filter. */ types?: string[] };
+export type FolderMeta = { id: string; title: string; parentId: string | null };
+/** A note as last read or written, with its files, their preview sizes and its table cells' links. `null` marks one Apple doesn't have. */
+export type Seen = { record: CloudKitRecord; related: Map<string, CloudKitRecord | null> };
+/** The replica maps devices stamp on the account's notes and attachments, copied onto new ones. */
+export type ReplicaMaps = { notesVersion?: string; userId?: string; attachments?: string };
+
+type Progress = { pages: number; records: number; startedAt: number; error?: string };
+
+/** Everything the service holds in memory for one account; forgetting the account forgets all of it. */
+export type AccountIndex = {
+  folders: Map<string, FolderMeta>;
+  notes: Map<string, NoteMeta>;
+  syncToken: string | undefined;
+  ready: boolean;
+  syncedAt: number;
+  /** A failed walk waits until then before the next attempt. */
+  retryAt: number;
+  usedAt: number;
+  inflight: Promise<void> | null;
+  /** The account's tags by standardized text, each with its Hashtag record; complete once the index is ready. */
+  tags: Map<string, string>;
+  /** Notes Apple keeps in Quick Notes. */
+  paper: Set<string>;
+  /** Subfolder ids in Apple's sidebar order, by parent folder id; "" holds the top level. */
+  order: Map<string, string[]>;
+  /** What Apple needs from the user before the walk can continue; the picker and settings show it. */
+  blocked: ReconnectReason | null;
+  hydrating: Promise<void> | null;
+  progress: Progress | null;
+  /** Notes recently read or written, newest last, so the next call on one needs no lookup. */
+  seen: Map<string, Seen>;
+  /** The zone owner, which names note links and preview sizes. */
+  owner?: string;
+};
+
+// The walk carries structure only: folders, and which folder each note is in.
+const WALK_KEYS = ["TitleEncrypted", "Folder", "ParentFolder", "ModificationDate", "CreationDate", "Deleted", "StandardizedContentEncrypted", "IsSystemPaper", "Note", "MergeableDataEncrypted"];
+const WALK_TYPES = ["Note", "Folder", "Hashtag", "Note_UserSpecific", "Folder_UserSpecific", "AccountData"];
+// Text is looked up per note, only for notes in granted folders.
+const TEXT_KEYS = ["TitleEncrypted", "SnippetEncrypted", "TextDataEncrypted", "Folder", "ModificationDate", "CreationDate", "Deleted", "ReplicaIDToNotesVersionDataEncrypted", "ReplicaIDToUserIDEncrypted"];
+const EMBED_TEXT_KEYS = ["MergeableDataEncrypted", "AltTextEncrypted", "SummaryEncrypted", "HandwritingSummaryEncrypted", "TitleEncrypted", "URLStringEncrypted"];
+const FRESH_MS = 1500;
+const BACKOFF_MS = 30_000;
+const IDLE_MS = 60 * 60 * 1000;
+
+const cache = new Map<string, AccountIndex>();
+const watchers = new Map<string, Set<() => void>>();
+
+/** Calls `fn` when the account's folder walk or its calls progress; returns the way to stop. */
+export function watch(accountId: string, fn: () => void): () => void {
+  const set = watchers.get(accountId) ?? watchers.set(accountId, new Set()).get(accountId)!;
+  set.add(fn);
+  return () => set.delete(fn);
+}
+export const changed = (accountId: string) => { for (const fn of watchers.get(accountId) ?? []) fn(); };
+
+/** Sign out and the 30-day purge: removes the account from the database and memory. */
+export function forgetAccount(accountId: string) {
+  cache.delete(accountId);
+  lock(accountId);
+  accounts.delete(accountId);
+}
+
+// A new password started the account fresh: its index rebuilds from Apple on the next call.
+export const dropIndex = (accountId: string) => void cache.delete(accountId);
+
+/** Accounts idle for an hour leave memory, keys included; the next call reloads them. */
+export function unloadIdle() {
+  for (const [id, index] of cache) if (Date.now() - index.usedAt > IDLE_MS && !index.inflight && !index.hydrating) cache.delete(id);
+  lockIdle(IDLE_MS, (id) => cache.has(id));
+}
+
+const utf8 = new TextDecoder();
+const text = (field: any): string => (typeof field?.value === "string" ? utf8.decode(Buffer.from(field.value, "base64")) : "");
+const ref = (field: any): string | null => (typeof field?.value?.recordName === "string" ? field.value.recordName : null);
+const num = (field: any): number => (typeof field?.value === "number" ? field.value : 0);
+// When a record was made or edited: its own date field, else when iCloud saw it, else 0.
+export const stamp = (record: CloudKitRecord, which: "created" | "modified"): number =>
+  num(record.fields[which === "created" ? "CreationDate" : "ModificationDate"]) || record[which]?.timestamp || 0;
+
+// Searchable text: everything after the title paragraph, embeds blanked.
+const searchable = (text: string): string => text.slice(text.indexOf("\n") + 1).replaceAll(OBJECT_REPLACEMENT_CHARACTER, " ");
+// A note's title as the user sees it: its whole first line without embeds. Apple stores it cut to 76 characters.
+export const titleOf = (text: string): string => text.split("\n", 1)[0]!.replaceAll(OBJECT_REPLACEMENT_CHARACTER, "").trim();
+
+// Embedded objects a note holds; their text lives in their own records.
+function embedIds(name: string, field: any): { id: string; uti: string }[] {
+  if (typeof field?.value !== "string") return [];
+  try { return (decodeNoteEmbedSlots(decodeNoteString(Buffer.from(field.value, "base64"))) ?? []).flatMap((s) => (s.kind === "attachment" ? [{ id: s.ref.attachmentIdentifier, uti: s.ref.typeUti }] : [])); }
+  catch (e: any) { console.warn("[index] unreadable", "embeds", name, e?.name); return []; }
+}
+
+// What search sees of an embed: table cells one row per line with tags and links, a hashtag, text Apple read in an image or drawing, a file name or a link's title.
+export function embedText(uti: string, record: CloudKitRecord | null | undefined, cellText: (id: string) => string | undefined = () => undefined): string {
+  if (!record) return "";
+  const f: any = record.fields;
+  if (uti === TABLE_UTI) {
+    const data = f.MergeableDataEncrypted?.value;
+    try { return typeof data === "string" ? showCellEmbeds(gridFromTableDocument(parseTableDocument(Buffer.from(data, "base64"))), cellText).map((row) => row.map((c) => c.text.replaceAll(OBJECT_REPLACEMENT_CHARACTER, " ")).join(" ")).join("\n") : ""; }
+    catch (e: any) { console.warn("[index] unreadable", "table", record.recordName, e?.name); return ""; }
+  }
+  return [text(f.AltTextEncrypted), text(f.TitleEncrypted), text(f.URLStringEncrypted), text(f.SummaryEncrypted), text(f.HandwritingSummaryEncrypted)].filter(Boolean).join("\n");
+}
+
+// A note's text; an undecodable body reads as empty.
+function noteText(name: string, field: any): string {
+  if (typeof field?.value !== "string") return "";
+  try {
+    return decodeNoteString(Buffer.from(field.value, "base64")).string;
+  } catch (e: any) {
+    console.warn("[index] unreadable", "body", name, e?.name);
+    return "";
+  }
+}
+
+// One record from the change feed, into memory and the database together.
+function apply(accountId: string, index: AccountIndex, record: any) {
+  const f = record.fields ?? {};
+  const gone = isGone(record);
+  if (gone && !record.recordType) {
+    // A tombstone may arrive without its type; the name is unique across the zone.
+    forgetFolder(accountId, index, record.recordName);
+    index.notes.delete(record.recordName);
+    forgetTag(index, record.recordName);
+    index.paper.delete(record.recordName);
+    noteIndex.deleteNote(accountId, record.recordName);
+  } else if (record.recordType === "Hashtag") {
+    forgetTag(index, record.recordName);
+    const name = text(f.StandardizedContentEncrypted);
+    if (!gone && name) index.tags.set(name, record.recordName);
+  } else if (record.recordType === "AccountData") {
+    if (typeof f.MergeableDataEncrypted?.value === "string") index.order.set("", folderOrder(f.MergeableDataEncrypted.value));
+  } else if (record.recordType === "Folder") {
+    if (typeof f.MergeableDataEncrypted?.value === "string" && !gone) index.order.set(record.recordName, folderOrder(f.MergeableDataEncrypted.value));
+    else index.order.delete(record.recordName);
+    if (gone) forgetFolder(accountId, index, record.recordName);
+    else rememberFolder(accountId, index, { id: record.recordName, title: text(f.TitleEncrypted) || "Untitled", parentId: ref(f.ParentFolder) ?? record.parent?.recordName ?? null });
+  } else if (record.recordType === "Folder_UserSpecific") {
+    if (!gone && record.recordName.endsWith(`::${QUICK_NOTES}`)) rememberFolder(accountId, index, { id: QUICK_NOTES, title: text(f.TitleEncrypted) || "Quick Notes", parentId: null });
+  } else if (record.recordType === "Note_UserSpecific") {
+    const noteId = ref(f.Note);
+    if (!noteId) return;
+    const paper = !gone && num(f.IsSystemPaper) === 1;
+    if (paper) index.paper.add(noteId);
+    else index.paper.delete(noteId);
+    const note = index.notes.get(noteId);
+    const folderId = note && (note.folderId === QUICK_NOTES || note.folderId === DEFAULT_FOLDER) ? placement(index, noteId, DEFAULT_FOLDER) : note?.folderId;
+    if (note && folderId && note.folderId !== folderId) { note.folderId = folderId; noteIndex.upsertNote(accountId, note); }
+  } else if (record.recordType === "Note") {
+    if (gone) {
+      index.notes.delete(record.recordName);
+      noteIndex.deleteNote(accountId, record.recordName);
+      return;
+    }
+    // Text stays as last fetched; a new tag marks it stale until the next hydrate.
+    const was = index.notes.get(record.recordName);
+    const meta: NoteMeta = {
+      id: record.recordName,
+      // The full title stays while Apple's cut one still begins it; a renamed note takes the new one.
+      title: was?.title.startsWith(titleOf(text(f.TitleEncrypted))) ? was.title : titleOf(text(f.TitleEncrypted)) || was?.title || "",
+      snippet: was?.snippet ?? "",
+      body: was?.body ?? "",
+      folderId: placement(index, record.recordName, ref(f.Folder)),
+      modified: stamp(record, "modified"),
+      created: stamp(record, "created"),
+      tag: record.recordChangeTag,
+      textTag: was?.textTag,
+      types: was?.types,
+    };
+    index.notes.set(meta.id, meta);
+    noteIndex.upsertNote(accountId, meta);
+  }
+}
+
+/** The folder a note shows in: a quick note shows in Quick Notes until it moves to another folder. */
+export const placement = (index: AccountIndex, noteId: string, folder: string | null | undefined): string => (folder ?? DEFAULT_FOLDER) === DEFAULT_FOLDER && index.paper.has(noteId) ? QUICK_NOTES : folder ?? DEFAULT_FOLDER;
+
+// How a title matches: case and outer spaces aside.
+export const titleKey = (title: string) => title.trim().toLowerCase();
+/** A note by id in any case: Apple names notes in upper case, note links in lower. */
+export const noteById = (index: AccountIndex, id: string): NoteMeta | undefined =>
+  index.notes.get(id) ?? index.notes.get(id.toUpperCase()) ?? [...index.notes.values()].find((n) => n.id.toLowerCase() === id.toLowerCase());
+
+// Folder ids the AI may see, by stable record id; children follow only when the grant says so.
+export function allowedFromGrants(list: Grant[], index: AccountIndex): Set<string> {
+  const out = new Set<string>();
+  const children = childrenOf(index);
+  for (const g of list) {
+    if (!index.folders.has(g.folder_id)) continue;
+    if (g.include_children) for (const id of descendants(index, g.folder_id, children)) out.add(id);
+    else out.add(g.folder_id);
+  }
+  return out;
+}
+
+/** True while a granted note has no text yet, so search waits or says so. A changed note searches by its old text until the next hydrate. */
+export const textPending = (index: AccountIndex, scope: Set<string>) => [...index.notes.values()].some((n) => scope.has(n.folderId) && n.textTag === undefined);
+
+// Fetches missing or stale text of granted notes and drops text of notes no longer granted. One pass at a time per account.
+function hydrate(client: AppleClient, index: AccountIndex): Promise<void> {
+  if (index.hydrating) return index.hydrating;
+  const run = (async () => {
+    const allowed = allowedFromGrants(grants.list(client.accountId), index);
+    const purge: NoteMeta[] = [];
+    const want: string[] = [];
+    for (const n of index.notes.values()) {
+      if (!allowed.has(n.folderId)) { if (n.textTag !== undefined || n.title || n.body || n.snippet) purge.push(n); }
+      else if (n.textTag === undefined || n.textTag !== n.tag) want.push(n.id);
+    }
+    for (const n of purge) { n.title = ""; n.snippet = ""; n.body = ""; n.textTag = undefined; n.types = undefined; }
+    if (purge.length) db.transaction(() => { for (const n of purge) noteIndex.upsertNote(client.accountId, n); })();
+    if (!want.length) return;
+    // Each note comes with its embeds, so table cells, hashtags, image text and file names are searchable.
+    const records = await client.lookup(want, TEXT_KEYS);
+    const embedsOf = new Map(records.map((r) => [r.recordName, embedIds(r.recordName, (r.fields as any)?.TextDataEncrypted)]));
+    const embedRecords = new Map((await client.lookup([...embedsOf.values()].flat().map((e) => e.id), EMBED_TEXT_KEYS)).map((t) => [t.recordName, t]));
+    // Tags and links typed in table cells live in records of their own, one lookup more.
+    const cellIds = [...embedsOf.values()].flat().flatMap((e) => { const data = (embedRecords.get(e.id)?.fields as any)?.MergeableDataEncrypted?.value; try { return e.uti === TABLE_UTI && typeof data === "string" ? tableEmbedIds(Buffer.from(data, "base64")) : []; } catch { return []; } });
+    for (const t of cellIds.length ? await client.lookup(cellIds, EMBED_TEXT_KEYS) : []) embedRecords.set(t.recordName, t);
+    let maps: ReplicaMaps | undefined;
+    db.transaction(() => {
+      for (const r of records) {
+        const n = index.notes.get(r.recordName);
+        if (!n) continue;
+        const f: any = r.fields ?? {};
+        if (isGone(r)) { index.notes.delete(r.recordName); noteIndex.deleteNote(client.accountId, r.recordName); continue; }
+        if (typeof f.ReplicaIDToNotesVersionDataEncrypted?.value === "string" && typeof f.ReplicaIDToUserIDEncrypted?.value === "string") maps = { notesVersion: f.ReplicaIDToNotesVersionDataEncrypted.value, userId: f.ReplicaIDToUserIDEncrypted.value };
+        const embeds = embedsOf.get(r.recordName) ?? [];
+        const body = noteText(r.recordName, f.TextDataEncrypted);
+        n.title = titleOf(body) || titleOf(text(f.TitleEncrypted));
+        n.snippet = text(f.SnippetEncrypted);
+        n.body = [searchable(body), ...embeds.map((e) => embedText(e.uti, embedRecords.get(e.id), (id) => embedText("", embedRecords.get(id)) || undefined))].filter(Boolean).join("\n");
+        n.types = embeds.map((e) => e.uti);
+        n.modified = num(f.ModificationDate) || n.modified;
+        n.tag = r.recordChangeTag;
+        n.textTag = r.recordChangeTag;
+        noteIndex.upsertNote(client.accountId, n);
+      }
+    })();
+    if (maps) rememberMaps(client.accountId, maps);
+  })();
+  index.hydrating = run;
+  run.catch(() => {}).finally(() => { if (index.hydrating === run) index.hydrating = null; });
+  return run;
+}
+
+// Grants changed: newly granted folders fill in, revoked ones lose their text. Never waits.
+export function regrant(client: AppleClient) {
+  const index = loadIndex(client.accountId);
+  if (index.ready) hydrate(client, index).catch((e) => console.error("[index] hydrate:", e instanceof Error ? e.message : e));
+}
+
+/** The replica maps last seen on the account's notes and attachments. */
+export const replicaMaps = (accountId: string): ReplicaMaps => kept.get<ReplicaMaps>(accountId, "maps") ?? {};
+export function rememberMaps(accountId: string, maps: ReplicaMaps) {
+  const was = replicaMaps(accountId);
+  const next = { ...was, ...maps };
+  if (JSON.stringify(next) !== JSON.stringify(was)) kept.put(accountId, "maps", next);
+}
+
+// A note just written: searchable at once, fresh at the tag Apple returned.
+export function rememberNote(accountId: string, index: AccountIndex, note: { id: string; title: string; text: string; types: string[]; folderId: string; modified: number; created: number; tag: string }) {
+  const body = searchable(note.text);
+  const meta: NoteMeta = { id: note.id, title: note.title, snippet: body.split("\n").find((l) => l.trim())?.trim() ?? "", body, folderId: note.folderId, modified: note.modified, created: note.created, tag: note.tag, textTag: note.tag, types: note.types };
+  index.notes.set(note.id, meta);
+  noteIndex.upsertNote(accountId, meta);
+}
+
+// A moved note: its folder changes now, its text stays current at the new tag.
+export function rememberPlacement(accountId: string, index: AccountIndex, noteId: string, folderId: string, tag: string) {
+  const meta = index.notes.get(noteId);
+  if (!meta) return;
+  const current = meta.textTag === meta.tag;
+  meta.folderId = folderId; meta.tag = tag; meta.modified = Date.now();
+  if (current) meta.textTag = tag;
+  noteIndex.upsertNote(accountId, meta);
+}
+
+// A folder Apple no longer holds, with everything under it, leaves the index and the database.
+function forgetFolder(accountId: string, index: AccountIndex, folderId: string) {
+  for (const id of descendants(index, folderId)) { index.folders.delete(id); noteIndex.deleteFolder(accountId, id); }
+}
+
+export function rememberFolder(accountId: string, index: AccountIndex, folder: FolderMeta) {
+  index.folders.set(folder.id, folder);
+  noteIndex.upsertFolder(accountId, folder);
+}
+
+function forgetTag(index: AccountIndex, recordName: string) {
+  for (const [name, id] of index.tags) if (id === recordName) index.tags.delete(name);
+}
+const saveTags = (accountId: string, index: AccountIndex) => kept.put(accountId, "tags", Object.fromEntries(index.tags));
+
+/** Adds a new tag to the account's list, so the next write reuses it. */
+export function rememberTag(accountId: string, index: AccountIndex, name: string, recordName: string) {
+  index.tags.set(name, recordName);
+  saveTags(accountId, index);
+}
+
+// Each page of the change feed is saved with its sync token in one transaction, so a restart resumes from the last page.
+// A rebuild keeps folders until done, so grants keep working, then drops the ones Apple no longer lists.
+async function walk(client: AppleClient, index: AccountIndex, fromScratch: boolean) {
+  const accountId = client.accountId;
+  if (fromScratch) {
+    index.notes.clear();
+    index.paper.clear();
+    index.syncToken = undefined;
+    db.transaction(() => {
+      noteIndex.clear(accountId);
+      for (const f of index.folders.values()) noteIndex.upsertFolder(accountId, f);
+    })();
+  }
+  // Quick Notes is Apple's own folder, always there.
+  const unlisted = fromScratch ? new Set([...index.folders.keys()].filter((id) => id !== QUICK_NOTES)) : null;
+  const building = !index.ready;
+  if (building) index.progress ??= { pages: 0, records: 0, startedAt: Date.now() };
+  for (let more = true; more; ) {
+    const page = await client.zoneChanges({ syncToken: index.syncToken, desiredKeys: WALK_KEYS, desiredRecordTypes: WALK_TYPES });
+    more = page.moreComing;
+    if (building && !more) index.ready = true;
+    db.transaction(() => {
+      for (const r of page.records) { apply(accountId, index, r); unlisted?.delete(r.recordName); }
+      if (!more) for (const id of unlisted ?? []) forgetFolder(accountId, index, id);
+      index.syncToken = page.syncToken ?? index.syncToken;
+      if (index.syncToken) noteIndex.saveSyncToken(accountId, index.syncToken, index.ready);
+      if (page.records.some((r) => r.recordType === "Hashtag" || !r.recordType)) saveTags(accountId, index);
+      if (page.records.some((r) => r.recordType === "Note_UserSpecific" || !r.recordType)) kept.put(accountId, "paper", [...index.paper]);
+      if (page.records.some((r) => r.recordType === "Folder" || r.recordType === "AccountData")) kept.put(accountId, "order", Object.fromEntries(index.order));
+    })();
+    if (index.progress) {
+      index.progress.pages += 1;
+      index.progress.records += page.records.length;
+      if (index.progress.pages > 5000) throw new CloudKitError(200, undefined, "Zone sync did not converge");
+      changed(accountId);
+    }
+  }
+  if (building) {
+    console.log(`[index] built for ${accountId}: ${index.notes.size} notes, ${index.folders.size} folders, ${index.progress?.pages} pages, ${Date.now() - (index.progress?.startedAt ?? 0)}ms`);
+    saveTags(accountId, index);
+    index.progress = null;
+  }
+}
+
+// The account's index from memory, else from the database; never an Apple round trip.
+export function loadIndex(accountId: string): AccountIndex {
+  let index = cache.get(accountId);
+  if (!index) {
+    index = { folders: new Map(), notes: new Map(), syncToken: undefined, ready: false, syncedAt: 0, retryAt: 0, usedAt: 0, inflight: null, tags: new Map(Object.entries(kept.get<Record<string, string>>(accountId, "tags") ?? {})), paper: new Set(kept.get<string[]>(accountId, "paper") ?? []), order: new Map(Object.entries(kept.get<Record<string, string[]>>(accountId, "order") ?? {})), blocked: null, hydrating: null, progress: null, seen: new Map() };
+    cache.set(accountId, index);
+    const stored = noteIndex.syncState(accountId);
+    if (stored) {
+      for (const f of noteIndex.loadFolders(accountId)) index.folders.set(f.id, f);
+      for (const n of noteIndex.loadNotes(accountId)) index.notes.set(n.id, n);
+      index.syncToken = stored.token;
+      index.ready = stored.complete;
+    }
+  }
+  index.usedAt = Date.now();
+  return index;
+}
+
+function sync(client: AppleClient, index: AccountIndex): Promise<void> {
+  if (index.inflight) return index.inflight;
+  const run = (async () => {
+    try {
+      // Keys are asked for only when needed: a closed private database answers 403, and the client then fetches them or asks for a reconnect.
+      await walk(client, index, !index.ready && !index.syncToken);
+    } catch (e) {
+      if (e instanceof CloudKitError && e.code === "BAD_REQUEST" && index.ready) {
+        // Apple dropped the sync token: rebuild.
+        index.ready = false;
+        index.progress = null;
+        await walk(client, index, true);
+      } else {
+        if (index.progress) index.progress.error = e instanceof Error ? e.message : String(e);
+        index.blocked = e instanceof ReconnectError ? e.reason : null;
+        index.retryAt = Date.now() + BACKOFF_MS;
+        changed(client.accountId);
+        throw e;
+      }
+    }
+    index.syncedAt = Date.now();
+    index.blocked = null;
+    changed(client.accountId);
+    // Text follows the structure in the background: only search and a folder skim wait for it.
+    hydrate(client, index).catch((e) => console.error("[index] hydrate:", e instanceof Error ? e.message : e));
+  })();
+  index.inflight = run;
+  // Callers handle the rejection; this chain only clears the slot.
+  run.catch(() => {}).finally(() => {
+    if (index.inflight === run) index.inflight = null;
+  });
+  return run;
+}
+
+// Starts or resumes the build without waiting. One walk per account; a failed one waits before the next attempt.
+function buildInBackground(client: AppleClient, index: AccountIndex) {
+  if (index.ready || index.inflight || Date.now() < index.retryAt) return;
+  sync(client, index).catch((e) => console.error(`[index] build failed for ${client.accountId}:`, e instanceof Error ? e.message : e));
+}
+
+// The index, partial while building. Once built, it syncs changes first, waiting at most `SYNC_WAIT_MS`. `text` also
+// waits for notes with no text yet, which search and folder lists need.
+const SYNC_WAIT_MS = 900;
+export async function refreshIndex(client: AppleClient, text = false): Promise<AccountIndex> {
+  const index = loadIndex(client.accountId);
+  if (!index.ready) {
+    buildInBackground(client, index);
+    return index;
+  }
+  const until = Date.now() + SYNC_WAIT_MS;
+  const wait = (p: Promise<void> | null) => p && Promise.race([p.catch(() => {}), Bun.sleep(Math.max(0, until - Date.now()))]);
+  if (Date.now() - index.syncedAt >= FRESH_MS && Date.now() >= index.retryAt) {
+    const run = sync(client, index);
+    run.catch((e) => console.error("[index] delta sync:", e instanceof Error ? e.message : e));
+    await wait(run);
+  }
+  if (text && textPending(index, allowedFromGrants(grants.list(client.accountId), index))) await wait(index.hydrating);
+  return index;
+}
+
+/** The index with every change Apple has, however long it takes, for a write that must see every note, like a folder delete. */
+export async function syncIndex(client: AppleClient): Promise<AccountIndex> {
+  const index = loadIndex(client.accountId);
+  if (!index.ready) throw new EditRefused("Still reading the user's folders from Apple after sign-in, about a minute. Try again shortly.");
+  await sync(client, index);
+  return index;
+}
+
+// Folders and note placement, for the picker and access checks. Never waits: a new account gets what has arrived plus `ready: false`.
+export function foldersIndex(client: AppleClient): AccountIndex {
+  const index = loadIndex(client.accountId);
+  buildInBackground(client, index);
+  return index;
+}
+
+// The user did what Apple asked: the walk restarts at once.
+export function resumeIndex(client: AppleClient) {
+  const index = loadIndex(client.accountId);
+  index.blocked = null;
+  index.retryAt = 0;
+  index.syncedAt = 0;
+  buildInBackground(client, index);
+}
+
+export function folderPath(index: AccountIndex, folderId: string): string {
+  const parts: string[] = [];
+  let cur: string | null = folderId;
+  const seen = new Set<string>();
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const f: FolderMeta | undefined = index.folders.get(cur);
+    if (!f) break;
+    parts.unshift(f.id === DEFAULT_FOLDER ? "Notes" : f.title);
+    cur = f.parentId;
+  }
+  return parts.join("/") || (folderId === DEFAULT_FOLDER ? "Notes" : "Unknown");
+}
+
+const childrenOf = (index: AccountIndex) => {
+  const children = new Map<string, string[]>();
+  for (const f of index.folders.values()) if (f.parentId) (children.get(f.parentId) ?? children.set(f.parentId, []).get(f.parentId)!).push(f.id);
+  return children;
+};
+
+export function descendants(index: AccountIndex, folderId: string, children = childrenOf(index)): Set<string> {
+  const out = new Set<string>();
+  const stack = [folderId];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (out.has(id)) continue;
+    out.add(id);
+    for (const c of children.get(id) ?? []) stack.push(c);
+  }
+  return out;
+}

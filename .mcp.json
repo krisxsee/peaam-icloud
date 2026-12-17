@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "peaam-local": {
+      "command": "bun",
+      "args": [".claude/mcp-proxy.ts"]
+    }
+  }
+}

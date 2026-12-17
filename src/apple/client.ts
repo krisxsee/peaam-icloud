@@ -1,0 +1,295 @@
+import { UA, absorbCookies, cookieHeader, type Jar } from "./session";
+import { BASE_URL } from "../config";
+import { accounts, webVersion, type Account, type AppleState } from "../store";
+import { NOTES_ZONE, type CloudKitRecord, type RecordDelete, type RecordUpdate } from "./codec/cloudkit";
+
+const SETUP = "https://setup.icloud.com/setup/ws/1";
+const ICLOUD = { Origin: "https://www.icloud.com", Referer: "https://www.icloud.com/", "User-Agent": UA };
+const icloudJson = (jar: Jar) => ({ ...ICLOUD, Accept: "application/json", "Content-Type": "application/json", Cookie: cookieHeader(jar) });
+
+// The numbers iCloud's own Notes web app sends, so every call matches today's iCloud.
+type WebVersion = { build: string; ckjsBuild: string; ckjs: string };
+let web: WebVersion = webVersion.get<WebVersion>() ?? { build: "2642Build23", ckjsBuild: "2310ProjectDev27", ckjs: "2.6.4" };
+
+// Reads them from iCloud's public pages: the build from the home page, the CloudKit library's from the Notes app.
+export async function refreshWebVersion(): Promise<void> {
+  const page = (url: string) => fetch(url, { headers: ICLOUD, signal: AbortSignal.timeout(10_000) }).then((r) => r.text());
+  const [home, notes] = await Promise.all([page("https://www.icloud.com/"), page("https://www.icloud.com/applications/notes3/current/en-us/index.html")]).catch(() => ["", ""]);
+  const build = home.match(/data-cw-private-build-number="([^"]+)"/)?.[1];
+  const ck = notes.match(/\]="(\d{4}[A-Za-z]\w*)"\}.{0,160}?\]="(\d+\.\d+\.\d+)"/s);
+  if (!build || !ck) return console.error("[apple] iCloud's version numbers not found; keeping", web);
+  web = { build, ckjsBuild: ck[1]!, ckjs: ck[2]! };
+  webVersion.put(web);
+}
+
+// iCloud's web login: an Apple session token becomes web cookies and the Notes database address.
+export function accountLogin(jar: Jar, clientId: string, sessionToken: string, trustToken: string | null, signal?: AbortSignal): Promise<Response> {
+  return fetch(`${SETUP}/accountLogin?${new URLSearchParams({ clientBuildNumber: web.build, clientMasteringNumber: web.build, clientId })}`, {
+    method: "POST",
+    headers: icloudJson(jar),
+    body: JSON.stringify({ dsWebAuthToken: sessionToken, extended_login: true, trustToken: trustToken ?? "" }),
+    signal,
+  });
+}
+
+// Why the user has to come back to the web app before Notes work again.
+export type ReconnectReason = "signin" | "device" | "terms";
+
+/** What a stored Apple status asks of the user: nothing when connected. */
+export const reasonOf = (status: Account["apple_status"] | undefined): ReconnectReason | null => (status === "ok" ? null : status === "terms" ? "terms" : "signin");
+
+/** What an AI tells the user for each reason. */
+export const reasonText = (reason: ReconnectReason): string =>
+  reason === "terms"
+    ? `Apple needs updated iCloud terms accepted before Notes can work. Tell the user to open https://www.icloud.com/, accept the terms, then open ${BASE_URL}/settings and tap "I've accepted the terms".`
+    : reason === "device"
+    ? `Apple needs a fresh approval on a trusted device before Notes can be read. Ask the user to open ${BASE_URL}/settings and follow the step shown there.`
+    : `Apple sign-in expired. Ask the user to reconnect at ${BASE_URL}/settings.`;
+
+export class ReconnectError extends Error {
+  constructor(public reason: ReconnectReason) {
+    super(reasonText(reason));
+  }
+}
+
+export class CloudKitError extends Error {
+  constructor(public status: number, public code: string | undefined, message: string) {
+    super(message);
+  }
+}
+
+// CloudKit's own hierarchy link, set on every record as Apple's client does: note under folder, attachment under note.
+export type RecordCreate = { recordName: string; recordType: string; fields: Record<string, unknown>; parentRecordName?: string };
+
+type ZonePage = { records: CloudKitRecord[]; syncToken: string | undefined; moreComing: boolean };
+
+const PCS_DEADLINE_MS = 40_000;
+type PcsOutcome = "ok" | "device" | "web-access-off" | "timeout";
+
+// Apple's "try again": for the whole call, or for one record when records don't stand alone.
+const TRY_AGAIN = /^(TRY_AGAIN_LATER|THROTTLED)$/;
+const BUSY_REASON = /op-lock|concurrent write|rejecting update/i;
+const busy = (res: Response, data: any, body: any): boolean =>
+  res.status === 503 || TRY_AGAIN.test(data?.serverErrorCode) ||
+  (body?.atomic !== false && (data?.records ?? []).some((r: any) => TRY_AGAIN.test(r.serverErrorCode) || BUSY_REASON.test(r.reason)));
+
+export type ModifyResult = { recordName: string; ok: true; record: CloudKitRecord } | { recordName: string; ok: false; code: string; reason: string };
+
+export class AppleClient {
+  private constructor(
+    readonly accountId: string,
+    readonly dsid: string,
+    private state: AppleState,
+  ) {}
+
+  static async load(accountId: string): Promise<AppleClient> {
+    const account = accounts.get(accountId);
+    const reason = reasonOf(account?.apple_status);
+    if (reason === "terms") throw new ReconnectError(reason);
+    const state = reason ? null : accounts.state(accountId);
+    if (!account || !state) throw new ReconnectError("signin");
+    const client = new AppleClient(accountId, account.dsid, state);
+    if (!state.jar["X-APPLE-WEBAUTH-TOKEN"] && !(await client.renew())) {
+      accounts.markReconnect(accountId);
+      throw new ReconnectError("signin");
+    }
+    return client;
+  }
+
+  static async retryTerms(accountId: string): Promise<"ok" | "terms" | "signin"> {
+    const account = accounts.get(accountId);
+    // Checking again after the terms were accepted leaves a working account as it is.
+    if (account?.apple_status === "ok") return "ok";
+    const state = account && account.apple_status === "terms" ? accounts.state(accountId) : null;
+    if (!account || !state) {
+      if (account) accounts.markReconnect(accountId);
+      return "signin";
+    }
+    try {
+      if (!(await new AppleClient(accountId, account.dsid, state).renew())) {
+        accounts.markReconnect(accountId);
+        return "signin";
+      }
+      accounts.markConnected(accountId);
+      return "ok";
+    } catch (e) {
+      if (e instanceof ReconnectError && e.reason === "terms") return "terms";
+      throw e;
+    }
+  }
+
+  private params(): URLSearchParams {
+    return new URLSearchParams({
+      clientBuildNumber: web.build,
+      clientMasteringNumber: web.build,
+      clientId: this.state.clientId,
+      dsid: this.dsid,
+    });
+  }
+
+  private post(url: string, body: unknown, wait = 6_000): Promise<{ res: Response; data: any }> {
+    return this.exchange(url, () => fetch(url, { method: "POST", headers: icloudJson(this.state.jar), body: JSON.stringify(body), signal: AbortSignal.timeout(wait) }));
+  }
+
+  // Makes every Apple call: logs failures and calls over two seconds, saves changed cookies, parses the answer.
+  private async exchange(url: string, send: () => Promise<Response>): Promise<{ res: Response; data: any }> {
+    const before = cookieHeader(this.state.jar);
+    const t0 = performance.now();
+    const label = url.replace(/^https?:\/\/[^/]+/, "").replace(/\?.*/, "");
+    const res = await send();
+    const ms = Math.round(performance.now() - t0);
+    if (!res.ok || ms > 2000) console.warn(`[apple] ${res.status} ${label} ${ms}ms`);
+    absorbCookies(this.state.jar, res);
+    if (cookieHeader(this.state.jar) !== before) accounts.saveState(this.accountId, this.state);
+    const text = await res.text();
+    let data: any = null;
+    try { data = JSON.parse(text); } catch { data = { reason: text.slice(0, 300) }; }
+    return { res, data };
+  }
+
+  // Session upkeep: accountLogin with the stored session token stands in for the browser's re-login.
+  private async renew(): Promise<boolean> {
+    const token = this.state.sessionToken;
+    if (!token) return false;
+    const { res, data } = await this.exchange(`${SETUP}/accountLogin`, () => accountLogin(this.state.jar, this.state.clientId, token, this.state.trustToken, AbortSignal.timeout(6_000)));
+    if (!res.ok || !data?.dsInfo?.dsid || data.hsaChallengeRequired) return false;
+    if (data.termsUpdateNeeded) {
+      accounts.markTerms(this.accountId);
+      throw new ReconnectError("terms");
+    }
+    if (!this.state.jar["X-APPLE-WEBAUTH-TOKEN"]) return false;
+    if (data.webservices?.ckdatabasews?.url) this.state.ckUrl = data.webservices.ckdatabasews.url;
+    accounts.saveState(this.accountId, this.state);
+    return true;
+  }
+
+  private async requestPcs(derivedFromUserAction: boolean, isFinalAttempt = false): Promise<{ ready: boolean; data: any }> {
+    const { res, data } = await this.post(`${SETUP}/requestPCS?${this.params()}`, { appName: "notes3", derivedFromUserAction, isFinalAttempt });
+    if (res.status === 421 || res.status === 450 || /missing X-APPLE-WEBAUTH-TOKEN cookie/i.test(String(data?.error ?? data?.reason ?? ""))) throw new ReconnectError("signin");
+    return { ready: res.ok && data?.status === "success", data };
+  }
+
+  // Gets the Notes keys of an Advanced Data Protection account as icloud.com does. Apple's three states: no consent (a
+  // device must tap Allow, asked only with `push`), consent without keys (ask the device to upload, then poll), keys
+  // attached. Accounts without ADP are ready at once.
+  async obtainPcs(push: boolean): Promise<PcsOutcome> {
+    const until = Date.now() + PCS_DEADLINE_MS;
+    let r = await this.requestPcs(false);
+    let asked = false;
+    while (!r.ready) {
+      const d = r.data ?? {};
+      if (d.isWebAccessAllowed === false) return "web-access-off";
+      const consented = !!d.isDeviceConsentedForPCS;
+      if (!consented && !push) return "device";
+      // The first round asks at once: the consent push, or the key upload when consent stands. Later rounds wait 3 seconds
+      // each until the deadline, asking again for keys "not available".
+      if (asked) {
+        if (Date.now() >= until) break;
+        await Bun.sleep(3000);
+      }
+      r = await this.requestPcs(!asked || (consented && /not available/i.test(String(d.message ?? ""))), Date.now() + 3000 >= until);
+      asked = true;
+    }
+    if (r.ready) return "ok";
+    return r.data?.isDeviceConsentedForPCS ? "timeout" : "device";
+  }
+
+  private async ck(operation: string, body: unknown, retry = true): Promise<any> {
+    const url = `${this.state.ckUrl}/database/1/com.apple.notes/production/private/${operation}?${this.params()}&ckjsBuildVersion=${web.ckjsBuild}&ckjsVersion=${web.ckjs}`;
+    // A timed out read is retried once. A write waits longer, since Apple saves large notes slowly, and is never resent:
+    // its change tag makes the caller's retry safe.
+    const writing = operation === "records/modify";
+    const send = () => this.post(url, body, writing ? 30_000 : undefined);
+    let { res, data } = await send().catch(async (e) => {
+      if (writing || !(e instanceof Error) || !/Timeout|Abort/.test(e.name)) throw e;
+      return send();
+    });
+    // Apple answers "try again", with a wait in seconds, when a device saves the same records or many calls run at once.
+    for (let attempt = 0; attempt < 3 && busy(res, data, body); attempt++) {
+      await Bun.sleep(Math.min(data?.retryAfter * 1000 || 500 * 2 ** attempt, 10_000));
+      ({ res, data } = await send());
+    }
+    if (res.ok) return data;
+    // With Advanced Data Protection the private database stays closed until a device approves web access.
+    if (res.status === 403 && /private db access disabled/i.test(String(data?.reason ?? ""))) {
+      if (retry && (await this.obtainPcs(false)) === "ok") return this.ck(operation, body, false);
+      throw new ReconnectError("device");
+    }
+    if ((res.status === 401 || res.status === 421 || res.status === 450) && retry) {
+      if (await this.renew()) {
+        if ((await this.obtainPcs(false)) !== "ok") throw new ReconnectError("device");
+        return this.ck(operation, body, false);
+      }
+      // A 401 renewal cannot fix stays Apple's error; 421 and 450 mean the session is gone.
+      if (res.status !== 401) {
+        accounts.markReconnect(this.accountId);
+        throw new ReconnectError("signin");
+      }
+    }
+    throw new CloudKitError(res.status, data?.serverErrorCode, data?.reason ?? `CloudKit ${operation} failed with ${res.status}`);
+  }
+
+  async zoneChanges(input: { syncToken?: string; desiredKeys: string[]; desiredRecordTypes: string[] }): Promise<ZonePage> {
+    const data = await this.ck("changes/zone", {
+      zones: [{ zoneID: NOTES_ZONE, reverse: true, syncToken: input.syncToken, desiredKeys: input.desiredKeys, desiredRecordTypes: input.desiredRecordTypes }],
+    });
+    const zone = data?.zones?.[0];
+    if (!zone) throw new CloudKitError(200, undefined, "No Notes zone in response");
+    if (zone.serverErrorCode) throw new CloudKitError(200, zone.serverErrorCode, zone.reason ?? zone.serverErrorCode);
+    return { records: zone.records ?? [], syncToken: zone.syncToken, moreComing: zone.moreComing === true };
+  }
+
+  // Apple takes 200 records per lookup; larger sets go as batches side by side.
+  async lookup(recordNames: string[], desiredKeys?: string[]): Promise<CloudKitRecord[]> {
+    const batches = Array.from({ length: Math.ceil(recordNames.length / 200) }, (_, i) => recordNames.slice(i * 200, i * 200 + 200));
+    const pages = await Promise.all(batches.map((batch) => this.ck("records/lookup", { records: batch.map((recordName) => ({ recordName })), zoneID: NOTES_ZONE, ...(desiredKeys ? { desiredKeys } : {}) })));
+    const records: any[] = pages.flatMap((data) => data?.records ?? []);
+    // A record Apple holds back for now is never a missing one.
+    const held = records.find((r) => TRY_AGAIN.test(r.serverErrorCode));
+    if (held) throw new CloudKitError(503, held.serverErrorCode, held.reason);
+    return records.filter((r) => r?.recordType && r.fields);
+  }
+
+  // All or nothing, unless `atomic` is off: then each record lands or fails alone. An entry without a change tag is a create.
+  async modify(updates: (RecordUpdate | RecordCreate | RecordDelete)[], atomic = true): Promise<ModifyResult[]> {
+    const data = await this.ck("records/modify", {
+      operations: updates.map((u) =>
+        "delete" in u
+          ? { operationType: "forceDelete", record: { recordName: u.recordName, recordType: u.recordType, recordChangeTag: u.recordChangeTag } }
+          : {
+              operationType: !("recordChangeTag" in u) ? "create" : "force" in u && u.force ? "forceUpdate" : "update",
+              record: {
+                recordName: u.recordName,
+                recordType: u.recordType,
+                ...("recordChangeTag" in u ? { recordChangeTag: u.recordChangeTag } : {}),
+                fields: u.fields,
+                ...(u.parentRecordName ? { parent: { recordName: u.parentRecordName } } : {}),
+              },
+            },
+      ),
+      zoneID: NOTES_ZONE,
+      atomic,
+    });
+    return (data?.records ?? []).map((r: any) =>
+      r.serverErrorCode
+        ? { recordName: r.recordName, ok: false as const, code: String(r.serverErrorCode), reason: String(r.reason ?? r.serverErrorCode) }
+        : { recordName: r.recordName, ok: true as const, record: r },
+    );
+  }
+
+  // Uploads an asset: get a signed URL for the record field, POST the bytes, put the receipt in the record.
+  async uploadAsset(input: { recordName: string; recordType: string; fieldName: string; bytes: Uint8Array | Promise<Uint8Array> }): Promise<Record<string, unknown>> {
+    const data = await this.ck("assets/upload", { tokens: [{ recordName: input.recordName, recordType: input.recordType, fieldName: input.fieldName }], zoneID: NOTES_ZONE });
+    const url = data?.tokens?.[0]?.url;
+    if (typeof url !== "string") throw new CloudKitError(200, undefined, "No upload URL returned");
+    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: await input.bytes, signal: AbortSignal.timeout(30_000) });
+    const body: any = await res.json().catch(() => null);
+    if (!res.ok || !body?.singleFile?.receipt) throw new CloudKitError(res.status, undefined, `Asset upload failed with ${res.status}`);
+    return body.singleFile;
+  }
+
+  // Asset downloads are signed URLs; no cookies, short expiry.
+  async download(url: string): Promise<Response> {
+    return fetch(url, { headers: ICLOUD, signal: AbortSignal.timeout(30_000) });
+  }
+}

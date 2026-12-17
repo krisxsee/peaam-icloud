@@ -1,0 +1,1487 @@
+import { CloudKitError, type AppleClient, type ModifyResult, type RecordCreate } from "../apple/client";
+import type { CloudKitRecord, RecordDelete, RecordUpdate } from "../apple/codec/cloudkit";
+import { classifyNoteRecord, classifyNoteText, isGone, type OkNoteDecodeResult } from "../apple/codec/decodeNoteRecord";
+import { decodeTableMarkdown, encodeTableDocument, gridFromTableDocument, parseTableDocument, roundTrippedTable, showCellEmbeds, tableEmbedIds, type CellEmbed, type FormattedCell } from "../apple/codec/decodeTableRecord";
+import { b64, buildFolderCreateFields, buildFolderMoveFields, buildFolderRenameFields, buildNoteCreateFields, buildNoteMoveFields, buildNoteUpdateFields, TRASH_FOLDER_RECORD_NAME } from "../apple/codec/encodeNoteRecord";
+import { reconcileNoteFormat } from "../apple/codec/formatReconcile";
+import { renderMarkdownTable } from "../apple/codec/markdownTable";
+import { attachEmbedRun, decodeAttachmentFilename, OBJECT_REPLACEMENT_CHARACTER as FFFC, parseAssetField, placeholderOffsets, renderPlaceholders, type EmbedSlot } from "../apple/codec/noteAttachments";
+import { applyTextEdit, buildInitialNoteDocument, computeSplices, encodeNoteDocument, noteDocumentRoundTrips, parseNoteDocument, validateDocumentInvariants, type NoteDocument } from "../apple/codec/noteDocument";
+import { formatsRoundTripEqual, PLAIN_STYLE, type FormatParagraph } from "../apple/codec/noteFormat";
+import { HASHTAG_RE } from "../apple/codec/parseNoteMarkdown";
+import { compressNoteDocument, decompressNoteDocument } from "../apple/codec/noteText";
+import { renderNoteMarkdown } from "../apple/codec/renderNoteMarkdown";
+import { applyTableEdit } from "../apple/codec/tableEdit";
+import { buildTableDocument } from "../apple/codec/tableSeed";
+import { decodeViewSize, encodeViewSize, userSpecificRecordName, type ViewSize } from "../apple/codec/attachmentViewSize";
+import { defaultSizeOf, extOf, HASHTAG_UTI, isReadable, kindOf, LINK_UTI, MATH_RESULT_UTI, mimeOf, PAPER_UTI, sizesOf, TABLE_UTI, URL_PREVIEW_UTI, utiOfName } from "../apple/codec/uti";
+import { RETRY_MS } from "../config";
+import { grants, kept, noteIndex, replicaId } from "../store";
+import { applyEdits, CARD_LINES, cardDisplay, drawingLine, EditRefused, Fault, FENCE, fileDisplay, formatEmbedMarker, fromMarkdown, LIST_ITEM, Missing, normalize, ROW, SEPARATOR, svgId, toMarkdown, withDrawings, withSize, withSvgs, type Edit } from "./edit";
+import { asLink, draft, linkPin, linkTitle, type Draft, type DraftContext, type Use } from "./draft";
+import { INVISIBLE_RE, layoutNote, merge, tableRuns, type Kept, type Layout } from "./layout";
+import { QUICK_NOTES, descendants, fixedFolder, isTrash, titleKey, titleOf, placement, stamp, embedText, folderPath, noteById, refreshIndex, rememberFolder, rememberMaps, rememberNote, rememberPlacement, rememberTag, replicaMaps, syncIndex, type AccountIndex, type NoteMeta, type ReplicaMaps, type Seen } from "./index";
+import { allowedFolders, defaultFolder } from "./scope";
+import { findFolder } from "./search";
+import { drawingSvg, newDrawing, redraw, type KeptDrawing } from "./drawing";
+import { readPaper } from "../apple/codec/paperBundle";
+import { drawingPng } from "./preview";
+import { cardMetadataSize, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, linkTargetId, newId, standardTag, tableRecord, urlPreviewRecord, type AttachmentSource, type LinkTarget } from "./records";
+import { fetchAddress } from "./web";
+
+export class NotFound extends Error {}
+/** The note or folder named is gone or outside the shared folders. */
+export class Gone extends NotFound {}
+export class Conflict extends Error {}
+
+const PARALLEL_FETCHES = 6;
+const DAY = 24 * 60 * 60 * 1000;
+
+type AttachmentInfo = { id: string; name: string; type: string; url: string; size?: number };
+type ReadNote = {
+  id: string; title: string; folderId: string; folder: string; modified: number; created: number; markdown: string;
+  editable: boolean; reason?: string; attachments: AttachmentInfo[]; files: Map<string, CloudKitRecord>;
+};
+export type WriteResult = { id: string; changed: boolean; summary: string; title: string; pictures?: Uint8Array[]; drew?: boolean; /** The version this edit made, and the one before it. */ at?: number; before?: number; /** [[Titles]] that name no shared note and stay plain text. */ unlinked?: string[] };
+/** The whole note as it should read, edits on it, a time to bring it back to, or a new title. */
+type EditInput = { noteId: string; markdown?: string; edits?: Edit[]; restore?: string; title?: string };
+type CreateInput = { folderId: string; markdown: string; requestId: string };
+
+type Decoded = {
+  record: CloudKitRecord;
+  classified: OkNoteDecodeResult;
+  /** Null when the note reads but cannot be written here. */
+  layout: Layout | null;
+  /** Why the note cannot be written here; absent when it can. */
+  readOnly?: string;
+  markdown: string;
+  /** What each embed reads as, in document order. */
+  displays: string[];
+  attachments: AttachmentInfo[];
+  attachmentRecords: Map<string, CloudKitRecord>;
+  viewSizes: Map<string, ViewSize>;
+  /** What a tag or note link inside a table cell reads as, by attachment id. */
+  cellText: Map<string, string>;
+};
+
+// ---- helpers ----------------------------------------------------------------
+
+// One writer per note at a time in this process; Apple's change tag catches the rest.
+const locks = new Map<string, Promise<unknown>>();
+async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const run = (locks.get(key) ?? Promise.resolve()).catch(() => {}).then(fn);
+  locks.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (locks.get(key) === run) locks.delete(key);
+  }
+}
+
+const utf8 = new TextDecoder();
+const decodeField = (v: unknown): string => (typeof v === "string" ? utf8.decode(Buffer.from(v, "base64")).replace(INVISIBLE_RE, "") : "");
+const refName = (field: unknown): string | undefined => (field as any)?.value?.recordName;
+const slotKey = (s: EmbedSlot) => (s.kind === "attachment" ? `${s.ref.attachmentIdentifier}|${s.ref.typeUti}` : `?|${s.typeUti ?? ""}`);
+const slotsEqual = (a: readonly EmbedSlot[], b: readonly EmbedSlot[]) => a.length === b.length && a.every((s, i) => slotKey(s) === slotKey(b[i]!));
+const attachmentSlot = (id: string, typeUti: string): EmbedSlot => ({ kind: "attachment", ref: { attachmentIdentifier: id, typeUti } });
+// Drawing svgs are kept by their stroke file's checksum, so each downloads once per change; the agent's elements are
+// kept by the drawing's id, so they read back as written.
+const svgKey = (fields: Record<string, unknown> | undefined) => {
+  const sum = ((fields?.PaperDatabase as { value?: { fileChecksum?: unknown } } | undefined)?.value)?.fileChecksum;
+  return typeof sum === "string" ? `svg:${sum}` : undefined;
+};
+const partsKey = (id: string) => `parts:${id}`;
+// Stroke files are kept by checksum, so a drawing downloads at most once per change.
+const fileKey = (fields: Record<string, unknown> | undefined) => svgKey(fields)?.replace(/^svg:/, "paperfile:");
+const strokeFile = async (client: AppleClient, att: CloudKitRecord | undefined) => {
+  const key = fileKey(att?.fields), known = key ? kept.get<string>(client.accountId, key) : null;
+  if (known) return new Uint8Array(Buffer.from(known, "base64"));
+  const asset = parseAssetField(att?.fields.PaperDatabase);
+  const bytes = asset ? await client.download(asset.downloadURL).then(async (res) => (res.ok ? new Uint8Array(await res.arrayBuffer()) : undefined), () => undefined) : undefined;
+  if (bytes && key) kept.put(client.accountId, key, Buffer.from(bytes).toString("base64"));
+  return bytes;
+};
+async function readDrawing(client: AppleClient, id: string, att: CloudKitRecord | undefined): Promise<[string, string | null]> {
+  const key = svgKey(att?.fields);
+  const known = key ? kept.get<string>(client.accountId, key) : null;
+  if (known) return [id, known];
+  // A missing, failed or unreadable file reads as a file this time; a later read tries again.
+  const bytes = await strokeFile(client, att);
+  if (!bytes) { console.warn(`[paper] ${id} stroke file missing or not downloaded`); return [id, null]; }
+  const read = readPaper(bytes);
+  if (!read) return [id, null];
+  const { svg } = drawingSvg(id, read, kept.get<KeptDrawing>(client.accountId, partsKey(id)));
+  if (key) kept.put(client.accountId, key, svg);
+  return [id, svg];
+}
+// An address whose path ends like a file other than a web page is fetched even when the note already links it. A site's
+// own name doesn't count: obsidian.md serves a page.
+const fileNamed = (url: string) => { const uti = utiOfName(url.replace(/^https?:\/\/[^/?#]*|[?#].*/g, "")); return !!uti && mimeOf(uti) !== "text/html"; };
+// The size an embed shows: the stored one, else Apple's default, or a card's from its metadata.
+const shownSize = (uti: string, att: CloudKitRecord | undefined, stored?: ViewSize) =>
+  stored ?? (uti === URL_PREVIEW_UTI ? cardMetadataSize(decodeField(att?.fields.MetadataData?.value)) : sizesOf(uti).length ? defaultSizeOf(uti) : undefined);
+
+// Each account's newest notes stay in memory, so the next read or write of one needs no fetch.
+const SEEN_LIMIT = 100;
+function remember(index: AccountIndex, noteId: string, seen: Seen) {
+  index.seen.delete(noteId);
+  index.seen.set(noteId, seen);
+  if (index.seen.size > SEEN_LIMIT) index.seen.delete(index.seen.keys().next().value!);
+}
+
+// Records looked up into `related`; one Apple doesn't have is kept as null, so it is asked for once.
+async function fill(client: AppleClient, related: Map<string, CloudKitRecord | null>, ids: Iterable<string>) {
+  const missing = [...new Set(ids)].filter((id) => !related.has(id));
+  if (!missing.length) return;
+  for (const r of await client.lookup(missing)) related.set(r.recordName, r);
+  for (const id of missing) if (!related.has(id)) related.set(id, null);
+}
+
+// A live note's folder inside the grant; anything else reads as not found.
+function visibleFolder(index: AccountIndex, record: CloudKitRecord, allowed: Set<string>): string {
+  const folderId = placement(index, record.recordName, refName(record.fields.Folder));
+  if (isGone(record) || !allowed.has(folderId)) throw new Gone("Note not found.");
+  return folderId;
+}
+
+// A live note inside the grant, fetched in one trip with the records its last read needed. `reuse` starts from the copy
+// last seen; Apple's change tag catches a stale one.
+async function visibleNote(client: AppleClient, index: AccountIndex, noteId: string, allowed: Set<string>, reuse = false): Promise<Seen & { folderId: string }> {
+  const seen = index.seen.get(noteId);
+  if (reuse && seen) return { ...seen, folderId: visibleFolder(index, seen.record, allowed) };
+  const asked = [...(seen?.related.keys() ?? [])];
+  // Apple answers a lookup record by record, so small parallel lookups beat one large one.
+  const batches = [[noteId], ...Array.from({ length: Math.ceil(asked.length / 10) }, (_, i) => asked.slice(i * 10, i * 10 + 10))];
+  const found = new Map((await Promise.all(batches.map((b) => client.lookup(b)))).flat().map((r) => [r.recordName, r]));
+  const record = found.get(noteId);
+  if (!record || record.recordType !== "Note") throw new Gone("Note not found.");
+  const fresh: Seen = { record, related: new Map(asked.map((id) => [id, found.get(id) ?? null])) };
+  remember(index, noteId, fresh);
+  return { ...fresh, folderId: visibleFolder(index, record, allowed) };
+}
+
+async function lookupMap(client: AppleClient, ids: string[]): Promise<Map<string, CloudKitRecord>> {
+  return new Map((await client.lookup(ids)).map((r) => [r.recordName, r]));
+}
+
+const zoneOwner = (record: CloudKitRecord): string | undefined => (record.fields.Folder?.value as any)?.zoneID?.ownerRecordName;
+// The owner of the account's zone, from any note; it names note links and preview sizes.
+async function accountOwner(client: AppleClient, index: AccountIndex): Promise<string | undefined> {
+  const any = index.owner ? undefined : index.notes.keys().next().value;
+  if (any) { const [r] = await client.lookup([any]); index.owner = r && zoneOwner(r); }
+  return index.owner;
+}
+
+function parseViewSizeRecords(records: CloudKitRecord[]): Map<string, ViewSize> {
+  const sizes = new Map<string, ViewSize>();
+  for (const r of records) {
+    const attId = r.recordName.split("::").pop();
+    if (!attId) continue;
+    const field = r.fields.MergeablePreferredViewSizeEncrypted;
+    if (r.fields.Deleted?.value !== 1 && field && typeof field.value === "string") sizes.set(attId, decodeViewSize(field.value));
+  }
+  return sizes;
+}
+
+// A link carries its target's id, so it reads the same whatever other notes are titled.
+const wikilink = (title: string, target?: string) => `[[${title.replace(/[\[\]]/g, "")}${target ? `|note:${target}` : ""}]]`;
+
+// A native note link shows as [[Title]]: the target's current title, else Apple's stored text.
+function wikilinkText(index: AccountIndex, att: CloudKitRecord | undefined): string {
+  const id = linkTargetId(decodeField(att?.fields.TokenContentIdentifierEncrypted?.value));
+  const target = id ? noteById(index, id) : undefined;
+  return wikilink(target?.title || decodeField(att?.fields.AltTextEncrypted?.value) || "Untitled", target?.id);
+}
+
+// A table's stored document, when it has one.
+const tableBytes = (att: CloudKitRecord | undefined) => { const v = att?.fields.MergeableDataEncrypted?.value; return typeof v === "string" ? Buffer.from(v, "base64") : null; };
+
+// The table as Apple stores it, tags and note links in its cells included.
+function currentGrid(att: CloudKitRecord | undefined): FormattedCell[][] {
+  const bytes = tableBytes(att);
+  try { return bytes ? gridFromTableDocument(parseTableDocument(bytes)) : []; } catch { return []; }
+}
+
+// A table edited to the new grid and checked both ways: its new document, or null when unchanged.
+function updatedTable(att: CloudKitRecord, grid: FormattedCell[][], replica: Uint8Array): string | null {
+  const bytes = tableBytes(att);
+  const doc = bytes && roundTrippedTable(bytes);
+  if (!doc) throw new Fault("Table change: the table's document does not round-trip.");
+  if (!applyTableEdit(doc, grid, replica)) return null;
+  const encoded = encodeTableDocument(doc);
+  if (!roundTrippedTable(encoded)) throw new Fault("Table change: the edited table failed its round-trip gate.");
+  return encoded.toString("base64");
+}
+
+// What a cell reads as to the AI: no invisible characters, no padding.
+const cellSeen = (c: FormattedCell) => JSON.stringify({ text: c.text.replace(INVISIBLE_RE, "").trim(), spans: c.text.trim() === c.text ? c.spans : [] });
+
+// Turns #tags and [[note links]] in a cell's text into placeholders, shrinking each span. A link to no shared note becomes its title as plain text.
+const CELL_EMBED = new RegExp(`\\[\\[([^\\]\\n]+)\\]\\]|${HASHTAG_RE.source}`, "gu");
+function cellWithEmbeds(cell: FormattedCell, newTag: ((tag: string) => string) | null, newLink: (raw: string) => string | null): FormattedCell {
+  if (!cell.text.includes("#") && !cell.text.includes("[[")) return cell;
+  const spans = cell.spans.length ? cell.spans : [{ ...PLAIN_STYLE, length: cell.text.length }];
+  const starts = spans.map((_, i) => spans.slice(0, i).reduce((n, s) => n + s.length, 0));
+  const spanAt = (at: number) => starts.findLastIndex((s) => s <= at);
+  const saved = spans.map(() => 0);
+  const embeds: CellEmbed[] = [];
+  const text = cell.text.replace(CELL_EMBED, (whole, link: string | undefined, tag: string | undefined, at: number) => {
+    const i = spanAt(at);
+    const span = spans[i]!;
+    if (span.code || span.link || spanAt(at + whole.length - 1) !== i) return whole;
+    const id = link !== undefined ? newLink(link) : newTag ? newTag(tag!) : null;
+    const out = id ? FFFC : link !== undefined ? linkTitle(link) : whole;
+    if (id) embeds.push({ id, uti: link !== undefined ? LINK_UTI : HASHTAG_UTI });
+    saved[i]! += whole.length - out.length;
+    return out;
+  });
+  if (text === cell.text) return cell;
+  return { text, spans: cell.spans.length ? spans.map((s, i) => ({ ...s, length: s.length - saved[i]! })) : [], ...(embeds.length ? { embeds } : {}) };
+}
+
+// ---- read -------------------------------------------------------------------
+
+// Embeds read as text the AI can copy back: tables as markdown, links as [[Title]], files as markers. Records come from
+// `related`, looked up when missing; it then holds exactly what the note needs, so the next lookup fetches them
+// together. `drawn` loads a drawing's svg in the file's place.
+async function decode(client: AppleClient, index: AccountIndex, record: CloudKitRecord, related: Map<string, CloudKitRecord | null>, drawn = false): Promise<Decoded> {
+  const classified = classifyNoteRecord(record);
+  if (classified.status === "deleted") throw new Gone("Note was deleted.");
+  if (classified.status === "unsyncable") {
+    // The note exists and is shared but its body can't be read: the reply says that, never "not found".
+    if (classified.reason === "locked") throw new EditRefused("This note is password-protected in Apple Notes. Unlock it there first.");
+    throw new EditRefused(classified.reason === "missing-body" ? "Note body is unavailable right now. Try again shortly." : "Note body cannot be decoded here. Edit it in Apple Notes.");
+  }
+
+  const ids = classified.embedSlots.flatMap((s) => (s.kind === "attachment" ? [s.ref.attachmentIdentifier] : []));
+  index.owner ??= zoneOwner(record);
+  const owner = index.owner;
+  const usIds = owner ? ids.map((id) => userSpecificRecordName(owner, id)) : [];
+  await fill(client, related, [...ids, ...usIds]);
+  const attachmentRecords = new Map(ids.flatMap((id) => { const r = related.get(id); return r ? [[id, r] as const] : []; }));
+  const sizeRecords = usIds.flatMap((id) => related.get(id) ?? []);
+  const viewSizes = parseViewSizeRecords(sizeRecords);
+  const versionMap = [...attachmentRecords.values()].find((a) => typeof a.fields.ReplicaIDToNotesVersionDataEncrypted?.value === "string")?.fields.ReplicaIDToNotesVersionDataEncrypted?.value as string | undefined;
+  if (versionMap) rememberMaps(client.accountId, { attachments: versionMap });
+
+  // Tags and note links typed inside table cells live in their own records.
+  const cellIds = [...new Set(classified.embedSlots.flatMap((s) => { if (s.kind !== "attachment" || s.ref.typeUti !== TABLE_UTI) return []; try { const b = tableBytes(attachmentRecords.get(s.ref.attachmentIdentifier)); return b ? tableEmbedIds(b) : []; } catch { return []; } }))];
+  await fill(client, related, cellIds);
+  const needed = new Set([...ids, ...usIds, ...cellIds]);
+  for (const id of related.keys()) if (!needed.has(id)) related.delete(id);
+  const cellText = new Map<string, string>();
+  for (const id of cellIds) {
+    const r = related.get(id);
+    if (r) cellText.set(id, decodeField(r.fields.UTIEncrypted?.value) === LINK_UTI ? wikilinkText(index, r) : decodeField(r.fields.AltTextEncrypted?.value) || "#tag");
+  }
+  const attachments: AttachmentInfo[] = [];
+  // Embeds that stand alone on a plain line: only there does a drawing have its svg.
+  const format = classified.format ?? [];
+  const alone = new Set(!drawn ? [] : slotsByParagraph(format).flatMap((s, p) => (format[p]!.text === FFFC && format[p]!.kind === "body" && !format[p]!.blockQuoteLevel ? s : [])));
+  const svgs = new Map(await Promise.all(classified.embedSlots.flatMap((s, i) => (s.kind === "attachment" && kindOf(s.ref.typeUti) === "drawing" && alone.has(i) ? [readDrawing(client, s.ref.attachmentIdentifier, attachmentRecords.get(s.ref.attachmentIdentifier))] : []))));
+  const displays = classified.embedSlots.map((slot, i) => {
+    if (slot.kind === "unknown") return formatEmbedMarker(slot.typeUti);
+    const { attachmentIdentifier: id, typeUti } = slot.ref;
+    const att = attachmentRecords.get(id);
+    const storedSize = viewSizes.get(id);
+    if (typeUti === LINK_UTI) return wikilinkText(index, att);
+    if (typeUti === HASHTAG_UTI) return decodeField(att?.fields.AltTextEncrypted?.value) || "#tag";
+    if (typeUti === URL_PREVIEW_UTI) {
+      const url = decodeField(att?.fields.URLStringEncrypted?.value);
+      return cardDisplay(decodeField(att?.fields.TitleEncrypted?.value) || url, url, shownSize(typeUti, att, storedSize)!);
+    }
+    if (typeUti === MATH_RESULT_UTI) return decodeField(att?.fields.AltTextEncrypted?.value);
+    if (typeUti === TABLE_UTI) {
+      const bytes = tableBytes(att);
+      try {
+        if (bytes) return decodeTableMarkdown(bytes, (cid) => cellText.get(cid) ?? "").replace(INVISIBLE_RE, "");
+      } catch { /* an unreadable table keeps its marker */ }
+      return formatEmbedMarker(typeUti, id);
+    }
+    const name = decodeAttachmentFilename(att?.fields.TitleEncrypted, id, typeUti);
+    const bytes = (att?.fields.FileSize?.value as number | undefined) ?? (parseAssetField(att?.fields.FallbackImage) ?? parseAssetField(att?.fields.FallbackPDF))?.size;
+    if (!attachments.some((a) => a.id === id)) attachments.push({ id, name, type: typeUti, url: "", ...(bytes ? { size: bytes } : {}) });
+    const svg = alone.has(i) && svgs.get(id);
+    return svg ? drawingLine(svg) : fileDisplay(name, id, shownSize(typeUti, att, storedSize));
+  });
+  const layout = classified.format ? layoutNote(classified.format, classified.markdownText, displays) : null;
+  const markdown = layout?.markdown ?? renderPlaceholders(classified.markdownText, displays).replace(INVISIBLE_RE, "");
+  const readOnly = record.fields.TextDataAsset?.value != null ? "it stores its text as a separate asset" : classified.publishable ? undefined : classified.unpublishableReason ?? "its content has no markdown form";
+  return { record, classified, layout, markdown, ...(readOnly ? { readOnly } : {}), displays, attachments, attachmentRecords, viewSizes, cellText };
+}
+
+// The markdown last handed out, kept a day: the next edit merges from it. Several copies are kept, newest first, so each chat edits from the one it read.
+const COPIES = 10;
+const copiesKey = (noteId: string) => `copies:${noteId}`;
+const handedOut = (accountId: string, noteId: string) => kept.get<string[]>(accountId, copiesKey(noteId)) ?? [];
+const handOut = (accountId: string, noteId: string, markdown: string) => kept.put(accountId, copiesKey(noteId), [markdown, ...handedOut(accountId, noteId).filter((m) => m !== markdown)].slice(0, COPIES), DAY);
+// A note's versions, each the whole note under its time to the second: after every edit, and before one when the note had changed elsewhere.
+type Version = { note: string; made: string };
+const VERSION_DAYS = 7, SECOND = 1000, HOUR = 3_600_000;
+const versionKey = (noteId: string) => `version:${noteId}:`;
+const versionTimes = (accountId: string, noteId: string) => kept.keys(accountId, versionKey(noteId)).map((k) => Number(k.slice(versionKey(noteId).length)));
+const versionAt = (accountId: string, noteId: string, at: number) => kept.get<Version>(accountId, versionKey(noteId) + at);
+// Keeps the note as it is, and returns its version's time. Versions within one second take the next one, so a time names one.
+function keepVersion(accountId: string, noteId: string, markdown: string, made: string): number {
+  const times = versionTimes(accountId, noteId), last = times.at(-1) ?? 0, note = toMarkdown(markdown);
+  if (last && versionAt(accountId, noteId, last)?.note === note) return last;
+  // Past a day only the last version of each hour stays, and the oldest, which is the note before the first edit.
+  times.forEach((t, i) => { if (i && t < Date.now() - DAY && Math.floor(t / HOUR) === Math.floor((times[i + 1] ?? 0) / HOUR)) kept.delete(accountId, versionKey(noteId) + t); });
+  const at = Math.max(Math.floor(Date.now() / SECOND) * SECOND, last + SECOND);
+  kept.put(accountId, versionKey(noteId) + at, { note, made }, VERSION_DAYS * DAY);
+  return at;
+}
+/** A version's time as the agent reads and passes it. */
+export const isoTime = (at: number) => new Date(at).toISOString().replace(".000", "");
+// The note as it was at a time: the newest version by then.
+function versionBy(accountId: string, noteId: string, time: string): Version & { at: number } {
+  const at = versionTimes(accountId, noteId).findLast((t) => t <= Date.parse(time)), version = at && versionAt(accountId, noteId, at);
+  if (!version) throw new EditRefused(`No version of this note from ${time}. Read it with history: true for the times it has.`);
+  return { ...version, at };
+}
+// Lines of one text missing from another, each counted as often as it stands.
+const linesLost = (from: string, to: string) => {
+  const left = new Map<string, number>();
+  for (const l of to.split("\n")) left.set(l, (left.get(l) ?? 0) + 1);
+  return from.split("\n").filter((l) => { const n = left.get(l) ?? 0; left.set(l, n - 1); return n <= 0; });
+};
+const solid = (lines: string[]) => lines.filter((l) => l.trim());
+const reversal = (before: string, after: string) => listed("Taken out:", solid(linesLost(before, after)), 60) + listed("Back in the note:", solid(linesLost(after, before)), 60);
+/** A shared note's versions, newest first: when each came, how, and what it changed from the one before. */
+export async function noteVersions(client: AppleClient, index: AccountIndex, noteId: string, allowed: Set<string>) {
+  await visibleNote(client, index, noteId, allowed);
+  let before: string | undefined;
+  return versionTimes(client.accountId, noteId).flatMap((at) => {
+    const v = versionAt(client.accountId, noteId, at);
+    if (!v) return [];
+    const was = before ?? v.note;
+    before = v.note;
+    return [{ at, made: v.made, removed: solid(linesLost(was, v.note)), added: solid(linesLost(v.note, was)) }];
+  }).reverse();
+}
+/** One version of a shared note, whole. */
+export async function noteVersion(client: AppleClient, index: AccountIndex, noteId: string, time: string, allowed: Set<string>) {
+  await visibleNote(client, index, noteId, allowed);
+  return versionBy(client.accountId, noteId, time);
+}
+// A note this service deleted: move may bring it back from Recently Deleted.
+const deletedKey = (noteId: string) => `deleted:${noteId}`;
+// Web addresses turned into files and drawings replaced by an edit, kept a day per note, so an agent can still use the old address or id.
+const sourcesKey = (noteId: string) => `sources:${noteId}`;
+function rememberSources(accountId: string, noteId: string, sources: [string, string][]) {
+  if (sources.length) kept.put(accountId, sourcesKey(noteId), { ...kept.get<Record<string, string>>(accountId, sourcesKey(noteId)), ...Object.fromEntries(sources) }, DAY);
+}
+function bySource(accountId: string, noteId: string, note: string): (text: string) => string {
+  const known = Object.entries(kept.get<Record<string, string>>(accountId, sourcesKey(noteId)) ?? {});
+  const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return (text) => known.reduce((t, [url, id]) => !url.startsWith("http") ? (note.includes(url) ? t : t.replaceAll(url, id)) : t.replace(new RegExp(`(!\\[[^\\]\\n]*\\]\\()${escape(url)}(?=[\\s)])`, "g"), `$1attachment:${id}`), text);
+}
+
+export async function readNote(client: AppleClient, index: AccountIndex, noteId: string, allowed: Set<string>, drawn = false): Promise<ReadNote> {
+  const { record, folderId, related } = await visibleNote(client, index, noteId, allowed);
+  const d = await decode(client, index, record, related, drawn);
+  handOut(client.accountId, record.recordName, d.markdown);
+  return {
+    id: record.recordName,
+    title: d.classified.titleLine,
+    folderId,
+    folder: folderPath(index, folderId),
+    modified: stamp(record, "modified"),
+    created: stamp(record, "created"),
+    markdown: d.markdown,
+    editable: !d.readOnly,
+    reason: d.readOnly,
+    attachments: d.attachments,
+    files: d.attachmentRecords,
+  };
+}
+
+/** A shared note's attachment as a source for create or edit. `visible` settles once its note is known to be shared. */
+async function attachmentSource(client: AppleClient, visible: Promise<unknown>, attachmentId: string, attachment: CloudKitRecord): Promise<{ name: string; uti: string; source: AttachmentSource; unnamed: boolean }> {
+  await visible.catch(() => { throw new EditRefused(`No shared file matches attachment:${attachmentId}. Use a file marker from read.`); });
+  if (attachment.recordType !== "Attachment" && attachment.recordType !== "InlineAttachment") throw new EditRefused("That marker is not a file. Use a file marker from read.");
+  const uti = (attachment.fields.UTI?.value as string) ?? "public.data";
+  const name = decodeAttachmentFilename(attachment.fields.TitleEncrypted, attachmentId, uti);
+  const mediaId = refName(attachment.fields.Media);
+  const [media] = mediaId ? await client.lookup([mediaId]) : [];
+  if (mediaId && !media) throw new EditRefused("The source file's data cannot be fetched. Use another file marker from read, or tell the user.");
+  // No stored title: the copy reads under its new record id, so the snapshot must too.
+  return { name, uti, source: { attachment, ...(media ? { media } : {}) }, unnamed: !attachment.fields.TitleEncrypted };
+}
+
+type FileContent = { name: string; type: string; bytes: Uint8Array } | { name: string; type: string; unavailable: string };
+
+/** Files of a note just read, by id, downloaded in parallel. Drawings and annotated PDFs have no Media record; Apple keeps a picture of them on the attachment. */
+export async function readFiles(client: AppleClient, note: ReadNote, ids: string[]): Promise<FileContent[]> {
+  const wanted = note.attachments.filter((a) => ids.includes(a.id));
+  const media = await lookupMap(client, wanted.flatMap((a) => (isReadable(a.type) ? refName(note.files.get(a.id)?.fields.Media) ?? [] : [])));
+  return Promise.all(wanted.map(async ({ id, name, type }): Promise<FileContent> => {
+    if (!isReadable(type)) return { name, type, unavailable: "Not a readable type (video, audio or binary)." };
+    const att = note.files.get(id);
+    const own = parseAssetField(media.get(refName(att?.fields.Media) ?? "")?.fields.Asset);
+    const asset = own ?? parseAssetField(att?.fields.FallbackImage) ?? parseAssetField(att?.fields.FallbackPDF);
+    if (!asset) return { name, type, unavailable: "No downloadable file behind this attachment." };
+    // One slow file reports itself; the others still return.
+    const bytes = await client.download(asset.downloadURL).then(async (res) => (res.ok ? new Uint8Array(await res.arrayBuffer()) : `Download failed with ${res.status}.`), () => "Apple did not send this file in time. Pass its id alone in attachments to load it by itself.");
+    if (typeof bytes === "string") return { name, type, unavailable: bytes };
+    if (own) return { name, type, bytes };
+    if (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) return { name: name.endsWith(".pdf") ? name : `${name}.pdf`, type: "com.adobe.pdf", bytes };
+    const picture = bytes[0] === 0x89 && bytes[1] === 0x50 ? "public.png" : "public.jpeg";
+    return { name: `${name.replace(/\.[^.]*$/, "")}.${extOf(picture)}`, type: picture, bytes };
+  }));
+}
+
+// ---- write planning ---------------------------------------------------------
+
+/** Everything a write sends: paragraphs, embeds, the records behind them, and what the next read shows. */
+type Plan = {
+  paragraphs: FormatParagraph[];
+  text: string;
+  slots: EmbedSlot[];
+  ops: (RecordUpdate | RecordCreate)[];
+  /** Stored preview sizes to write; null removes one. */
+  sizes: Map<string, ViewSize | null>;
+  /** The markdown the next read returns. */
+  after: string;
+  /** Words search finds the note by, beyond its text. */
+  extra: string[];
+  /** Tags this write adds to the account's list, by standardized text: remembered once the write lands. */
+  newTags: [string, string][];
+  /** What the AI should know about how the write went, beyond the lines. */
+  warnings: string[];
+  /** The new id of each web address turned into a file, file copied and drawing replaced. */
+  sources: [string, string][];
+  /** Each drawing this write made, as a PNG at one pixel a point. */
+  pictures: Uint8Array[];
+  /** Whether one of them is a new drawing. */
+  drew: boolean;
+  /** What the service keeps once the write lands: each drawing's elements and svg. */
+  keep: [string, unknown][];
+};
+
+// Line one is the title on a new note, or when it was before. A changed first line of plain text or a heading becomes the title; a list, quote, code or table stays.
+function titleFirst(base: string, markdown: string): string {
+  const lines = markdown.split("\n");
+  const was = base.split("\n")[0];
+  if (lines[0] === was || (base && !/^#\s/.test(was ?? ""))) return markdown;
+  if (LIST_ITEM.test(lines[0]!) || ROW.test(lines[0]!) || FENCE.test(lines[0]!) || /^\s*>/.test(lines[0]!)) return markdown;
+  lines[0] = `# ${lines[0]!.replace(/^\s*#{1,6}\s+/, "")}`;
+  return lines.join("\n");
+}
+
+// Slot indexes per paragraph, from the U+FFFC each paragraph holds.
+function slotsByParagraph(paragraphs: readonly FormatParagraph[]): number[][] {
+  let slot = 0;
+  return paragraphs.map((p) => {
+    const out: number[] = [];
+    for (const ch of p.text) if (ch === FFFC) out.push(slot++);
+    return out;
+  });
+}
+
+// `self` is the note being written: [[its own title]] links to it, even during create.
+function draftContext(client: AppleClient, index: AccountIndex, allowed: Set<string>, d?: Decoded, self?: { id: string; title: string }): DraftContext {
+  const bySlot = d ? slotsByParagraph(d.classified.format ?? []) : [];
+  const unlinked = new Set<string>();
+  const cardsByUrl = new Map<string, number[]>();
+  d?.classified.embedSlots.forEach((s, i) => {
+    if (s.kind !== "attachment" || s.ref.typeUti !== URL_PREVIEW_UTI) return;
+    const url = decodeField(d.attachmentRecords.get(s.ref.attachmentIdentifier)?.fields.URLStringEncrypted?.value);
+    if (url) cardsByUrl.set(url, [...(cardsByUrl.get(url) ?? []), i]);
+  });
+  const visible = (n: NoteMeta | undefined) => n && allowed.has(n.folderId) ? n : undefined;
+  let byTitle: Map<string, NoteMeta[]> | undefined;
+  let synced = false;
+  return {
+    tagsReady: index.ready,
+    unlinked,
+    paragraphs: d?.classified.format ?? [],
+    slotsOf: (para) => bySlot[para] ?? [],
+    cardsByUrl,
+    claimed: new Set(),
+    // A title resolves among the shared notes; a repeated title needs [[Title|note:<id>]].
+    link: async (raw) => {
+      const title = linkTitle(raw), id = linkPin(raw);
+      let target: NoteMeta | undefined;
+      if (id) target = visible(noteById(index, id));
+      else {
+        const build = () => {
+          byTitle = new Map();
+          for (const n of index.notes.values()) {
+            if (!visible(n)) continue;
+            const key = titleKey(n.title);
+            byTitle.set(key, [...(byTitle.get(key) ?? []), n]);
+          }
+          return byTitle;
+        };
+        let hits = (byTitle ?? build()).get(titleKey(title)) ?? [];
+        // None or several: a device may have just made or deleted one. Sync once, then look again.
+        if (hits.length !== 1 && !synced) { synced = true; await refreshIndex(client); hits = build().get(titleKey(title)) ?? []; }
+        if (hits.length > 1) throw new EditRefused(`${hits.length} shared notes are titled "${title}". Pick one: ${hits.map((n) => `[[${title}|note:${n.id}]] (${folderPath(index, n.folderId)}, ${new Date(n.modified).toISOString().replace("T", " ").slice(0, 16)})`).join(", ")}.`);
+        target = hits[0];
+        if (!target && self && titleKey(title) === titleKey(self.title)) target = { id: self.id, title: self.title } as NoteMeta;
+      }
+      const owner = target && await accountOwner(client, index);
+      if (target && owner) return { id: target.id, title: target.title || title, owner };
+      unlinked.add(raw);
+      return null;
+    },
+  };
+}
+
+// The replica maps devices write on notes and attachments, read once from the account's records when a write needs them first.
+async function learnMaps(client: AppleClient, index: AccountIndex) {
+  const known = replicaMaps(client.accountId);
+  if (known.notesVersion && known.userId && known.attachments) return known;
+  const notes = [...index.notes.values()].filter((n) => n.folderId !== TRASH_FOLDER_RECORD_NAME);
+  const withFile = notes.find((n) => n.types?.some((t) => !t.startsWith("com.apple.notes.inlinetextattachment")));
+  const found = await client.lookup([...new Set([notes[0]?.id, withFile?.id].filter((id): id is string => !!id))], ["ReplicaIDToNotesVersionDataEncrypted", "ReplicaIDToUserIDEncrypted", "TextDataEncrypted"]);
+  const maps: ReplicaMaps = {};
+  const note = found.find((r) => typeof r.fields.ReplicaIDToNotesVersionDataEncrypted?.value === "string" && typeof r.fields.ReplicaIDToUserIDEncrypted?.value === "string");
+  if (note) Object.assign(maps, { notesVersion: note.fields.ReplicaIDToNotesVersionDataEncrypted!.value, userId: note.fields.ReplicaIDToUserIDEncrypted!.value });
+  const decoded = found.find((r) => r.recordName === withFile?.id);
+  const classified = decoded && classifyNoteRecord(decoded);
+  const ids = classified?.status === "ok" ? classified.attachments.map((a) => a.attachmentIdentifier) : [];
+  const [file] = ids.length ? (await client.lookup(ids, ["ReplicaIDToNotesVersionDataEncrypted"])).filter((r) => typeof r.fields.ReplicaIDToNotesVersionDataEncrypted?.value === "string") : [];
+  if (file) maps.attachments = file.fields.ReplicaIDToNotesVersionDataEncrypted!.value as string;
+  rememberMaps(client.accountId, maps);
+  return replicaMaps(client.accountId);
+}
+
+/**
+ * Turns drafted paragraphs into Apple's form: each embed becomes a kept, moved, revived, copied or new record. `old` is
+ * the note being edited, absent on create. Embeds no paragraph keeps go to the note's trash.
+ */
+async function planWrite(client: AppleClient, index: AccountIndex, allowed: Set<string>, noteId: string, drafts: Draft[], replica: Uint8Array, ctx: DraftContext, old?: Decoded): Promise<Plan> {
+  const oldSlots = old?.classified.embedSlots ?? [];
+  const ownSlot = new Map<string, number>();
+  oldSlots.forEach((s, i) => { if (s.kind === "attachment") ownSlot.set(s.ref.attachmentIdentifier, i); });
+  let uses = drafts.flatMap((d) => d.uses);
+  const claimed = new Set<number>();
+  for (const u of uses) if ((u.kind === "old" || u.kind === "table") && u.slot !== undefined) claimed.add(u.slot);
+  // A file marker takes its own file when it is free; a second use becomes a copy.
+  const claims = new Map<Use, number>();
+  const foreignIds = new Set<string>();
+  // An svg naming one of the note's drawings edits it; a second copy of it is a new drawing.
+  const drawingClaims = new Map<Use, number>();
+  for (const u of uses) {
+    if (u.kind !== "drawing") continue;
+    const s = ownSlot.get(svgId(u.svg) ?? ""), slot = s === undefined ? undefined : oldSlots[s];
+    if (s !== undefined && !claimed.has(s) && slot?.kind === "attachment" && kindOf(slot.ref.typeUti) === "drawing") { claimed.add(s); drawingClaims.set(u, s); }
+    else if (svgId(u.svg)) foreignIds.add(svgId(u.svg)!);
+  }
+  for (const u of uses) {
+    if (u.kind !== "file") continue;
+    const s = ownSlot.get(u.id);
+    if (s !== undefined && !claimed.has(s)) { claimed.add(s); claims.set(u, s); }
+    else foreignIds.add(u.id);
+  }
+  // Everything that needs a round trip starts at once: file lookups, their sources, web addresses.
+  const fetched = new Map<Use & { kind: "address" }, Awaited<ReturnType<typeof fetchAddress>>>();
+  // Every address is fetched, even one the note already links, so a dead one stays a plain link and the reply says so.
+  const addresses = uses.filter((u): u is Use & { kind: "address" } => u.kind === "address");
+  // A few downloads at a time keep memory bounded; an address used twice downloads once.
+  const downloads = new Map<string, ReturnType<typeof fetchAddress>>();
+  const probes = (async () => {
+    for (let i = 0; i < addresses.length; i += PARALLEL_FETCHES) {
+      await Promise.all(addresses.slice(i, i + PARALLEL_FETCHES).map(async (u) => {
+        const key = `${u.url}\n${u.alt.trim()}\n${u.media ?? ""}`;
+        if (!downloads.has(key)) downloads.set(key, fetchAddress(u.url, u.alt.trim() || undefined, u.media));
+        fetched.set(u, await downloads.get(key)!);
+      }));
+    }
+  })();
+  probes.catch(() => {}); // awaited below; this only keeps an early failure from counting as unhandled
+  const foreign = await lookupMap(client, [...foreignIds]);
+  const sources = new Map<string, Promise<Awaited<ReturnType<typeof attachmentSource>>>>();
+  const sourceNotes = new Map<string, Promise<unknown>>();
+  for (const [id, att] of foreign) {
+    const note = (att.fields.Note?.value as any)?.recordName as string | undefined;
+    if (!note) continue;
+    // This note's own file, brought back by a version or a marker, needs no second access check.
+    if (!sourceNotes.has(note)) sourceNotes.set(note, note === noteId ? Promise.resolve() : visibleNote(client, index, note, allowed));
+    sources.set(id, attachmentSource(client, sourceNotes.get(note)!, id, att));
+  }
+  for (const p of sources.values()) p.catch(() => {});
+  await probes;
+  // An address becomes what it serves: a page a card, a file an attachment. One that fails, or serves a page where a file
+  // was meant, stays a plain link, and the reply gives the reason.
+  const missed = [...fetched].flatMap(([u, got]) => (got.kind === "page" && (got.unreachable || fileNamed(u.url)) ? [[u, got.unreachable ?? "it serves a web page, not a file"] as const] : []));
+  for (const d of drafts) for (const u of d.uses.toReversed()) if (missed.some(([m]) => m === u)) asLink(d, u as Use & { kind: "address" });
+  if (missed.length) uses = drafts.flatMap((d) => d.uses);
+  const pictures: Promise<Uint8Array>[] = [];
+  let drew = false;
+  const attached: string[] = [];
+  const keep: [string, unknown][] = [];
+  const warnings: string[] = missed.length ? [`Kept as plain links, not attached: ${missed.map(([u, why]) => `${u.url} (${why})`).join("; ")}. Real addresses, looked up on the web, attach them.`] : [];
+
+  const now = Date.now();
+  const versionMap = (await learnMaps(client, index)).attachments;
+  const slots: EmbedSlot[] = [];
+  const displays: string[] = [];
+  const ops: (RecordUpdate | RecordCreate)[] = [];
+  // Note links typed in table cells resolve before any cell is built, as a line's do.
+  const cellLinks = new Map<string, LinkTarget | null>();
+  for (const u of uses) if (u.kind === "table") for (const cell of u.grid.flat()) for (const m of cell.text.matchAll(/\[\[([^\]\n]+)\]\]/g)) {
+    if (cellLinks.has(m[1]!)) continue;
+    cellLinks.set(m[1]!, await ctx.link(m[1]!));
+  }
+  const newLink = (raw: string): string | null => {
+    const target = cellLinks.get(raw);
+    if (!target) return null;
+    const id = newId();
+    ops.push(linkRecord(id, noteId, target, now));
+    return id;
+  };
+  const uploads: Promise<(RecordCreate | RecordUpdate)[]>[] = [];
+  const sizes = new Map<string, ViewSize | null>();
+  const extra: string[] = [];
+  const revived = new Set<string>();
+  const newTags: [string, string][] = [];
+  const downloaded: [string, string][] = [];
+  const unknownLeft = oldSlots.map((s, i) => (s.kind === "unknown" && !claimed.has(i) ? i : -1)).filter((i) => i >= 0);
+  const unknownType = (i: number) => { const s = oldSlots[i]; return s?.kind === "unknown" ? (s.typeUti ?? "unknown") : ""; };
+  const oldName = (id: string) => old?.attachments.find((a) => a.id === id)?.name ?? id;
+  // A size word sets a size the embed has, else Apple's default, or none for one with a single size; the reply names a miss.
+  const fitSize = (name: string, uti: string, size?: ViewSize): ViewSize | undefined => {
+    const want = !sizesOf(uti).length ? undefined : size && sizesOf(uti).includes(size) ? size : defaultSizeOf(uti);
+    if (size && size !== want) warnings.push(want ? `${name} has no ${size} size, so it shows ${want}.` : `${name} shows in one size, so ${size} does not apply.`);
+    return want;
+  };
+  // A size word on a kept file or card writes only a changed size.
+  const resize = (id: string, uti: string, display: string, size?: ViewSize): string => {
+    const want = size && fitSize(/^!\[([^\]]*)\]/.exec(display)?.[1] ?? id, uti, size);
+    if (!want) return display;
+    if (want !== shownSize(uti, old?.attachmentRecords.get(id), old?.viewSizes.get(id))) sizes.set(id, want);
+    return withSize(display, want);
+  };
+  const newFileSize = (id: string, name: string, uti: string, size?: ViewSize): ViewSize | undefined => {
+    const want = fitSize(name, uti, size);
+    if (want && want !== defaultSizeOf(uti)) sizes.set(id, want);
+    return want;
+  };
+
+  // A new tag's record, plus the account-wide entry the first time the account sees that tag.
+  const newTag = (tag: string): string => {
+    const id = newId();
+    ops.push(hashtagRecord(id, noteId, tag, now));
+    const name = standardTag(tag);
+    if (!index.tags.has(name) && !newTags.some(([n]) => n === name)) {
+      const listId = newId();
+      ops.push(hashtagListRecord(listId, tag, now));
+      newTags.push([name, listId]);
+    }
+    return id;
+  };
+  // A cell that reads the same stays as Apple stored it; a changed one gets its #tags made real.
+  const cellFor = (cell: FormattedCell, was?: FormattedCell, shown?: FormattedCell) =>
+    was && shown && cellSeen(shown) === cellSeen(cell) ? was : cellWithEmbeds(cell, index.ready ? newTag : null, newLink);
+
+  for (const u of uses) {
+    switch (u.kind) {
+      case "old": {
+        const s = oldSlots[u.slot]!;
+        slots.push(s);
+        displays.push(s.kind === "attachment" ? resize(s.ref.attachmentIdentifier, s.ref.typeUti, old!.displays[u.slot]!, u.size) : old!.displays[u.slot]!);
+        break;
+      }
+      case "table": {
+        const summary = u.grid.flat().map((c) => c.text).join("\n") + "\n";
+        if (u.slot !== undefined) {
+          const s = oldSlots[u.slot]!;
+          const att = s.kind === "attachment" ? old!.attachmentRecords.get(s.ref.attachmentIdentifier) : undefined;
+          if (!att || att.deleted || !att.recordChangeTag) throw new Conflict("A table in this note is missing or unreadable. Read the note again.");
+          const current = currentGrid(att);
+          const shown = showCellEmbeds(current, (id) => old!.cellText.get(id) ?? "");
+          const grid = u.grid.map((row, r) => row.map((cell, c) => cellFor(cell, current[r]?.[c], shown[r]?.[c])));
+          if (grid.some((row, r) => row.some((cell, c) => cell !== current[r]?.[c])) || grid.length !== current.length || grid[0]?.length !== current[0]?.length) {
+            const table = updatedTable(att, grid, replica);
+            if (table) {
+              ops.push({ recordName: att.recordName, recordType: "Attachment", recordChangeTag: att.recordChangeTag, fields: { MergeableDataEncrypted: { value: table }, SummaryEncrypted: { value: b64(summary) } }, parentRecordName: att.parentRecordName });
+            }
+          }
+          slots.push(s);
+        } else {
+          const id = newId();
+          ops.push(tableRecord(id, noteId, buildTableDocument(u.grid.map((row) => row.map((cell) => cellFor(cell))), replica).toString("base64"), now, summary, versionMap));
+          slots.push(attachmentSlot(id, TABLE_UTI));
+        }
+        displays.push(renderMarkdownTable(u.grid).replace(INVISIBLE_RE, ""));
+        extra.push(u.grid.map((row) => row.map((c) => c.text).join(" ")).join("\n"));
+        break;
+      }
+      case "file": {
+        const own = claims.get(u);
+        if (own !== undefined) {
+          const s = oldSlots[own]!;
+          if (s.kind !== "attachment") throw new Error("A file slot lost its reference.");
+          slots.push(s);
+          const id = s.ref.attachmentIdentifier;
+          const shown = shownSize(s.ref.typeUti, old!.attachmentRecords.get(id), old!.viewSizes.get(id));
+          displays.push(resize(id, s.ref.typeUti, fileDisplay(oldName(id), id, shown), u.size));
+          break;
+        }
+        const att = foreign.get(u.id);
+        const source = (att?.fields.Note?.value as any)?.recordName as string | undefined;
+        if (!att || !source) throw new EditRefused(`No file matches attachment:${u.id}. Use a file marker from read, or a web address.`);
+        const uti = (att.fields.UTI?.value as string) ?? "public.data";
+        if (source === noteId && att.fields.Deleted?.value === 1 && !revived.has(u.id)) {
+          // A file removed by an earlier edit comes back as itself, so a version is exact.
+          revived.add(u.id);
+          old?.attachmentRecords.set(u.id, att);
+          ops.push({ recordName: u.id, recordType: att.recordType, recordChangeTag: att.recordChangeTag ?? "", fields: { Deleted: { value: 0 } }, parentRecordName: att.parentRecordName });
+          slots.push(attachmentSlot(u.id, uti));
+          const name = decodeAttachmentFilename(att.fields.TitleEncrypted, u.id, uti);
+          const size = newFileSize(u.id, name, uti, u.size);
+          if (size) sizes.set(u.id, size); // its old size record stays at Apple
+          displays.push(fileDisplay(name, u.id, size));
+          break;
+        }
+        const src = await sources.get(u.id)!;
+        const id = newId();
+        downloaded.push([u.id, id]);
+        uploads.push(fileRecords(client, id, { source: src.source }, noteId, now, versionMap));
+        slots.push(attachmentSlot(id, src.uti));
+        const name = src.unnamed ? decodeAttachmentFilename(undefined, id, src.uti) : src.name;
+        displays.push(fileDisplay(name, id, newFileSize(id, name, src.uti, u.size)));
+        extra.push(name);
+        attached.push(name);
+        break;
+      }
+      case "drawing": {
+        // An edited drawing keeps every untouched stroke but lands as a new drawing in the same spot: a device saves its old
+        // copy over an edit in place. Any other svg is a new drawing.
+        const own = drawingClaims.get(u), slot = own === undefined ? undefined : oldSlots[own];
+        // A drawing removed by an earlier edit and sent back as it read comes back as itself, ink included.
+        const sid = svgId(u.svg), gone = own === undefined && sid ? foreign.get(sid) : undefined;
+        if (gone && sid && (gone.fields.Note?.value as any)?.recordName === noteId && gone.fields.Deleted?.value === 1 && !revived.has(sid) && kept.get<string>(client.accountId, svgKey(gone.fields) ?? "")?.trim() === u.svg.trim()) {
+          revived.add(sid);
+          old?.attachmentRecords.set(sid, gone);
+          ops.push({ recordName: sid, recordType: gone.recordType, recordChangeTag: gone.recordChangeTag ?? "", fields: { Deleted: { value: 0 } }, parentRecordName: gone.parentRecordName });
+          slots.push(attachmentSlot(sid, PAPER_UTI));
+          displays.push(drawingLine(u.svg));
+          break;
+        }
+        const att = slot?.kind === "attachment" ? old!.attachmentRecords.get(slot.ref.attachmentIdentifier) : undefined;
+        const id = newId();
+        if (att) downloaded.push([att.recordName, id]);
+        else drew = true;
+        const bytes = att && (await strokeFile(client, att));
+        if (att && !bytes) throw new Conflict("A drawing in this note did not load. Read the note again.");
+        // The old drawing goes to the note's trash once its successor holds the spot.
+        if (own !== undefined) claimed.delete(own);
+        const made = att ? redraw(bytes!, id, u.svg, kept.get<KeptDrawing>(client.accountId, partsKey(att.recordName)), replica) : newDrawing(u.svg, id);
+        const { paper } = made, written = readPaper(paper.bytes)!, parts = made.kept;
+        const svg = drawingSvg(id, written, parts).svg;
+        uploads.push(paperRecord(client, id, paper, drawingPng(paper.picture), noteId, now, versionMap).then((record) => {
+          const key = svgKey(record.fields);
+          const file = fileKey(record.fields);
+          keep.push([partsKey(id), parts], ...(key ? [[key, svg] as [string, string]] : []), ...(file ? [[file, Buffer.from(paper.bytes).toString("base64")] as [string, string]] : []));
+          return [record];
+        }));
+        slots.push(attachmentSlot(id, PAPER_UTI));
+        displays.push(drawingLine(svg));
+        pictures.push(drawingPng(paper.view, 72));
+        break;
+      }
+      case "address": {
+        const got = fetched.get(u) ?? { kind: "page" as const, title: "" };
+        // An address that gave no file becomes a card; the reply names it, so a missing file shows.
+        const id = newId();
+        if (got.kind === "page") {
+          const title = u.alt.trim() || got.title || u.url;
+          const size = fitSize(title, URL_PREVIEW_UTI, u.size)!;
+          ops.push(urlPreviewRecord(id, noteId, u.url, title, size, now, versionMap));
+          sizes.set(id, size);
+          slots.push(attachmentSlot(id, URL_PREVIEW_UTI));
+          displays.push(cardDisplay(title, u.url, size));
+          extra.push(title);
+        } else {
+          const name = got.name.trim().replace(/[\\/]/g, "-");
+          const uti = utiOfName(name) ?? "public.data";
+          uploads.push(fileRecords(client, id, { name, uti, bytes: got.bytes }, noteId, now, versionMap));
+          slots.push(attachmentSlot(id, uti));
+          displays.push(fileDisplay(name, id, newFileSize(id, name, uti, u.size)));
+          extra.push(name);
+          downloaded.push([u.url, id]);
+          attached.push(`${name}${got.pixels ? ` (${got.pixels})` : ""}`);
+        }
+        break;
+      }
+      case "link": {
+        const id = newId();
+        ops.push(linkRecord(id, noteId, u.target, now));
+        slots.push(attachmentSlot(id, LINK_UTI));
+        displays.push(wikilink(u.target.title, u.target.id));
+        break;
+      }
+      case "tag": {
+        slots.push(attachmentSlot(newTag(u.tag), HASHTAG_UTI));
+        displays.push(`#${u.tag}`);
+        extra.push(`#${u.tag}`);
+        break;
+      }
+      case "unknown": {
+        const at = unknownLeft.findIndex((i) => unknownType(i) === u.typeUti);
+        if (at < 0) throw new EditRefused("An embed marker matches nothing in this note. Keep markers as read returned them.");
+        const s = unknownLeft.splice(at, 1)[0]!;
+        claimed.add(s);
+        slots.push(oldSlots[s]!);
+        displays.push(old!.displays[s]!);
+        break;
+      }
+    }
+  }
+  // A placeholder pointing at nothing may go; one holding an object Notes knows stays.
+  if (unknownLeft.some((i) => unknownType(i) !== "unknown")) throw new EditRefused("An embed only Apple Notes can edit was removed. Keep its <apple-embed> marker where read showed it.");
+  if (attached.length) warnings.push(`Attached: ${attached.join(", ")}.`);
+  ops.push(...(await Promise.all(uploads)).flat());
+  // Embeds no paragraph keeps go to the note's trash; an older version brings them back under their own ids.
+  const live = new Set(slots.flatMap((s) => (s.kind === "attachment" ? [s.ref.attachmentIdentifier] : [])));
+  oldSlots.forEach((s, i) => {
+    if (s.kind !== "attachment" || claimed.has(i) || live.has(s.ref.attachmentIdentifier)) return;
+    const att = old!.attachmentRecords.get(s.ref.attachmentIdentifier);
+    if (!att?.recordChangeTag) return;
+    ops.push({ recordName: att.recordName, recordType: att.recordType === "InlineAttachment" ? "InlineAttachment" : "Attachment", recordChangeTag: att.recordChangeTag, force: true, fields: { Deleted: { value: 1 } }, parentRecordName: att.parentRecordName });
+  });
+  // Search sees each embed as this write leaves it, table cells and their tags included.
+  const written = new Map<string, CloudKitRecord>([...(old?.attachmentRecords ?? [])]);
+  for (const op of ops) { const was = written.get(op.recordName); written.set(op.recordName, { ...was, recordName: op.recordName, fields: { ...was?.fields, ...op.fields } } as CloudKitRecord); }
+  for (const s of slots) if (s.kind === "attachment" && written.has(s.ref.attachmentIdentifier)) extra.push(embedText(s.ref.typeUti, written.get(s.ref.attachmentIdentifier), (id) => old?.cellText.get(id) ?? (embedText("", written.get(id)) || undefined)));
+
+  let at = 0;
+  const paragraphs = drafts.map((d) => {
+    const p = { ...d.para, start: at };
+    at += p.text.length + 1;
+    return p;
+  });
+  // A note ends with a newline, or a Mac adds it on open and saves the note again. An empty last list item needs it too, since its style is on that newline.
+  const last = paragraphs.at(-1);
+  if (last && (last.text || last.kind !== "body")) paragraphs.push({ kind: "body", indent: 0, blockQuoteLevel: 0, startNumber: 0, text: "", spans: [], start: at });
+  const after = layoutNote(paragraphs, renderNoteMarkdown(paragraphs), displays).markdown;
+  return { paragraphs, text: paragraphs.map((p) => p.text).join("\n"), slots, ops, sizes, after, extra: extra.filter(Boolean), newTags, warnings, sources: downloaded, pictures: await Promise.all(pictures), drew, keep };
+}
+
+// Stamps each embed's placeholder with its record and clears runs that lost theirs; kept embeds stay byte for byte. Then
+// seals the document and checks it against the plan.
+function seal(doc: NoteDocument, plan: Plan): string {
+  const offsets = placeholderOffsets(doc.text);
+  if (offsets.length !== plan.slots.length) throw new Fault("Placeholder count does not match the embed plan.");
+  const want = new Map(offsets.map((o, i) => [o, plan.slots[i]!] as const));
+  const fits = (at: number, length: number, info: { attachmentIdentifier?: string; typeUTI?: string }) => {
+    const s = want.get(at);
+    return length === 1 && s?.kind === "attachment" && s.ref.attachmentIdentifier === info.attachmentIdentifier && s.ref.typeUti === info.typeUTI;
+  };
+  const stamped = new Set<number>();
+  let at = 0;
+  for (const run of doc.attributeRuns) {
+    const info = run.attachmentInfo;
+    if (info?.attachmentIdentifier) {
+      if (fits(at, run.length, info)) stamped.add(at);
+      else run.attachmentInfo = undefined;
+    }
+    at += run.length;
+  }
+  offsets.forEach((offset, i) => {
+    const slot = plan.slots[i]!;
+    if (slot.kind === "attachment" && !stamped.has(offset)) attachEmbedRun(doc, offset, slot.ref);
+  });
+  validateDocumentInvariants(doc);
+  const compressed = compressNoteDocument(encodeNoteDocument(doc));
+  // Checks that what will be sent reads back as planned: same text, embeds and formatting, still editable.
+  const built = classifyNoteText(compressed);
+  if (built.status !== "ok") throw new Fault("Rebuilt document failed to decode.");
+  if (built.bodyText !== plan.text) throw new Fault("Rebuilt document failed text verification.");
+  if (!built.publishable) throw new Fault(`The written note would turn read-only: ${built.unpublishableReason}.`);
+  if (!slotsEqual(built.embedSlots, plan.slots)) throw new Fault("Rebuilt document failed embed verification.");
+  if (!formatsRoundTripEqual(built.format!, plan.paragraphs)) throw new Fault("Rebuilt document failed formatting verification.");
+  return compressed.toString("base64");
+}
+
+// Preview sizes, written in the note's own batch: an update where one exists, else a create. `null` removes one.
+function sizeOps(owner: string, noteId: string, sizes: Map<string, ViewSize | null>, tags: Map<string, string>): (RecordUpdate | RecordCreate)[] {
+  return [...sizes].flatMap(([id, size]) => {
+    const recordName = userSpecificRecordName(owner, id);
+    const tag = tags.get(recordName);
+    if (size === null && !tag) return [];
+    const fields = size === null ? { Deleted: { value: 1 } } : { MergeablePreferredViewSizeEncrypted: { value: encodeViewSize(size) }, NoteUUID: { value: noteId }, Deleted: { value: 0 } };
+    return [{ recordName, recordType: "Attachment_UserSpecific", ...(tag ? { recordChangeTag: tag } : {}), fields }];
+  });
+}
+
+// A record shown twice, like one card on two lines, is changed once: Apple refuses a record twice in a batch.
+function dedupe(ops: (RecordUpdate | RecordCreate | RecordDelete)[]): (RecordUpdate | RecordCreate | RecordDelete)[] {
+  const once = new Map<string, RecordUpdate | RecordCreate | RecordDelete>();
+  for (const o of ops) {
+    const was = once.get(o.recordName);
+    once.set(o.recordName, was && "fields" in was && "fields" in o ? { ...was, ...o, fields: { ...was.fields, ...o.fields } } : o);
+  }
+  return [...once.values()];
+}
+
+// CloudKit refuses a new record's parent link when the same batch touches the parent. Devices add the link on their next
+// rewrite, as Apple's client does. The op drops it, so remembered records match what Apple stored.
+function modify(client: AppleClient, ops: (RecordUpdate | RecordCreate | RecordDelete)[], atomic: boolean): Promise<ModifyResult[]> {
+  const touched = new Set(ops.map((o) => o.recordName));
+  for (const o of ops) if (!("recordChangeTag" in o) && o.parentRecordName && touched.has(o.parentRecordName)) o.parentRecordName = undefined;
+  return client.modify(ops, atomic);
+}
+
+// An account's writes go to Apple one at a time, since parallel ones make Apple answer "try again". Waiting writes go as
+// one request; when Apple refuses it, each runs alone so only the bad one fails.
+type Sending = { ops: (RecordUpdate | RecordCreate | RecordDelete)[]; atomic: boolean; answer: (r: ModifyResult[] | Error) => void };
+const sending = new Map<string, Sending[]>();
+const MAX_OPS = 200;
+function send(client: AppleClient, ops: (RecordUpdate | RecordCreate | RecordDelete)[], atomic: boolean): Promise<ModifyResult[]> {
+  const key = client.accountId;
+  return new Promise((resolve, reject) => {
+    const me: Sending = { ops: dedupe(ops), atomic, answer: (r) => (r instanceof Error ? reject(r) : resolve(r)) };
+    const group = sending.get(key);
+    if (group) return void group.push(me);
+    const all = [me];
+    sending.set(key, all);
+    void withLock(`${key}:send`, async () => {
+      sending.delete(key);
+      while (all.length) {
+        // Joined writes share no record and stay within one request; the rest go next.
+        const batch: Sending[] = [], names = new Set<string>();
+        for (const s of [...all]) {
+          if (batch.length && (s.atomic !== batch[0]!.atomic || names.size + s.ops.length > MAX_OPS || s.ops.some((o) => names.has(o.recordName)))) continue;
+          batch.push(s); all.splice(all.indexOf(s), 1);
+          for (const o of s.ops) names.add(o.recordName);
+        }
+        try {
+          const results = await modify(client, batch.flatMap((s) => s.ops), batch[0]!.atomic);
+          if (batch.length > 1 && results.some((r) => !r.ok)) for (const s of batch) s.answer(await modify(client, s.ops, s.atomic).catch((e) => e as Error));
+          else for (const s of batch) s.answer(results.filter((r) => s.ops.some((o) => o.recordName === r.recordName)));
+        } catch (e) {
+          for (const s of batch) s.answer(e as Error);
+        }
+      }
+    });
+  });
+}
+
+async function commit(client: AppleClient, ops: (RecordUpdate | RecordCreate | RecordDelete)[]): Promise<Map<string, string>> {
+  const results = await send(client, ops, true);
+  // In an atomic batch every record fails; the one that caused it carries the real reason.
+  const failures = results.filter((r) => !r.ok);
+  const failed = failures.find((r) => !r.ok && !/atomic batch/i.test(r.reason)) ?? failures[0];
+  if (failed && !failed.ok) {
+    // A stale copy can name an asset a device has replaced, which Apple refuses before checking the change tag.
+    if (failed.code === "CONFLICT" || /missing upload receipt/i.test(failed.reason)) throw new Conflict("Apple rejected the write because it changed a moment ago. Send it again.");
+    throw new CloudKitError(200, failed.code, failed.reason);
+  }
+  const tags = new Map<string, string>();
+  for (const r of results) if (r.ok) tags.set(r.recordName, r.record.recordChangeTag ?? "");
+  return tags;
+}
+
+// Records just saved, under their new change tags, so the next call on the note needs no lookup.
+function rememberSaved(index: AccountIndex, noteId: string, seen: Seen | undefined, ops: (RecordUpdate | RecordCreate)[], tags: Map<string, string>) {
+  const related = seen?.related ?? new Map<string, CloudKitRecord | null>();
+  let record = seen?.record;
+  for (const o of ops) {
+    const tag = tags.get(o.recordName);
+    if (tag === undefined) continue;
+    const was = o.recordName === noteId ? record : related.get(o.recordName) ?? undefined;
+    const now = { ...was, recordName: o.recordName, recordType: o.recordType, recordChangeTag: tag, parentRecordName: o.parentRecordName ?? was?.parentRecordName, fields: { ...was?.fields, ...(o.fields as CloudKitRecord["fields"]) } } as CloudKitRecord;
+    if (o.recordName === noteId) record = now;
+    // An update to a record not in memory holds only what changed, so the next write looks it up whole.
+    else if (was || !("recordChangeTag" in o)) related.set(o.recordName, now);
+  }
+  if (record) remember(index, noteId, { record, related });
+}
+
+// Remembers a write: its records, new tags and text, so search finds it at once.
+function rememberWrite(client: AppleClient, index: AccountIndex, noteId: string, seen: Seen | undefined, ops: (RecordUpdate | RecordCreate)[], tags: Map<string, string>, plan: Plan, folderId: string, created: number): string {
+  rememberSaved(index, noteId, seen, ops, tags);
+  for (const [name, id] of plan.newTags) rememberTag(client.accountId, index, name, id);
+  for (const [key, value] of plan.keep) kept.put(client.accountId, key, value);
+  const title = titleOf(plan.text);
+  const types = plan.slots.flatMap((s) => (s.kind === "attachment" ? [s.ref.typeUti] : []));
+  rememberNote(client.accountId, index, { id: noteId, title, text: [plan.text.replaceAll(FFFC, " "), ...plan.extra].join("\n"), types, folderId, modified: Date.now(), created, tag: tags.get(noteId) ?? "" });
+  return title;
+}
+
+// A line's words alone, without markup or the names Notes gives files and links.
+const wordsOf = (line: string) => (/^\|[\s:|-]+\|$/.test(line.trim()) ? "" : line.replace(/!?\[[^\]\n]*\]\(([^\s)]+)[^)\n]*\)/g, "$1").replace(/\\?\|note:[\w-]+(?=\]\])/g, "").replace(/<\/?[a-z][^>]*>|[#*_~=`\\[\]\s]/g, ""));
+// The lines that differ from what was sent, so the AI needs no read to check.
+const listed = (head: string, lines: string[], most = 8) => (lines.length ? `\n${head}\n${lines.slice(0, most).join("\n")}${lines.length > most ? `\n…and ${lines.length - most} more lines.` : ""}` : "");
+const differing = (after: string, sent: string, sources: [string, string][] = [], head = "Now reads differently from what was sent:") => {
+  // Only a file line turns its address into the attachment; a plain link stays as sent.
+  const own = new Set(sent.split("\n").map((l) => wordsOf(l.startsWith("![") ? sources.reduce((t, [url, id]) => t.replaceAll(url, url.startsWith("http") ? `attachment:${id}` : id), l) : l)));
+  // A drawing's picture in the reply shows it, so its lines stay out.
+  const lines = after.split("\n").filter((l) => wordsOf(l) && !own.has(wordsOf(l)) && !l.startsWith("![Drawing](drawing:"));
+  return listed(head, lines) || " The note reads as sent.";
+};
+
+// Each embed diffs as its own character, so a placeholder stays only for the same embed: a card added above another is
+// new and the old one stays, as in Apple's apps. Open devices merge that cleanly, but not a placeholder switched to
+// another embed.
+function embedKeys(before: string, oldSlots: readonly EmbedSlot[], after: string, newSlots: readonly EmbedSlot[]): { old: string; new: string } {
+  const chars = new Map<string, string>();
+  let next = 0xe000;
+  const key = (s: EmbedSlot) => {
+    const k = slotKey(s);
+    if (!chars.has(k)) {
+      while (before.includes(String.fromCharCode(next)) || after.includes(String.fromCharCode(next))) next++;
+      chars.set(k, String.fromCharCode(next++));
+    }
+    return chars.get(k)!;
+  };
+  const keyed = (text: string, slots: readonly EmbedSlot[]) => { let i = 0; return text.replaceAll(FFFC, () => key(slots[i++]!)); };
+  return { old: keyed(before, oldSlots), new: keyed(after, newSlots) };
+}
+
+// Lines this edit created, by a new first character, get their own paragraph id. Every line it touched keeps one style across its runs.
+function changedLines(keys: { old: string; new: string }, paragraphs: readonly FormatParagraph[]): { fresh: Set<number>; touched: Set<number> } {
+  const inserted: [number, number][] = [];
+  let delta = 0;
+  for (const s of computeSplices(keys.old, keys.new)) {
+    inserted.push([s.start + delta, s.start + delta + s.insertText.length]);
+    delta += s.insertText.length - s.deleteLength;
+  }
+  const fresh = new Set<number>();
+  const touched = new Set<number>();
+  // A line is new when its first character is, or its line break when empty; text added at its end keeps it old.
+  paragraphs.forEach((p, i) => {
+    const anchor = p.text.length ? p.start : p.start - 1;
+    if (anchor >= 0 && inserted.some(([a, b]) => anchor >= a && anchor < b)) fresh.add(i);
+    const end = p.start + p.text.length + 1;
+    if (inserted.some(([a, b]) => a < end && b >= p.start)) touched.add(i);
+  });
+  return { fresh, touched };
+}
+
+// What an edit tells the AI: warnings, lines others changed since its read, what Apple filled in, and what was removed.
+function editSummary(before: string, after: string, user: { removed: string[]; added: string[] }[], warnings: string[], kept: string, embeds: string): string {
+  const userLines = user.flatMap((u) => [...u.removed.map((l) => `- ${toMarkdown(l)}`), ...u.added.map((l) => `+ ${toMarkdown(l)}`)]);
+  const meanwhile = userLines.length ? `\nChanged since that read, and kept:\n${userLines.join("\n")}` : "";
+  return `Done.${warnings.map((w) => ` ${w}`).join("")}${meanwhile}${kept}${embeds}${removedNote(before, after)}`;
+}
+
+// Names the lines an edit removed, not those it rewrote, so an over-wide rewrite shows and can be undone.
+function removedNote(before: string, after: string): string {
+  const plural = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+  // Lines gone from the whole note, so a moved section counts as kept.
+  const lost = linesLost(before, after);
+  const gained = linesLost(after, before);
+  // A rewritten line pairs a lost line with a gained one of its kind; only the surplus counts as removed.
+  const net = (re: RegExp) => Math.max(0, lost.filter((l) => re.test(l)).length - gained.filter((l) => re.test(l)).length);
+  const gone = net(/\S/);
+  if (gone <= 2) return "";
+  const tables = net(SEPARATOR);
+  const rows = tables ? 0 : net(ROW);
+  const files = net(/^[#\s*_>]*!\[/);
+  const items = net(LIST_ITEM);
+  const kinds = [...(tables ? [plural(tables, "table")] : []), ...(rows ? [plural(rows, "table row")] : []), ...(files ? [plural(files, "file or card")] : []), ...(items ? [plural(items, "list item")] : [])];
+  return `\nRemoved ${plural(gone, "line")}${kinds.length ? `, including ${kinds.join(", ")}` : ""}.`;
+}
+
+// Lines both changed: the user's stay, and the agent sees both.
+function keptNote(kept: Kept[]): string {
+  if (!kept.length) return "";
+  const show = (lines: string[]) => (lines.some((l) => l.trim()) ? toMarkdown(lines.join("\n")).split("\n").slice(0, 12).join("\n") : "(removed)");
+  return `\nThese lines changed since that read, so the note keeps them as they are now.${kept.map((k) => `\nNow:\n${show(k.user)}\nYours, not written:\n${show(k.ai)}`).join("")}`;
+}
+
+// ---- edit -------------------------------------------------------------------
+
+// A write starts from the copy last seen. When Apple refuses it as out of date, the note is fetched again and the write
+// runs once more; a second refusal stands. A write saved yet answered "busy" takes the same path and finds its change
+// already there.
+type Sent = { after?: string; finish?: (title: string) => WriteResult };
+const attempt = (client: AppleClient, index: AccountIndex, input: EditInput, allowed: Set<string>) => {
+  const sent: Sent = {};
+  return edit(client, index, input, sent, allowed).catch((e) => (e instanceof Conflict ? edit(client, index, input, sent, allowed, true) : Promise.reject(e)));
+};
+// Edits waiting behind a write go to Apple as one write, in order. When one can't apply, each runs alone so only that one is refused.
+type Waiting = { input: EditInput; answer: (r: WriteResult | Error) => void };
+const joining = new Map<string, Waiting[]>();
+export function editNote(client: AppleClient, index: AccountIndex, input: EditInput, allowed: Set<string>): Promise<WriteResult> {
+  const key = `${client.accountId}:${input.noteId}`;
+  if (!input.edits?.length) return withLock(key, () => attempt(client, index, input, allowed));
+  return new Promise((resolve, reject) => {
+    const waiting = { input, answer: (r: WriteResult | Error) => (r instanceof Error ? reject(r) : resolve(r)) };
+    const group = joining.get(key);
+    if (group) return void group.push(waiting);
+    const inputs = [waiting];
+    joining.set(key, inputs);
+    void withLock(key, async () => {
+      joining.delete(key);
+      const all = inputs.length === 1 ? input : { noteId: input.noteId, edits: inputs.flatMap((w) => w.input.edits!) };
+      try {
+        const result = await attempt(client, index, all, allowed);
+        for (const w of inputs) w.answer(result);
+      } catch (e) {
+        if (inputs.length === 1 || !(e instanceof EditRefused)) { for (const w of inputs) w.answer(e as Error); return; }
+        for (const w of inputs) await attempt(client, index, w.input, allowed).then(w.answer, w.answer);
+      }
+    });
+  });
+}
+
+async function edit(client: AppleClient, index: AccountIndex, input: EditInput, sent: Sent, allowed: Set<string>, fresh = false, drawn = false): Promise<WriteResult> {
+  const seen = await visibleNote(client, index, input.noteId, allowed, !fresh);
+  const { record, folderId, related } = seen;
+  const accountId = client.accountId;
+  const noteId = record.recordName;
+  const back = input.restore ? versionBy(accountId, noteId, input.restore) : null;
+  // Drawings load as svg only for an edit that holds svg; every copy of the note reads the same way.
+  drawn ||= /<svg\b|\]\(drawing:/i.test(JSON.stringify(input));
+  const d = await decode(client, index, record, related, drawn);
+  const copies = handedOut(accountId, noteId), alike = (c: string) => (drawn ? withDrawings(c, [...copies, d.markdown]) : toMarkdown(c)), copied = copies.map(alike);
+  const unchanged = (summary = "No change: the note already reads that way.") => { handOut(accountId, noteId, d.markdown); return { id: noteId, changed: false, summary, title: d.classified.titleLine }; };
+  if (d.readOnly || !d.layout) throw new EditRefused(`This note is read-only here: ${d.readOnly ?? "its content has no markdown form"}. Edit it in Apple Notes.`);
+  if (fresh && sent.after === d.markdown) return sent.finish!(d.classified.titleLine);
+
+  let base = d.markdown;
+  let ai = d.markdown;
+  if (back) {
+    // The version replaces the whole note. Its markers carry file sizes, and name removed files, which come back as themselves.
+    ai = back.note;
+  } else if (input.markdown !== undefined) {
+    // The agent's markdown is based on the copy last handed out, so later device changes merge instead of being undone.
+    base = copied[0] ?? d.markdown;
+    ai = fromMarkdown(withSvgs(bySource(accountId, noteId, toMarkdown(d.markdown))(input.markdown), base), base);
+  } else if (input.title !== undefined) {
+    const [first = "", ...rest] = base.split("\n");
+    ai = [(/^#{1,3}\s+/.exec(first)?.[0] ?? "") + input.title.trim(), ...rest].join("\n");
+  } else {
+    // Edits apply to the note now. Old text that has changed is looked up in the newest copy that has it, so the merge keeps the note's line and says so.
+    let missing: unknown;
+    const current = withSvgs(d.markdown, d.markdown), named = bySource(accountId, noteId, toMarkdown(d.markdown));
+    const source = (text: string) => withSvgs(named(text), d.markdown);
+    // When the old text is gone and the new text is there, the change has already landed. The same goes for an addition that
+    // already ends the note, so a resend adds it once.
+    const landed = (e: Edit) => { if (!e.old) return !!e.new.trim() && current.trimEnd().endsWith(e.new.trim()); if (!e.new.trim() || !current.includes(e.new.trim())) return false; try { applyEdits(current, [e]); return false; } catch (x) { return x instanceof Missing; } };
+    const edits = (input.edits ?? []).map((e) => ({ ...e, ...(e.old ? { old: source(e.old) } : {}), new: source(e.new) })).filter((e) => !landed(e));
+    if (!edits.length) return unchanged();
+    for (const candidate of new Set([d.markdown, ...copied])) {
+      try { ai = fromMarkdown(applyEdits(withSvgs(candidate, candidate), edits), candidate); base = candidate; missing = undefined; break; }
+      catch (e) { if (!(e instanceof Missing)) throw e; missing ??= e; }
+    }
+    // Old text found nowhere may be a piece of a drawing's svg.
+    if (missing && !drawn && d.attachments.some((a) => kindOf(a.type) === "drawing")) return edit(client, index, input, sent, allowed, fresh, true);
+    if (missing) throw missing;
+  }
+  ai = titleFirst(base, ai);
+
+  const now = d.layout.lines;
+  // Devices retitle cards from the page. A title the AI left alone takes the device's, so it never counts as a user change. Note links follow renames the same way.
+  const titles = new Map<string, [string, string]>();
+  for (const [, title, url] of base.matchAll(CARD_LINES)) titles.set(url!, [title!, title!]);
+  for (const [, title, url] of d.layout.markdown.matchAll(CARD_LINES)) { const t = titles.get(url!); if (t && title !== t[0]) t[1] = title!; }
+  const adopt = (text: string) => text.replace(CARD_LINES, (line, title: string, url: string, size = "") => { const t = titles.get(url); return t && title === t[0] ? `![${t[1]}](${url}${size})` : line; })
+    .replace(/\[\[[^\]|\\\n]*(?=\\?\|\s*note:([\w-]+)\s*\]\])/g, (link, id: string) => { const title = noteById(index, id)?.title; return title ? `[[${title.replace(/[\[\]]/g, "")}` : link; });
+  base = adopt(base);
+  ai = adopt(ai);
+  const merged = merge(base.split("\n"), now.map((l) => l.text), ai.split("\n"), tableRuns(now));
+  const clashes = keptNote(merged.kept);
+  if (merged.markdown === d.layout.markdown) return unchanged(clashes ? clashes.trim() : undefined);
+
+  // The whole note is drafted: every unchanged paragraph goes back as Apple stored it.
+  const ctx = draftContext(client, index, allowed, d, { id: noteId, title: d.classified.titleLine });
+  const target = merged.markdown && normalize(merged.markdown, new Set(now.map((l) => l.text)));
+  const drafts = await draft(now, target ? target.split("\n") : [], ctx);
+  if (!drafts.length) throw new EditRefused("The note would be empty. Keep at least its title, or delete the note instead.");
+
+  const replica = replicaId();
+  const plan = await planWrite(client, index, allowed, noteId, drafts, replica, ctx, d);
+
+  // Text: byte round-trip gate, splice, formatting overlay, seal. Embeds may only appear where the plan says.
+  const textField = record.fields.TextDataEncrypted?.value;
+  if (typeof textField !== "string") throw new EditRefused("The note has no readable text. Edit it in Apple Notes.");
+  const raw = new Uint8Array(decompressNoteDocument(Buffer.from(textField, "base64")));
+  if (!noteDocumentRoundTrips(raw)) throw new EditRefused("The note's document does not round-trip through the editor model. Edit it in Apple Notes.");
+  const doc = parseNoteDocument(raw);
+  if (doc.text !== d.classified.bodyText) throw new Fault("Decoder disagreement on the note's current text.");
+  const keys = embedKeys(d.classified.bodyText, d.classified.embedSlots, plan.text, plan.slots);
+  const textChanged = applyTextEdit(doc, plan.text, { replicaId: replica, diffAs: keys });
+  const edited = changedLines(keys, plan.paragraphs);
+  const reconciled = reconcileNoteFormat(doc, plan.paragraphs, replica, edited.fresh, edited.touched);
+  if (!reconciled.ok) throw new Fault(`Formatting change: ${reconciled.reason}`);
+  const owner = index.owner;
+  // A file brought back keeps its size record at Apple, which is looked up; new files have none.
+  const made = new Set(plan.ops.filter((o) => !("recordChangeTag" in o)).map((o) => o.recordName));
+  if (owner) await fill(client, related, [...plan.sizes.keys()].filter((id) => !made.has(id)).map((id) => userSpecificRecordName(owner, id)));
+  const sizeTags = new Map([...related.values()].flatMap((r) => (r?.recordType === "Attachment_UserSpecific" ? [[r.recordName, r.recordChangeTag ?? ""] as const] : [])));
+  const sizes = owner ? sizeOps(owner, noteId, plan.sizes, sizeTags) : [];
+  // Going back writes what the agent never sent, so it shows every line taken out and brought back.
+  const summary = editSummary(d.markdown, plan.after, merged.user, plan.warnings, clashes, back ? reversal(toMarkdown(d.markdown), toMarkdown(plan.after)) : differing(plan.after, target, plan.sources));
+  const finish = (title: string) => {
+    const before = keepVersion(accountId, noteId, d.markdown, "changed outside this service");
+    const at = keepVersion(accountId, noteId, plan.after, back ? `went back to ${isoTime(back.at)}` : "edited here");
+    handOut(accountId, noteId, plan.after);
+    rememberSources(accountId, noteId, plan.sources);
+    return { id: noteId, changed: true, summary, title, at, before, pictures: plan.pictures, drew: plan.drew, unlinked: [...ctx.unlinked] };
+  };
+
+  if (!textChanged && !reconciled.changed && slotsEqual(d.classified.embedSlots, plan.slots) && plan.ops.length === 0) {
+    if (!sizes.length) return unchanged();
+    rememberSaved(index, noteId, seen, sizes, await commit(client, sizes));
+    return finish(d.classified.titleLine);
+  }
+  const payload = seal(doc, plan);
+  const fields = buildNoteUpdateFields(record, payload, plan.text, Date.now());
+  const ops = [...plan.ops, ...sizes, { recordName: noteId, recordType: "Note", recordChangeTag: record.recordChangeTag ?? "", fields, parentRecordName: record.parentRecordName }];
+  // Kept for a second run, should Apple save this write yet answer "busy".
+  sent.after = plan.after;
+  sent.finish = finish;
+  const tags = await commit(client, ops);
+  const created = stamp(record, "created");
+  return finish(rememberWrite(client, index, noteId, seen, ops, tags, plan, folderId, created));
+}
+
+// ---- create -----------------------------------------------------------------
+
+export const createNote = (client: AppleClient, index: AccountIndex, input: CreateInput, allowed: Set<string>) => withLock(`${client.accountId}:create:${input.requestId}`, () => create(client, index, input, allowed));
+
+async function create(client: AppleClient, index: AccountIndex, input: CreateInput, allowed: Set<string>): Promise<WriteResult> {
+  // The record name is set before the call to Apple, so a retry after a crash finds the note. Past the retry window the same input is a new note.
+  const key = `pending:${input.requestId}`;
+  const pending = kept.get<string>(client.accountId, key);
+  // A resend finds the live note it made; after a delete it makes a new one.
+  const [existing] = pending ? await client.lookup([pending]) : [];
+  if (existing && !isGone(existing)) return { id: existing.recordName, changed: false, summary: "Already created.", title: titleOf(decodeField(existing.fields.TitleEncrypted?.value)) };
+  const recordName = pending && !existing ? pending : newId();
+  if (recordName !== pending) kept.put(client.accountId, key, recordName, RETRY_MS);
+
+  // A new note is an edit of an empty one: every line is new.
+  const markdown = normalize(titleFirst("", fromMarkdown(input.markdown)));
+  const ctx = draftContext(client, index, allowed, undefined, { id: recordName, title: markdown.split("\n")[0]!.replace(/^#+\s*/, "") });
+  const drafts = await draft([], markdown.split("\n"), ctx);
+  const replica = replicaId();
+  const plan = await planWrite(client, index, allowed, recordName, drafts, replica, ctx);
+  if (!plan.text.trim()) throw new EditRefused("The note is empty.");
+  const doc = buildInitialNoteDocument(plan.text, replica);
+  const reconciled = reconcileNoteFormat(doc, plan.paragraphs, replica);
+  if (!reconciled.ok) throw new Fault(`Formatting: ${reconciled.reason}`);
+  const payload = seal(doc, plan);
+
+  const now = Date.now();
+  const note: RecordCreate = { recordName, recordType: "Note", parentRecordName: input.folderId, fields: buildNoteCreateFields(payload, plan.text, now, input.folderId, replicaMaps(client.accountId)) };
+  const owner = plan.sizes.size ? await accountOwner(client, index) : undefined;
+  const ops = [note, ...plan.ops, ...(owner ? sizeOps(owner, recordName, plan.sizes, new Map()) : [])];
+  // Apple can save a batch yet answer "busy" or too late; a note that landed is a success.
+  const tags = await commit(client, ops).catch(async (e) => {
+    const [landed] = await client.lookup([recordName]);
+    if (!landed) throw e;
+    return new Map([[recordName, landed.recordChangeTag ?? ""]]);
+  });
+  handOut(client.accountId, recordName, plan.after);
+  keepVersion(client.accountId, recordName, plan.after, "created here");
+  rememberSources(client.accountId, recordName, plan.sources);
+  const title = rememberWrite(client, index, recordName, undefined, ops, tags, plan, input.folderId, now);
+  return { id: recordName, changed: true, summary: `Created in ${folderPath(index, input.folderId)}.${/^#{4,}\s/m.test(input.markdown) ? " Headings past ### stored as ###." : ""}${plan.warnings.map((w) => ` ${w}`).join("")}${differing(plan.after, markdown, plan.sources)}`, title, pictures: plan.pictures, drew: plan.drew, unlinked: [...ctx.unlinked] };
+}
+
+// ---- folder -----------------------------------------------------------------
+
+async function createFolder(client: AppleClient, index: AccountIndex, name: string, parentId: string, allowed: Set<string>): Promise<string> {
+  if (!allowed.has(parentId)) throw new EditRefused("Parent folder is not shared. Name a path inside a shared folder.");
+  const recordName = newId();
+  await commit(client, [{ recordName, recordType: "Folder", parentRecordName: parentId, fields: buildFolderCreateFields(name, parentId, Date.now()) }]);
+  rememberFolder(client.accountId, index, { id: recordName, title: name, parentId });
+  // A folder made inside a shared one is shared, with its own grant when the parent's doesn't cover children.
+  if (!allowedFolders(client.accountId, index).has(recordName)) grants.replace(client.accountId, [...grants.list(client.accountId), { folder_id: recordName, include_children: true }]);
+  allowed.add(recordName);
+  return recordName;
+}
+
+// Resolves a folder by reference, path or name, creating missing parts under the nearest shared parent. One at a time per path, so two writes make one folder.
+export function resolveOrCreateFolder(client: AppleClient, index: AccountIndex, folderInput: string, allowed: Set<string>): Promise<{ id: string; made: boolean }> {
+  return withLock(`${client.accountId}:folder:${folderInput.trim().toLowerCase()}`, () => createPath(client, index, folderInput, allowed));
+}
+
+async function createPath(client: AppleClient, index: AccountIndex, folderInput: string, allowed: Set<string>): Promise<{ id: string; made: boolean }> {
+  // Syncs folders first, so one made on a device is found and one deleted there takes no note.
+  if (index.ready) await syncIndex(client);
+  allowed.clear();
+  for (const id of allowedFolders(client.accountId, index)) allowed.add(id);
+  if (isTrash(index, folderInput)) throw new EditRefused("Nothing was changed: only the delete tool puts notes and folders in Recently Deleted. Call delete with the same reference.");
+  const direct = findFolder(index, allowed, folderInput);
+  if (direct === QUICK_NOTES) throw new EditRefused(QUICK_NOTES_FIXED);
+  if (direct && allowed.has(direct)) return { id: direct, made: false };
+  if (/^\s*folder:/.test(folderInput)) throw new Gone("Folder not found.");
+  const segments = folderInput.split("/").map((s) => s.trim()).filter(Boolean);
+  if (segments.length === 0) throw new EditRefused("Folder path is empty. Pass a folder name, or leave folder out for the default.");
+  let parentId: string | null = null;
+  let made = false;
+  for (let i = 0; i < segments.length; i++) {
+    const want = segments[i]!.toLowerCase();
+    // Only shared folders and their visible parents count: an unshared folder reads as missing, and one of the same name is made in the shared space.
+    const existing = findFolder(index, allowed, segments.slice(0, i + 1).join("/")) ?? [...allowed].map((id) => index.folders.get(id)).find((f) => f?.title.toLowerCase() === want && f.parentId === parentId)?.id;
+    if (existing) { parentId = existing; continue; }
+    // A new folder with no shared parent named goes where a note with no folder goes.
+    if (!parentId) parentId = defaultFolder(index, allowed);
+    if (!parentId || !allowed.has(parentId)) throw new EditRefused(`Cannot create "${segments[i]}": ${i ? `"${segments.slice(0, i).join("/")}" is` : "the top level is"} not shared. Leave folder out for the default, or name a path inside a shared folder.`);
+    parentId = await createFolder(client, index, segments[i]!, parentId, allowed);
+    made = true;
+  }
+  if (!parentId || !allowed.has(parentId)) throw new EditRefused(`"${folderInput}" exists but is not shared.`);
+  // Apple reports a folder's deletion only after a sync has seen the folder.
+  if (made) syncIndex(client).catch(() => {});
+  return { id: parentId, made };
+}
+
+// Only the user's devices move notes in or out of Quick Notes.
+const QUICK_NOTES_FIXED = "Quick Notes is Apple's own folder: notes enter and leave it only on the user's devices. Pick another folder.";
+
+function resolveFolder(index: AccountIndex, allowed: Set<string>, ref: string): string {
+  const id = ref.trim().replace(/^folder:/, "");
+  const found = allowed.has(id) ? id : findFolder(index, allowed, ref);
+  if (!found || !allowed.has(found)) throw new Gone("Folder not found.");
+  if (fixedFolder(found)) throw new EditRefused(`${index.folders.get(found)?.title} is Apple's own folder and stays as it is.`);
+  return found;
+}
+
+// Apple updates a folder itself when notes land in it, so a write to one that just changed fetches it again once.
+async function writeFolder(client: AppleClient, folderId: string, fields: Record<string, unknown>, parentRecordName?: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    const [record] = await client.lookup([folderId]);
+    if (!record || record.recordType !== "Folder") throw new Gone("Folder not found.");
+    try {
+      await commit(client, [{ recordName: folderId, recordType: "Folder", recordChangeTag: record.recordChangeTag ?? "", fields: fields as RecordUpdate["fields"], ...(parentRecordName ? { parentRecordName } : {}) }]);
+      return;
+    } catch (e) {
+      if (!(e instanceof Conflict) || attempt) throw e;
+    }
+  }
+}
+
+export async function renameFolder(client: AppleClient, index: AccountIndex, folderInput: string, name: string, allowed: Set<string>): Promise<WriteResult> {
+  if (name.includes("/")) throw new EditRefused("A folder name has no slashes. To put the folder elsewhere, pass folder.");
+  const folderId = resolveFolder(index, allowed, folderInput);
+  await writeFolder(client, folderId, buildFolderRenameFields(name, Date.now()));
+  rememberFolder(client.accountId, index, { id: folderId, title: name, parentId: index.folders.get(folderId)?.parentId ?? null });
+  return { id: folderId, changed: true, summary: `Renamed to "${name}".`, title: name };
+}
+
+export async function moveFolder(client: AppleClient, index: AccountIndex, folderInput: string, targetInput: string, allowed: Set<string>): Promise<WriteResult> {
+  const folderId = resolveFolder(index, allowed, folderInput);
+  const targetId = (await resolveOrCreateFolder(client, index, targetInput, allowed)).id;
+  if (folderId === targetId) throw new EditRefused("A folder can't move into itself.");
+  let cur = targetId;
+  while (cur) { if (cur === folderId) throw new EditRefused("A folder can't move into its own subtree."); cur = index.folders.get(cur)?.parentId ?? ""; }
+  if (index.folders.get(folderId)?.parentId === targetId) return { id: folderId, changed: false, summary: `Already in ${folderPath(index, targetId)}.`, title: index.folders.get(folderId)?.title ?? "" };
+  await writeFolder(client, folderId, buildFolderMoveFields(targetId, Date.now()), targetId);
+  const title = index.folders.get(folderId)?.title ?? "";
+  rememberFolder(client.accountId, index, { id: folderId, title, parentId: targetId });
+  return { id: folderId, changed: true, summary: `Moved to ${folderPath(index, targetId)}.`, title };
+}
+
+// Folders go to Recently Deleted with their notes: all notes in one request, then folders deepest first. A full sync
+// comes first, so a note just added on a device goes too. A folder whose notes couldn't all move stays and says why.
+export async function deleteFolders(client: AppleClient, index: AccountIndex, ids: string[], allowed: Set<string>): Promise<Map<string, WriteResult | Error>> {
+  const out = new Map<string, WriteResult | Error>();
+  // A folder goes only when it and every folder inside are shared and the user's own.
+  ids = ids.filter((id) => {
+    try {
+      resolveFolder(index, allowed, id);
+      if ([...descendants(index, id)].some((f) => !allowed.has(f))) throw new EditRefused("A folder inside it is not shared, so it stays. Delete its notes instead.");
+      return true;
+    } catch (e) {
+      out.set(id, e as Error);
+      return false;
+    }
+  });
+  await syncIndex(client);
+  const trees = new Map(ids.map((id) => [id, descendants(index, id)]));
+  const inside = new Set([...trees.values()].flatMap((t) => [...t]));
+  const notes = [...index.notes.values()].filter((n) => inside.has(n.folderId)).map((n) => [n.id, n.folderId] as const);
+  const [trashed, records] = await Promise.all([trashNotes(client, index, notes.map(([id]) => id), allowed), client.lookup([...inside])]);
+  const going = new Set<string>();
+  for (const id of ids) {
+    const results = notes.filter(([, folder]) => trees.get(id)!.has(folder)).map(([note]) => trashed.get(note));
+    const failed = results.find((r) => r instanceof Error);
+    if (failed) { out.set(id, failed); continue; }
+    for (const f of trees.get(id)!) going.add(f);
+    const moved = results.filter((r) => r && !(r instanceof Error) && r.changed).length;
+    out.set(id, { id, changed: true, summary: moved ? `Deleted; its ${moved} note${moved === 1 ? " is" : "s are"} in Recently Deleted.` : "Deleted.", title: index.folders.get(id)?.title ?? "" });
+  }
+  const depth = (id: string) => folderPath(index, id).split("/").length;
+  const folders = records.filter((r) => r.recordType === "Folder" && going.has(r.recordName));
+  for (const level of [...new Set(folders.map((r) => depth(r.recordName)))].sort((a, b) => b - a)) {
+    await commit(client, folders.filter((r) => depth(r.recordName) === level).map((r) => ({ recordName: r.recordName, recordType: "Folder", recordChangeTag: r.recordChangeTag ?? "", delete: true as const })));
+  }
+  for (const id of going) { index.folders.delete(id); allowed.delete(id); noteIndex.deleteFolder(client.accountId, id); }
+  return out;
+}
+
+// ---- move and trash -----------------------------------------------------------
+
+type Relocation = { fields: Record<string, unknown>; parentRecordName?: string } | null;
+type Relocated = { record: CloudKitRecord; tag: string; changed: boolean };
+
+// Moves notes in one request, each landing or failing alone. It starts from copies last seen; Apple's change tag sends a
+// stale one back for one fetch, and "nothing to do" is confirmed on the note itself.
+async function relocate(client: AppleClient, index: AccountIndex, ids: string[], target: (record: CloudKitRecord) => Relocation | Promise<Relocation>): Promise<Map<string, Relocated | Error>> {
+  const out = new Map<string, Relocated | Error>();
+  let todo = ids;
+  for (let attempt = 0; todo.length && attempt < 2; attempt++) {
+    const seen = (id: string) => (attempt ? undefined : index.seen.get(id)?.record);
+    const fetched = await lookupMap(client, todo.filter((id) => !seen(id)));
+    const again: string[] = [];
+    const sent = new Map<string, CloudKitRecord>();
+    const ops: RecordUpdate[] = [];
+    for (const id of todo) {
+      const cached = seen(id);
+      const record = cached ?? fetched.get(id);
+      if (!record || record.recordType !== "Note") { out.set(id, new Gone("Note not found.")); continue; }
+      try {
+        const op = await target(record);
+        if (op) {
+          sent.set(id, record);
+          ops.push({ recordName: id, recordType: "Note", recordChangeTag: record.recordChangeTag ?? "", fields: op.fields as RecordUpdate["fields"], parentRecordName: op.parentRecordName });
+        } else if (cached) again.push(id);
+        else out.set(id, { record, tag: record.recordChangeTag ?? "", changed: false });
+      } catch (e) {
+        out.set(id, e instanceof Error ? e : new Error(String(e)));
+      }
+    }
+    for (const r of ops.length ? await send(client, ops, false) : []) {
+      const record = sent.get(r.recordName)!;
+      index.seen.delete(r.recordName);
+      if (r.ok) out.set(r.recordName, { record, tag: r.record.recordChangeTag ?? "", changed: true });
+      else if (!attempt && (r.code === "CONFLICT" || r.code === "TRY_AGAIN_LATER")) again.push(r.recordName);
+      else out.set(r.recordName, r.code === "CONFLICT" ? new Conflict("Apple rejected the write because the note changed. Send it again.") : new CloudKitError(200, r.code, r.reason));
+    }
+    todo = again;
+  }
+  return out;
+}
+
+// Notes into a folder, resolved or made once, when the first note needs it.
+export async function moveNotes(client: AppleClient, index: AccountIndex, ids: string[], folder: string, allowed: Set<string>): Promise<Map<string, WriteResult | Error>> {
+  let dest: { id: string; made: boolean } | undefined;
+  const moved = await relocate(client, index, ids, async (r) => {
+    const current = refName(r.fields.Folder) === TRASH_FOLDER_RECORD_NAME && kept.get(client.accountId, deletedKey(r.recordName)) ? TRASH_FOLDER_RECORD_NAME : visibleFolder(index, r, allowed);
+    if (current === QUICK_NOTES) throw new EditRefused(QUICK_NOTES_FIXED);
+    dest ??= await resolveOrCreateFolder(client, index, folder, allowed);
+    return current === dest.id ? null : { fields: buildNoteMoveFields(r, dest.id, Date.now()), parentRecordName: dest.id };
+  });
+  return new Map([...moved].map(([id, m]): [string, WriteResult | Error] => {
+    if (m instanceof Error) return [id, m];
+    const where = folderPath(index, dest!.id);
+    if (m.changed) { rememberPlacement(client.accountId, index, id, dest!.id, m.tag); kept.delete(client.accountId, deletedKey(id)); }
+    return [id, { id, changed: m.changed, summary: m.changed ? `Moved to ${where}${dest!.made ? ", a folder made for it" : ""}.` : `Already in ${where}.`, title: titleOf(decodeField(m.record.fields.TitleEncrypted?.value)) }];
+  }));
+}
+
+export async function trashNotes(client: AppleClient, index: AccountIndex, ids: string[], allowed: Set<string>): Promise<Map<string, WriteResult | Error>> {
+  const known = new Map(ids.map((id) => [id, index.notes.get(id)]));
+  const moved = await relocate(client, index, ids, (r) => {
+    if (isGone(r) || refName(r.fields.Folder) === TRASH_FOLDER_RECORD_NAME) return null;
+    visibleFolder(index, r, allowed);
+    return { fields: buildNoteMoveFields(r, TRASH_FOLDER_RECORD_NAME, Date.now()), parentRecordName: TRASH_FOLDER_RECORD_NAME };
+  });
+  return new Map([...moved].map(([id, m]): [string, WriteResult | Error] => {
+    if (m instanceof Error) return [id, m];
+    if (m.changed) { rememberPlacement(client.accountId, index, id, TRASH_FOLDER_RECORD_NAME, m.tag); kept.put(client.accountId, deletedKey(id), true, 30 * DAY); }
+    // Already there: its title says nothing unless the note was known as shared.
+    const was = known.get(id);
+    return [id, m.changed ? { id, changed: true, summary: "Moved to Recently Deleted.", title: titleOf(decodeField(m.record.fields.TitleEncrypted?.value)) } : { id, changed: false, summary: "Already in Recently Deleted.", title: was && allowed.has(was.folderId) ? was.title : "" }];
+  }));
+}

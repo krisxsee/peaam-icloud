@@ -1,0 +1,8 @@
+{
+  "name": "peaam",
+  "description": "Peaam for Claude: Apple Notes as a connector.",
+  "owner": { "name": "Peaam" },
+  "plugins": [
+    { "name": "peaam", "source": "./plugins/peaam", "description": "Cowork with Apple Notes: create, find and synthesize notes with Claude." }
+  ]
+}

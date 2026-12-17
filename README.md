@@ -1,0 +1,69 @@
+# 🌀 Peaam
+Cowork with Apple Notes. Think together with Claude, ChatGPT or any other favorite AI tool. Create, find and synthesize on the go.
+## What you get
+- **Work with your voice.** Just talk. Your notes get written, fixed and organized hands-free.
+- **Rich notes.** Reads and writes formatting, attachments, link cards, drawings and math.
+- **Cloud based.** Works with iPhone, iPad and Mac, even while they sleep.
+- **Deep search.** Finds words in notes, tables, file names and text inside images, scans or handwriting.
+- **Control access.** Pick the folders AI works with. Update access any time.
+- **Fast and efficient.** A note lands the second an agent finishes editing, with few tokens per call.
+## Use cases
+- **Year recap.** The themes, wins and forgotten ideas from your year, each linked to its note.
+- **Context you own.** A Notes folder you choose becomes the shared brain for every AI: decisions, preferences, project context.
+- **Idea collider.** Bumps your notes together to find hidden links and turn them into something new.
+- **Personal wiki.** Turns scattered notes into a wiki, linked both ways and tagged, so every idea stays within reach.
+- **Library.** Tell it what you read, watch or play, and it keeps track with covers, ratings and links to your notes.
+- **Study buddy.** Learns with you: lessons in your notes, and quizzes to check you've got it.
+- **Draw together.** Draws hand-drawn diagrams and doodles right in your note, and adds to your sketches.
+- **Sketch and back.** Reads your handwriting and sketches, and turns them into notes, lists, plans or whatever comes next.
+## Connect
+Beta address: `https://peaam.fly.dev/mcp`
+- **Claude** (any plan, Free allows one connector): on the web, Customize > Connectors > Add > Add custom connector. Then use it on any device.
+- **ChatGPT** (web): [Plugins](https://chatgpt.com/plugins) > + > Add custom MCP server. Editing needs Business, Enterprise or Edu.
+
+Sign in with your Apple ID, pick folders, ask.
+## Trust
+Your notes stay in Apple. We keep only what's needed to connect. Don't want to trust us? [Run your own copy](#self-host).
+- Your Apple password stays in your browser: sign-in uses a zero-knowledge proof (SRP).
+- Your browser makes a separate key from that password and sends it at sign-in. It opens your stored data, can't sign in to Apple, and is never stored.
+- Stored data is locked with your own key. Our key and disk alone open nothing.
+- Works with Advanced Data Protection, approved on your device.
+- Your AI reaches only the folders you share. Password-locked notes stay read-only.
+- One account never sees another's data.
+- For 7 days, any earlier version of a note can come back, exactly as it was. Deleted notes go to Recently Deleted.
+- Sign out, or 30 idle days, deletes everything we hold.
+- Every push to main deploys the hosted service, so the [deploy runs](https://github.com/krisxsee/peaam-icloud/actions/workflows/deploy.yml) show which commit is live.
+
+Found a way to break one? Report it privately through [GitHub](https://github.com/krisxsee/peaam-icloud/security/advisories/new), without passwords or note text.
+
+Apple's API is unofficial and may change. Apple Notes is a trademark of Apple Inc.
+## Self-host
+One process, one SQLite file on a persistent disk, behind HTTPS. Generate a key once with `openssl rand -base64 32` and keep it safe, outside the data disk: a new key cannot open stored data.
+
+```bash
+docker build -t peaam .
+docker run -p 3000:3000 -v notes-data:/data -e BASE_URL=https://notes.example.com -e DATA_KEY=your-key peaam
+```
+
+Then connect `{BASE_URL}/mcp`. `GET /healthz` answers `ok`.
+
+| Variable | Meaning |
+| --- | --- |
+| `BASE_URL` | Public HTTPS origin. Required in production. |
+| `DATA_KEY` | 32 random bytes, base64. Mixed into every account's locks. Required in production. |
+| `DATA_DIR` | Database folder. Default `data`, Docker uses `/data`. |
+| `PORT` | Default 3000. |
+## Develop
+Needs [Bun](https://bun.sh) 1.3 or later.
+
+```bash
+bun install
+cp .env.example .env.local   # set BASE_URL
+bun run dev
+```
+
+Claude and ChatGPT need a public HTTPS address: point a [cloudflared](https://github.com/cloudflare/cloudflared) tunnel at port 3000 and set it as `BASE_URL` in `.env.local`. Check types with `bun run typecheck`.
+## Docs
+[Requirements](docs/requirements.md), [decisions](docs/decisions.md), [architecture](docs/specs/architecture.md), [MCP](docs/specs/mcp.md), [Apple](docs/specs/apple.md), [acceptance](docs/specs/acceptance.md).
+## License
+AGPL-3.0.

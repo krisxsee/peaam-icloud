@@ -1,0 +1,412 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 746 1528" width="746" height="1528" font-family="-apple-system, Helvetica, Arial, sans-serif">
+<rect width="746" height="1528" fill="#fafafa"/>
+<text x="24" y="89.0" font-size="15" fill="#1d1d1f">monochrome</text>
+<clipPath id="c00"><rect x="194" y="24" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c00)"><rect x="194" y="24" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(204 34)" stroke-linejoin="round">
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><circle cx="60" cy="44" r="20"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><path d="M0 80 Q30 44 60 70 T100 60 V100 H0Z"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><path d="M0 88 Q45 64 100 88 V100 H0Z"/></g>
+</g></g>
+<rect x="194.5" y="24.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<clipPath id="c01"><rect x="330" y="24" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c01)"><rect x="330" y="24" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(340 34)" stroke-linejoin="round">
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><rect x="22" y="46" width="56" height="42"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><path d="M14 52 L50 18 L86 52Z"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><rect x="30" y="62" width="16" height="26"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><rect x="56" y="58" width="14" height="14"/></g>
+</g></g>
+<rect x="330.5" y="24.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<clipPath id="c02"><rect x="466" y="24" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c02)"><rect x="466" y="24" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(476 34)" stroke-linejoin="round">
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><rect x="45" y="56" width="10" height="34"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><circle cx="50" cy="40" r="26"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><circle cx="38" cy="44" r="6"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><circle cx="58" cy="32" r="6"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><circle cx="62" cy="52" r="6"/></g>
+</g></g>
+<rect x="466.5" y="24.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<clipPath id="c03"><rect x="602" y="24" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c03)"><rect x="602" y="24" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(612 34)" stroke-linejoin="round">
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><path d="M38 36 Q50 14 64 38Z"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><path d="M68 50 L92 32 L92 68Z"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><ellipse cx="44" cy="50" rx="30" ry="19"/></g>
+<g fill="#1d1d1f"><circle cx="28" cy="47" r="3.2"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><circle cx="16" cy="26" r="4"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><circle cx="24" cy="14" r="3"/></g>
+</g></g>
+<rect x="602.5" y="24.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<text x="24" y="225.0" font-size="15" fill="#1d1d1f">neon</text>
+<clipPath id="c10"><rect x="194" y="160" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c10)"><rect x="194" y="160" width="120" height="120" fill="#14141a"/>
+<g transform="translate(204 170)" stroke-linejoin="round">
+<g fill="#14141a" stroke="#39ff88" stroke-width="2.5"><circle cx="60" cy="44" r="20"/></g>
+<g fill="#14141a" stroke="#39ff88" stroke-width="2.5"><path d="M0 80 Q30 44 60 70 T100 60 V100 H0Z"/></g>
+<g fill="#14141a" stroke="#39ff88" stroke-width="2.5"><path d="M0 88 Q45 64 100 88 V100 H0Z"/></g>
+</g></g>
+<clipPath id="c11"><rect x="330" y="160" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c11)"><rect x="330" y="160" width="120" height="120" fill="#14141a"/>
+<g transform="translate(340 170)" stroke-linejoin="round">
+<g fill="#14141a" stroke="#39ff88" stroke-width="2.5"><rect x="22" y="46" width="56" height="42"/></g>
+<g fill="#14141a" stroke="#39ff88" stroke-width="2.5"><path d="M14 52 L50 18 L86 52Z"/></g>
+<g fill="#14141a" stroke="#39ff88" stroke-width="2.5"><rect x="30" y="62" width="16" height="26"/></g>
+<g fill="#14141a" stroke="#39ff88" stroke-width="2.5"><rect x="56" y="58" width="14" height="14"/></g>
+</g></g>
+<clipPath id="c12"><rect x="466" y="160" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c12)"><rect x="466" y="160" width="120" height="120" fill="#14141a"/>
+<g transform="translate(476 170)" stroke-linejoin="round">
+<g fill="#14141a" stroke="#39ff88" stroke-width="2.5"><rect x="45" y="56" width="10" height="34"/></g>
+<g fill="#14141a" stroke="#39ff88" stroke-width="2.5"><circle cx="50" cy="40" r="26"/></g>
+<g fill="#14141a" stroke="#39ff88" stroke-width="2.5"><circle cx="38" cy="44" r="6"/></g>
+<g fill="#14141a" stroke="#39ff88" stroke-width="2.5"><circle cx="58" cy="32" r="6"/></g>
+<g fill="#14141a" stroke="#39ff88" stroke-width="2.5"><circle cx="62" cy="52" r="6"/></g>
+</g></g>
+<clipPath id="c13"><rect x="602" y="160" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c13)"><rect x="602" y="160" width="120" height="120" fill="#14141a"/>
+<g transform="translate(612 170)" stroke-linejoin="round">
+<g fill="#14141a" stroke="#39ff88" stroke-width="2.5"><path d="M38 36 Q50 14 64 38Z"/></g>
+<g fill="#14141a" stroke="#39ff88" stroke-width="2.5"><path d="M68 50 L92 32 L92 68Z"/></g>
+<g fill="#14141a" stroke="#39ff88" stroke-width="2.5"><ellipse cx="44" cy="50" rx="30" ry="19"/></g>
+<g fill="#39ff88"><circle cx="28" cy="47" r="3.2"/></g>
+<g fill="#14141a" stroke="#39ff88" stroke-width="2.5"><circle cx="16" cy="26" r="4"/></g>
+<g fill="#14141a" stroke="#39ff88" stroke-width="2.5"><circle cx="24" cy="14" r="3"/></g>
+</g></g>
+<text x="24" y="361.0" font-size="15" fill="#1d1d1f">ink plus accent</text>
+<clipPath id="c20"><rect x="194" y="296" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c20)"><rect x="194" y="296" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(204 306)" stroke-linejoin="round">
+<g fill="#ff4a1c" stroke="#1d1d1f" stroke-width="2.5"><circle cx="60" cy="44" r="20"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><path d="M0 80 Q30 44 60 70 T100 60 V100 H0Z"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><path d="M0 88 Q45 64 100 88 V100 H0Z"/></g>
+</g></g>
+<rect x="194.5" y="296.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<clipPath id="c21"><rect x="330" y="296" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c21)"><rect x="330" y="296" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(340 306)" stroke-linejoin="round">
+<g fill="#ff4a1c" stroke="#1d1d1f" stroke-width="2.5"><rect x="22" y="46" width="56" height="42"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><path d="M14 52 L50 18 L86 52Z"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><rect x="30" y="62" width="16" height="26"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><rect x="56" y="58" width="14" height="14"/></g>
+</g></g>
+<rect x="330.5" y="296.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<clipPath id="c22"><rect x="466" y="296" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c22)"><rect x="466" y="296" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(476 306)" stroke-linejoin="round">
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><rect x="45" y="56" width="10" height="34"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><circle cx="50" cy="40" r="26"/></g>
+<g fill="#ff4a1c" stroke="#1d1d1f" stroke-width="2.5"><circle cx="38" cy="44" r="6"/></g>
+<g fill="#ff4a1c" stroke="#1d1d1f" stroke-width="2.5"><circle cx="58" cy="32" r="6"/></g>
+<g fill="#ff4a1c" stroke="#1d1d1f" stroke-width="2.5"><circle cx="62" cy="52" r="6"/></g>
+</g></g>
+<rect x="466.5" y="296.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<clipPath id="c23"><rect x="602" y="296" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c23)"><rect x="602" y="296" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(612 306)" stroke-linejoin="round">
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><path d="M38 36 Q50 14 64 38Z"/></g>
+<g fill="#ffffff" stroke="#1d1d1f" stroke-width="2.5"><path d="M68 50 L92 32 L92 68Z"/></g>
+<g fill="#ff4a1c" stroke="#1d1d1f" stroke-width="2.5"><ellipse cx="44" cy="50" rx="30" ry="19"/></g>
+<g fill="#1d1d1f"><circle cx="28" cy="47" r="3.2"/></g>
+<g fill="#ff4a1c" stroke="#1d1d1f" stroke-width="2.5"><circle cx="16" cy="26" r="4"/></g>
+<g fill="#ff4a1c" stroke="#1d1d1f" stroke-width="2.5"><circle cx="24" cy="14" r="3"/></g>
+</g></g>
+<rect x="602.5" y="296.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<text x="24" y="497.0" font-size="15" fill="#1d1d1f">duotone overprint</text>
+<clipPath id="c30"><rect x="194" y="432" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c30)"><rect x="194" y="432" width="120" height="120" fill="#f4efe6"/>
+<g transform="translate(204 442)" stroke-linejoin="round">
+<g fill="#ff48b0" fill-opacity="0.85" style="mix-blend-mode:multiply"><circle cx="60" cy="44" r="20"/></g>
+<g fill="#0078bf" fill-opacity="0.85" style="mix-blend-mode:multiply"><path d="M0 80 Q30 44 60 70 T100 60 V100 H0Z"/></g>
+<g fill="#ff48b0" fill-opacity="0.85" style="mix-blend-mode:multiply"><path d="M0 88 Q45 64 100 88 V100 H0Z"/></g>
+</g></g>
+<clipPath id="c31"><rect x="330" y="432" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c31)"><rect x="330" y="432" width="120" height="120" fill="#f4efe6"/>
+<g transform="translate(340 442)" stroke-linejoin="round">
+<g fill="#ff48b0" fill-opacity="0.85" style="mix-blend-mode:multiply"><rect x="22" y="46" width="56" height="42"/></g>
+<g fill="#0078bf" fill-opacity="0.85" style="mix-blend-mode:multiply"><path d="M14 52 L50 18 L86 52Z"/></g>
+<g fill="#ff48b0" fill-opacity="0.85" style="mix-blend-mode:multiply"><rect x="30" y="62" width="16" height="26"/></g>
+<g fill="#0078bf" fill-opacity="0.85" style="mix-blend-mode:multiply"><rect x="56" y="58" width="14" height="14"/></g>
+</g></g>
+<clipPath id="c32"><rect x="466" y="432" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c32)"><rect x="466" y="432" width="120" height="120" fill="#f4efe6"/>
+<g transform="translate(476 442)" stroke-linejoin="round">
+<g fill="#0078bf" fill-opacity="0.85" style="mix-blend-mode:multiply"><rect x="45" y="56" width="10" height="34"/></g>
+<g fill="#0078bf" fill-opacity="0.85" style="mix-blend-mode:multiply"><circle cx="50" cy="40" r="26"/></g>
+<g fill="#ff48b0" fill-opacity="0.85" style="mix-blend-mode:multiply"><circle cx="38" cy="44" r="6"/></g>
+<g fill="#ff48b0" fill-opacity="0.85" style="mix-blend-mode:multiply"><circle cx="58" cy="32" r="6"/></g>
+<g fill="#ff48b0" fill-opacity="0.85" style="mix-blend-mode:multiply"><circle cx="62" cy="52" r="6"/></g>
+</g></g>
+<clipPath id="c33"><rect x="602" y="432" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c33)"><rect x="602" y="432" width="120" height="120" fill="#f4efe6"/>
+<g transform="translate(612 442)" stroke-linejoin="round">
+<g fill="#ff48b0" fill-opacity="0.85" style="mix-blend-mode:multiply"><path d="M38 36 Q50 14 64 38Z"/></g>
+<g fill="#0078bf" fill-opacity="0.85" style="mix-blend-mode:multiply"><path d="M68 50 L92 32 L92 68Z"/></g>
+<g fill="#ff48b0" fill-opacity="0.85" style="mix-blend-mode:multiply"><ellipse cx="44" cy="50" rx="30" ry="19"/></g>
+<g fill="#1a3d6b"><circle cx="28" cy="47" r="3.2"/></g>
+<g fill="#ff48b0" fill-opacity="0.85" style="mix-blend-mode:multiply"><circle cx="16" cy="26" r="4"/></g>
+<g fill="#ff48b0" fill-opacity="0.85" style="mix-blend-mode:multiply"><circle cx="24" cy="14" r="3"/></g>
+</g></g>
+<text x="24" y="633.0" font-size="15" fill="#1d1d1f">primary triad</text>
+<clipPath id="c40"><rect x="194" y="568" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c40)"><rect x="194" y="568" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(204 578)" stroke-linejoin="round">
+<g fill="#e3262d" stroke="#1d1d1f" stroke-width="3"><circle cx="60" cy="44" r="20"/></g>
+<g fill="#1f4fa3" stroke="#1d1d1f" stroke-width="3"><path d="M0 80 Q30 44 60 70 T100 60 V100 H0Z"/></g>
+<g fill="#f7c600" stroke="#1d1d1f" stroke-width="3"><path d="M0 88 Q45 64 100 88 V100 H0Z"/></g>
+</g></g>
+<rect x="194.5" y="568.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<clipPath id="c41"><rect x="330" y="568" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c41)"><rect x="330" y="568" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(340 578)" stroke-linejoin="round">
+<g fill="#e3262d" stroke="#1d1d1f" stroke-width="3"><rect x="22" y="46" width="56" height="42"/></g>
+<g fill="#1f4fa3" stroke="#1d1d1f" stroke-width="3"><path d="M14 52 L50 18 L86 52Z"/></g>
+<g fill="#f7c600" stroke="#1d1d1f" stroke-width="3"><rect x="30" y="62" width="16" height="26"/></g>
+<g fill="#f7c600" stroke="#1d1d1f" stroke-width="3"><rect x="56" y="58" width="14" height="14"/></g>
+</g></g>
+<rect x="330.5" y="568.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<clipPath id="c42"><rect x="466" y="568" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c42)"><rect x="466" y="568" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(476 578)" stroke-linejoin="round">
+<g fill="#f7c600" stroke="#1d1d1f" stroke-width="3"><rect x="45" y="56" width="10" height="34"/></g>
+<g fill="#1f4fa3" stroke="#1d1d1f" stroke-width="3"><circle cx="50" cy="40" r="26"/></g>
+<g fill="#e3262d" stroke="#1d1d1f" stroke-width="3"><circle cx="38" cy="44" r="6"/></g>
+<g fill="#e3262d" stroke="#1d1d1f" stroke-width="3"><circle cx="58" cy="32" r="6"/></g>
+<g fill="#e3262d" stroke="#1d1d1f" stroke-width="3"><circle cx="62" cy="52" r="6"/></g>
+</g></g>
+<rect x="466.5" y="568.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<clipPath id="c43"><rect x="602" y="568" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c43)"><rect x="602" y="568" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(612 578)" stroke-linejoin="round">
+<g fill="#f7c600" stroke="#1d1d1f" stroke-width="3"><path d="M38 36 Q50 14 64 38Z"/></g>
+<g fill="#1f4fa3" stroke="#1d1d1f" stroke-width="3"><path d="M68 50 L92 32 L92 68Z"/></g>
+<g fill="#e3262d" stroke="#1d1d1f" stroke-width="3"><ellipse cx="44" cy="50" rx="30" ry="19"/></g>
+<g fill="#1d1d1f"><circle cx="28" cy="47" r="3.2"/></g>
+<g fill="#1f4fa3" stroke="#1d1d1f" stroke-width="3"><circle cx="16" cy="26" r="4"/></g>
+<g fill="#1f4fa3" stroke="#1d1d1f" stroke-width="3"><circle cx="24" cy="14" r="3"/></g>
+</g></g>
+<rect x="602.5" y="568.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<text x="24" y="769.0" font-size="15" fill="#1d1d1f">candy pop</text>
+<clipPath id="c50"><rect x="194" y="704" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c50)"><rect x="194" y="704" width="120" height="120" fill="#fff6fb"/>
+<g transform="translate(204 714)" stroke-linejoin="round">
+<g fill="#ff4fa0" stroke="#1d1d1f" stroke-width="2.5"><circle cx="60" cy="44" r="20"/></g>
+<g fill="#7a5cff" stroke="#1d1d1f" stroke-width="2.5"><path d="M0 80 Q30 44 60 70 T100 60 V100 H0Z"/></g>
+<g fill="#22c7a9" stroke="#1d1d1f" stroke-width="2.5"><path d="M0 88 Q45 64 100 88 V100 H0Z"/></g>
+</g></g>
+<clipPath id="c51"><rect x="330" y="704" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c51)"><rect x="330" y="704" width="120" height="120" fill="#fff6fb"/>
+<g transform="translate(340 714)" stroke-linejoin="round">
+<g fill="#ff4fa0" stroke="#1d1d1f" stroke-width="2.5"><rect x="22" y="46" width="56" height="42"/></g>
+<g fill="#7a5cff" stroke="#1d1d1f" stroke-width="2.5"><path d="M14 52 L50 18 L86 52Z"/></g>
+<g fill="#22c7a9" stroke="#1d1d1f" stroke-width="2.5"><rect x="30" y="62" width="16" height="26"/></g>
+<g fill="#ffb020" stroke="#1d1d1f" stroke-width="2.5"><rect x="56" y="58" width="14" height="14"/></g>
+</g></g>
+<clipPath id="c52"><rect x="466" y="704" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c52)"><rect x="466" y="704" width="120" height="120" fill="#fff6fb"/>
+<g transform="translate(476 714)" stroke-linejoin="round">
+<g fill="#ffb020" stroke="#1d1d1f" stroke-width="2.5"><rect x="45" y="56" width="10" height="34"/></g>
+<g fill="#7a5cff" stroke="#1d1d1f" stroke-width="2.5"><circle cx="50" cy="40" r="26"/></g>
+<g fill="#ff4fa0" stroke="#1d1d1f" stroke-width="2.5"><circle cx="38" cy="44" r="6"/></g>
+<g fill="#ff4fa0" stroke="#1d1d1f" stroke-width="2.5"><circle cx="58" cy="32" r="6"/></g>
+<g fill="#ff4fa0" stroke="#1d1d1f" stroke-width="2.5"><circle cx="62" cy="52" r="6"/></g>
+</g></g>
+<clipPath id="c53"><rect x="602" y="704" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c53)"><rect x="602" y="704" width="120" height="120" fill="#fff6fb"/>
+<g transform="translate(612 714)" stroke-linejoin="round">
+<g fill="#22c7a9" stroke="#1d1d1f" stroke-width="2.5"><path d="M38 36 Q50 14 64 38Z"/></g>
+<g fill="#7a5cff" stroke="#1d1d1f" stroke-width="2.5"><path d="M68 50 L92 32 L92 68Z"/></g>
+<g fill="#ff4fa0" stroke="#1d1d1f" stroke-width="2.5"><ellipse cx="44" cy="50" rx="30" ry="19"/></g>
+<g fill="#1d1d1f"><circle cx="28" cy="47" r="3.2"/></g>
+<g fill="#29a9ff" stroke="#1d1d1f" stroke-width="2.5"><circle cx="16" cy="26" r="4"/></g>
+<g fill="#29a9ff" stroke="#1d1d1f" stroke-width="2.5"><circle cx="24" cy="14" r="3"/></g>
+</g></g>
+<text x="24" y="905.0" font-size="15" fill="#1d1d1f">complementary pair</text>
+<clipPath id="c60"><rect x="194" y="840" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c60)"><rect x="194" y="840" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(204 850)" stroke-linejoin="round">
+<g fill="#ff6a13" stroke="#1d1d1f" stroke-width="2.5"><circle cx="60" cy="44" r="20"/></g>
+<g fill="#1663d9" stroke="#1d1d1f" stroke-width="2.5"><path d="M0 80 Q30 44 60 70 T100 60 V100 H0Z"/></g>
+<g fill="#1663d9" stroke="#1d1d1f" stroke-width="2.5"><path d="M0 88 Q45 64 100 88 V100 H0Z"/></g>
+</g></g>
+<rect x="194.5" y="840.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<clipPath id="c61"><rect x="330" y="840" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c61)"><rect x="330" y="840" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(340 850)" stroke-linejoin="round">
+<g fill="#ff6a13" stroke="#1d1d1f" stroke-width="2.5"><rect x="22" y="46" width="56" height="42"/></g>
+<g fill="#1663d9" stroke="#1d1d1f" stroke-width="2.5"><path d="M14 52 L50 18 L86 52Z"/></g>
+<g fill="#1663d9" stroke="#1d1d1f" stroke-width="2.5"><rect x="30" y="62" width="16" height="26"/></g>
+<g fill="#ff6a13" stroke="#1d1d1f" stroke-width="2.5"><rect x="56" y="58" width="14" height="14"/></g>
+</g></g>
+<rect x="330.5" y="840.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<clipPath id="c62"><rect x="466" y="840" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c62)"><rect x="466" y="840" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(476 850)" stroke-linejoin="round">
+<g fill="#ff6a13" stroke="#1d1d1f" stroke-width="2.5"><rect x="45" y="56" width="10" height="34"/></g>
+<g fill="#1663d9" stroke="#1d1d1f" stroke-width="2.5"><circle cx="50" cy="40" r="26"/></g>
+<g fill="#ff6a13" stroke="#1d1d1f" stroke-width="2.5"><circle cx="38" cy="44" r="6"/></g>
+<g fill="#ff6a13" stroke="#1d1d1f" stroke-width="2.5"><circle cx="58" cy="32" r="6"/></g>
+<g fill="#ff6a13" stroke="#1d1d1f" stroke-width="2.5"><circle cx="62" cy="52" r="6"/></g>
+</g></g>
+<rect x="466.5" y="840.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<clipPath id="c63"><rect x="602" y="840" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c63)"><rect x="602" y="840" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(612 850)" stroke-linejoin="round">
+<g fill="#1663d9" stroke="#1d1d1f" stroke-width="2.5"><path d="M38 36 Q50 14 64 38Z"/></g>
+<g fill="#1663d9" stroke="#1d1d1f" stroke-width="2.5"><path d="M68 50 L92 32 L92 68Z"/></g>
+<g fill="#ff6a13" stroke="#1d1d1f" stroke-width="2.5"><ellipse cx="44" cy="50" rx="30" ry="19"/></g>
+<g fill="#1d1d1f"><circle cx="28" cy="47" r="3.2"/></g>
+<g fill="#1663d9" stroke="#1d1d1f" stroke-width="2.5"><circle cx="16" cy="26" r="4"/></g>
+<g fill="#1663d9" stroke="#1d1d1f" stroke-width="2.5"><circle cx="24" cy="14" r="3"/></g>
+</g></g>
+<rect x="602.5" y="840.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<text x="24" y="1041.0" font-size="15" fill="#1d1d1f">analogous</text>
+<clipPath id="c70"><rect x="194" y="976" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c70)"><rect x="194" y="976" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(204 986)" stroke-linejoin="round">
+<g fill="#ff8a1f"><circle cx="60" cy="44" r="20"/></g>
+<g fill="#ffc21a"><path d="M0 80 Q30 44 60 70 T100 60 V100 H0Z"/></g>
+<g fill="#e8432a"><path d="M0 88 Q45 64 100 88 V100 H0Z"/></g>
+</g></g>
+<rect x="194.5" y="976.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<clipPath id="c71"><rect x="330" y="976" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c71)"><rect x="330" y="976" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(340 986)" stroke-linejoin="round">
+<g fill="#ff8a1f"><rect x="22" y="46" width="56" height="42"/></g>
+<g fill="#ffc21a"><path d="M14 52 L50 18 L86 52Z"/></g>
+<g fill="#e8432a"><rect x="30" y="62" width="16" height="26"/></g>
+<g fill="#e8432a"><rect x="56" y="58" width="14" height="14"/></g>
+</g></g>
+<rect x="330.5" y="976.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<clipPath id="c72"><rect x="466" y="976" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c72)"><rect x="466" y="976" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(476 986)" stroke-linejoin="round">
+<g fill="#e8432a"><rect x="45" y="56" width="10" height="34"/></g>
+<g fill="#ffc21a"><circle cx="50" cy="40" r="26"/></g>
+<g fill="#ff8a1f"><circle cx="38" cy="44" r="6"/></g>
+<g fill="#ff8a1f"><circle cx="58" cy="32" r="6"/></g>
+<g fill="#ff8a1f"><circle cx="62" cy="52" r="6"/></g>
+</g></g>
+<rect x="466.5" y="976.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<clipPath id="c73"><rect x="602" y="976" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c73)"><rect x="602" y="976" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(612 986)" stroke-linejoin="round">
+<g fill="#e8432a"><path d="M38 36 Q50 14 64 38Z"/></g>
+<g fill="#ffc21a"><path d="M68 50 L92 32 L92 68Z"/></g>
+<g fill="#ff8a1f"><ellipse cx="44" cy="50" rx="30" ry="19"/></g>
+<g fill="#5a1e0e"><circle cx="28" cy="47" r="3.2"/></g>
+<g fill="#ffc21a"><circle cx="16" cy="26" r="4"/></g>
+<g fill="#ffc21a"><circle cx="24" cy="14" r="3"/></g>
+</g></g>
+<rect x="602.5" y="976.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<text x="24" y="1177.0" font-size="15" fill="#1d1d1f">muted earth</text>
+<clipPath id="c80"><rect x="194" y="1112" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c80)"><rect x="194" y="1112" width="120" height="120" fill="#f2ece0"/>
+<g transform="translate(204 1122)" stroke-linejoin="round">
+<g fill="#c99a3e"><circle cx="60" cy="44" r="20"/></g>
+<g fill="#7b7f45"><path d="M0 80 Q30 44 60 70 T100 60 V100 H0Z"/></g>
+<g fill="#b85c3c"><path d="M0 88 Q45 64 100 88 V100 H0Z"/></g>
+</g></g>
+<clipPath id="c81"><rect x="330" y="1112" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c81)"><rect x="330" y="1112" width="120" height="120" fill="#f2ece0"/>
+<g transform="translate(340 1122)" stroke-linejoin="round">
+<g fill="#c99a3e"><rect x="22" y="46" width="56" height="42"/></g>
+<g fill="#7b7f45"><path d="M14 52 L50 18 L86 52Z"/></g>
+<g fill="#b85c3c"><rect x="30" y="62" width="16" height="26"/></g>
+<g fill="#6b4a33"><rect x="56" y="58" width="14" height="14"/></g>
+</g></g>
+<clipPath id="c82"><rect x="466" y="1112" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c82)"><rect x="466" y="1112" width="120" height="120" fill="#f2ece0"/>
+<g transform="translate(476 1122)" stroke-linejoin="round">
+<g fill="#6b4a33"><rect x="45" y="56" width="10" height="34"/></g>
+<g fill="#7b7f45"><circle cx="50" cy="40" r="26"/></g>
+<g fill="#c99a3e"><circle cx="38" cy="44" r="6"/></g>
+<g fill="#c99a3e"><circle cx="58" cy="32" r="6"/></g>
+<g fill="#c99a3e"><circle cx="62" cy="52" r="6"/></g>
+</g></g>
+<clipPath id="c83"><rect x="602" y="1112" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c83)"><rect x="602" y="1112" width="120" height="120" fill="#f2ece0"/>
+<g transform="translate(612 1122)" stroke-linejoin="round">
+<g fill="#b85c3c"><path d="M38 36 Q50 14 64 38Z"/></g>
+<g fill="#7b7f45"><path d="M68 50 L92 32 L92 68Z"/></g>
+<g fill="#c99a3e"><ellipse cx="44" cy="50" rx="30" ry="19"/></g>
+<g fill="#3b2a1e"><circle cx="28" cy="47" r="3.2"/></g>
+<g fill="#d9c39a"><circle cx="16" cy="26" r="4"/></g>
+<g fill="#d9c39a"><circle cx="24" cy="14" r="3"/></g>
+</g></g>
+<text x="24" y="1313.0" font-size="15" fill="#1d1d1f">pastel</text>
+<clipPath id="c90"><rect x="194" y="1248" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c90)"><rect x="194" y="1248" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(204 1258)" stroke-linejoin="round">
+<g fill="#ffc8d6" stroke="#3a3a5a" stroke-width="2"><circle cx="60" cy="44" r="20"/></g>
+<g fill="#c6e5ff" stroke="#3a3a5a" stroke-width="2"><path d="M0 80 Q30 44 60 70 T100 60 V100 H0Z"/></g>
+<g fill="#d4f2c9" stroke="#3a3a5a" stroke-width="2"><path d="M0 88 Q45 64 100 88 V100 H0Z"/></g>
+</g></g>
+<rect x="194.5" y="1248.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<clipPath id="c91"><rect x="330" y="1248" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c91)"><rect x="330" y="1248" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(340 1258)" stroke-linejoin="round">
+<g fill="#ffc8d6" stroke="#3a3a5a" stroke-width="2"><rect x="22" y="46" width="56" height="42"/></g>
+<g fill="#c6e5ff" stroke="#3a3a5a" stroke-width="2"><path d="M14 52 L50 18 L86 52Z"/></g>
+<g fill="#d4f2c9" stroke="#3a3a5a" stroke-width="2"><rect x="30" y="62" width="16" height="26"/></g>
+<g fill="#fde8a8" stroke="#3a3a5a" stroke-width="2"><rect x="56" y="58" width="14" height="14"/></g>
+</g></g>
+<rect x="330.5" y="1248.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<clipPath id="c92"><rect x="466" y="1248" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c92)"><rect x="466" y="1248" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(476 1258)" stroke-linejoin="round">
+<g fill="#fde8a8" stroke="#3a3a5a" stroke-width="2"><rect x="45" y="56" width="10" height="34"/></g>
+<g fill="#c6e5ff" stroke="#3a3a5a" stroke-width="2"><circle cx="50" cy="40" r="26"/></g>
+<g fill="#ffc8d6" stroke="#3a3a5a" stroke-width="2"><circle cx="38" cy="44" r="6"/></g>
+<g fill="#ffc8d6" stroke="#3a3a5a" stroke-width="2"><circle cx="58" cy="32" r="6"/></g>
+<g fill="#ffc8d6" stroke="#3a3a5a" stroke-width="2"><circle cx="62" cy="52" r="6"/></g>
+</g></g>
+<rect x="466.5" y="1248.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<clipPath id="c93"><rect x="602" y="1248" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c93)"><rect x="602" y="1248" width="120" height="120" fill="#ffffff"/>
+<g transform="translate(612 1258)" stroke-linejoin="round">
+<g fill="#d4f2c9" stroke="#3a3a5a" stroke-width="2"><path d="M38 36 Q50 14 64 38Z"/></g>
+<g fill="#c6e5ff" stroke="#3a3a5a" stroke-width="2"><path d="M68 50 L92 32 L92 68Z"/></g>
+<g fill="#ffc8d6" stroke="#3a3a5a" stroke-width="2"><ellipse cx="44" cy="50" rx="30" ry="19"/></g>
+<g fill="#3a3a5a"><circle cx="28" cy="47" r="3.2"/></g>
+<g fill="#e2d4ff" stroke="#3a3a5a" stroke-width="2"><circle cx="16" cy="26" r="4"/></g>
+<g fill="#e2d4ff" stroke="#3a3a5a" stroke-width="2"><circle cx="24" cy="14" r="3"/></g>
+</g></g>
+<rect x="602.5" y="1248.5" width="119" height="119" rx="14" fill="none" stroke="#e4e4e7"/>
+<text x="24" y="1449.0" font-size="15" fill="#1d1d1f">tonal</text>
+<clipPath id="c100"><rect x="194" y="1384" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c100)"><rect x="194" y="1384" width="120" height="120" fill="#eef4fb"/>
+<g transform="translate(204 1394)" stroke-linejoin="round">
+<g fill="#3d7fd9"><circle cx="60" cy="44" r="20"/></g>
+<g fill="#a9c9f2"><path d="M0 80 Q30 44 60 70 T100 60 V100 H0Z"/></g>
+<g fill="#1b4a8c"><path d="M0 88 Q45 64 100 88 V100 H0Z"/></g>
+</g></g>
+<clipPath id="c101"><rect x="330" y="1384" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c101)"><rect x="330" y="1384" width="120" height="120" fill="#eef4fb"/>
+<g transform="translate(340 1394)" stroke-linejoin="round">
+<g fill="#3d7fd9"><rect x="22" y="46" width="56" height="42"/></g>
+<g fill="#a9c9f2"><path d="M14 52 L50 18 L86 52Z"/></g>
+<g fill="#1b4a8c"><rect x="30" y="62" width="16" height="26"/></g>
+<g fill="#1b4a8c"><rect x="56" y="58" width="14" height="14"/></g>
+</g></g>
+<clipPath id="c102"><rect x="466" y="1384" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c102)"><rect x="466" y="1384" width="120" height="120" fill="#eef4fb"/>
+<g transform="translate(476 1394)" stroke-linejoin="round">
+<g fill="#1b4a8c"><rect x="45" y="56" width="10" height="34"/></g>
+<g fill="#a9c9f2"><circle cx="50" cy="40" r="26"/></g>
+<g fill="#3d7fd9"><circle cx="38" cy="44" r="6"/></g>
+<g fill="#3d7fd9"><circle cx="58" cy="32" r="6"/></g>
+<g fill="#3d7fd9"><circle cx="62" cy="52" r="6"/></g>
+</g></g>
+<clipPath id="c103"><rect x="602" y="1384" width="120" height="120" rx="14"/></clipPath>
+<g clip-path="url(#c103)"><rect x="602" y="1384" width="120" height="120" fill="#eef4fb"/>
+<g transform="translate(612 1394)" stroke-linejoin="round">
+<g fill="#1b4a8c"><path d="M38 36 Q50 14 64 38Z"/></g>
+<g fill="#a9c9f2"><path d="M68 50 L92 32 L92 68Z"/></g>
+<g fill="#3d7fd9"><ellipse cx="44" cy="50" rx="30" ry="19"/></g>
+<g fill="#123a70"><circle cx="28" cy="47" r="3.2"/></g>
+<g fill="#a9c9f2"><circle cx="16" cy="26" r="4"/></g>
+<g fill="#a9c9f2"><circle cx="24" cy="14" r="3"/></g>
+</g></g>
+</svg>

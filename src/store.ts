@@ -1,0 +1,395 @@
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { DATA_DIR, WEB_SESSION_TTL } from "./config";
+import type { FolderMeta, NoteMeta } from "./core/index";
+import { keyOf, lockKey, lookupHash, newAccountKey, openFor, openKey, sealFor, sha256, unlock, unlockWith } from "./crypto";
+
+mkdirSync(DATA_DIR, { recursive: true });
+export const db = new Database(join(DATA_DIR, "app.db"), { create: true });
+db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+const metaGet = (key: string): string | null => db.query<{ value: string }, [string]>("SELECT value FROM meta WHERE key = ?").get(key)?.value ?? null;
+const metaPut = (key: string, value: string) => db.run("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", [key, value]);
+// Accounts from before per-account keys can't be opened: they are deleted and their users sign in again.
+const ACCOUNT_SCHEMA = "2";
+if (metaGet("account_schema") !== ACCOUNT_SCHEMA) {
+  db.exec("DROP TABLE IF EXISTS oauth_tokens; DROP TABLE IF EXISTS oauth_codes; DROP TABLE IF EXISTS web_sessions; DROP TABLE IF EXISTS grants; DROP TABLE IF EXISTS idx_folders; DROP TABLE IF EXISTS idx_notes; DROP TABLE IF EXISTS idx_sync; DROP TABLE IF EXISTS kept; DROP TABLE IF EXISTS accounts;");
+  metaPut("account_schema", ACCOUNT_SCHEMA);
+}
+// Index and kept values share a version; an older layout is dropped and rebuilt from Apple on the next call.
+const CACHE_SCHEMA = "10";
+if (metaGet("index_schema") !== CACHE_SCHEMA) {
+  db.exec("DROP TABLE IF EXISTS idx_folders; DROP TABLE IF EXISTS idx_notes; DROP TABLE IF EXISTS idx_sync; DROP TABLE IF EXISTS kept; DELETE FROM meta WHERE key LIKE '%:%';");
+  metaPut("index_schema", CACHE_SCHEMA);
+}
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS accounts (
+  id TEXT PRIMARY KEY,
+  apple_key TEXT NOT NULL UNIQUE,
+  profile BLOB NOT NULL,
+  key_slot BLOB NOT NULL,
+  apple_state BLOB,
+  apple_status TEXT NOT NULL DEFAULT 'reconnect',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS grants (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  folder_id TEXT NOT NULL,
+  include_children INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (account_id, folder_id)
+);
+CREATE TABLE IF NOT EXISTS web_sessions (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  key BLOB NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS oauth_codes (
+  code TEXT PRIMARY KEY,
+  client_id TEXT NOT NULL,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  redirect_uri TEXT NOT NULL,
+  code_challenge TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  resource TEXT,
+  key BLOB NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+  token_hash TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  client_id TEXT NOT NULL,
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  scope TEXT NOT NULL,
+  family TEXT NOT NULL,
+  key BLOB NOT NULL,
+  expires_at INTEGER NOT NULL,
+  revoked INTEGER NOT NULL DEFAULT 0,
+  rotated_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS oauth_tokens_family ON oauth_tokens(family);
+CREATE TABLE IF NOT EXISTS idx_folders (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  folder_id TEXT NOT NULL,
+  title BLOB NOT NULL,
+  parent_id TEXT,
+  PRIMARY KEY (account_id, folder_id)
+);
+CREATE TABLE IF NOT EXISTS idx_notes (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  note_id TEXT NOT NULL,
+  text BLOB,
+  text_tag TEXT,
+  folder_id TEXT NOT NULL,
+  modified INTEGER NOT NULL,
+  created INTEGER NOT NULL,
+  tag TEXT,
+  PRIMARY KEY (account_id, note_id)
+);
+CREATE TABLE IF NOT EXISTS idx_sync (
+  account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+  sync_token TEXT NOT NULL,
+  complete INTEGER NOT NULL DEFAULT 1,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS kept (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  value BLOB NOT NULL,
+  expires_at INTEGER,
+  PRIMARY KEY (account_id, key)
+);
+CREATE TABLE IF NOT EXISTS signin_fails (key TEXT PRIMARY KEY, count INTEGER NOT NULL, strikes INTEGER NOT NULL, until INTEGER NOT NULL, last INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS calls (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  at INTEGER NOT NULL,
+  tool TEXT NOT NULL,
+  ms INTEGER NOT NULL,
+  ok INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS calls_at ON calls (at);
+`);
+
+export type AppleState = {
+  jar: Record<string, string>;
+  clientId: string;
+  ckUrl: string;
+  trustToken: string | null;
+  sessionToken: string | null;
+};
+
+/** The account's identity, encrypted; the row is found by a keyed hash of the Apple ID. */
+type Profile = { apple_id: string; full_name: string; dsid: string };
+
+export type Account = Profile & {
+  id: string;
+  apple_key: string;
+  apple_status: "ok" | "reconnect" | "terms";
+  created_at: number;
+  updated_at: number;
+};
+
+const now = () => Date.now();
+const INACTIVE_MS = 30 * 24 * 60 * 60 * 1000;
+
+type AccountRow = { id: string; apple_key: string; profile: Uint8Array; apple_status: Account["apple_status"]; created_at: number; updated_at: number };
+const unpack = (r: AccountRow | null): Account | null => (r ? { id: r.id, apple_key: r.apple_key, apple_status: r.apple_status, created_at: r.created_at, updated_at: r.updated_at, ...(JSON.parse(openFor(r.id, r.profile)) as Profile) } : null);
+
+export const accounts = {
+  get(id: string): Account | null {
+    return unpack(db.query<AccountRow, [string]>("SELECT id, apple_key, profile, apple_status, created_at, updated_at FROM accounts WHERE id = ?").get(id));
+  },
+  /** Signs in with the key the browser derived from the password. After a password change old data can't be opened:
+   * the account starts fresh with its folder choices kept, and `fresh` is true. */
+  upsert(input: Profile & { state: AppleState; vault: string }): { account: Account; fresh: boolean } {
+    const appleKey = lookupHash(input.apple_id);
+    const existing = db.query<{ id: string; key_slot: Uint8Array }, [string]>("SELECT id, key_slot FROM accounts WHERE apple_key = ?").get(appleKey);
+    const id = existing?.id ?? crypto.randomUUID();
+    const opened = existing && openKey(input.vault, existing.key_slot);
+    const fresh = !!existing && !opened;
+    if (fresh) db.transaction(() => ["web_sessions", "oauth_codes", "oauth_tokens", "idx_folders", "idx_notes", "idx_sync", "kept"].forEach((t) => db.run(`DELETE FROM ${t} WHERE account_id = ?`, [id])))();
+    const key = opened || newAccountKey();
+    unlock(id, key);
+    const profile = sealFor(id, JSON.stringify({ apple_id: input.apple_id, full_name: input.full_name, dsid: input.dsid } satisfies Profile));
+    db.run(
+      `INSERT INTO accounts (id, apple_key, profile, key_slot, apple_state, apple_status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'ok', ?, ?)
+       ON CONFLICT(apple_key) DO UPDATE SET profile = excluded.profile, key_slot = excluded.key_slot,
+         apple_state = excluded.apple_state, apple_status = 'ok', updated_at = excluded.updated_at`,
+      [id, appleKey, profile, lockKey(input.vault, key), sealFor(id, JSON.stringify(input.state)), now(), now()],
+    );
+    return { account: accounts.get(id)!, fresh };
+  },
+  // Everything the account owns goes with it: grants, sessions, tokens, index rows, kept values.
+  delete(id: string) {
+    db.run("DELETE FROM accounts WHERE id = ?", [id]);
+  },
+  /** Accounts nobody used for 30 days. */
+  idle(): string[] {
+    return db.query<{ id: string }, [number]>("SELECT id FROM accounts WHERE updated_at < ?").all(now() - INACTIVE_MS).map((r) => r.id);
+  },
+  state(id: string): AppleState | null {
+    const row = db.query<{ apple_state: Uint8Array | null }, [string]>("SELECT apple_state FROM accounts WHERE id = ?").get(id);
+    return row?.apple_state ? (JSON.parse(openFor(id, row.apple_state)) as AppleState) : null;
+  },
+  saveState(id: string, state: AppleState) {
+    db.run("UPDATE accounts SET apple_state = ?, updated_at = ? WHERE id = ?", [sealFor(id, JSON.stringify(state)), now(), id]);
+  },
+  markReconnect(id: string) {
+    db.run("UPDATE accounts SET apple_status = 'reconnect', apple_state = NULL, updated_at = ? WHERE id = ?", [now(), id]);
+  },
+  markTerms(id: string) {
+    db.run("UPDATE accounts SET apple_status = 'terms', updated_at = ? WHERE id = ?", [now(), id]);
+  },
+  markConnected(id: string) {
+    db.run("UPDATE accounts SET apple_status = 'ok', updated_at = ? WHERE id = ?", [now(), id]);
+  },
+  // A working call is activity: the 30-day idle purge counts from the last one.
+  touch(id: string) {
+    db.run("UPDATE accounts SET updated_at = ? WHERE id = ?", [now(), id]);
+  },
+};
+
+export type Grant = { folder_id: string; include_children: boolean };
+
+export const grants = {
+  list(accountId: string): Grant[] {
+    return db
+      .query<{ folder_id: string; include_children: number }, [string]>("SELECT folder_id, include_children FROM grants WHERE account_id = ?")
+      .all(accountId)
+      .map((g) => ({ folder_id: g.folder_id, include_children: g.include_children === 1 }));
+  },
+  replace(accountId: string, list: Grant[]) {
+    db.transaction(() => {
+      db.run("DELETE FROM grants WHERE account_id = ?", [accountId]);
+      const ins = db.prepare("INSERT INTO grants (account_id, folder_id, include_children) VALUES (?, ?, ?)");
+      for (const g of list) ins.run(accountId, g.folder_id, g.include_children ? 1 : 0);
+    })();
+  },
+};
+
+// Holds the cookie's hash and the account key locked by the cookie, so the database alone opens nothing.
+export const webSessions = {
+  create(accountId: string): string {
+    const id = crypto.randomUUID();
+    db.run("INSERT INTO web_sessions (id, account_id, key, expires_at) VALUES (?, ?, ?, ?)", [sha256(id), accountId, lockKey(id, keyOf(accountId)), now() + WEB_SESSION_TTL]);
+    return id;
+  },
+  account(id: string | undefined): Account | null {
+    if (!id) return null;
+    const row = db.query<{ account_id: string; key: Uint8Array; expires_at: number }, [string]>("SELECT account_id, key, expires_at FROM web_sessions WHERE id = ?").get(sha256(id));
+    if (!row || row.expires_at < now() || !unlockWith(row.account_id, id, row.key)) return null;
+    return accounts.get(row.account_id);
+  },
+  // Each visit moves the end 30 days out.
+  renew(id: string) {
+    db.run("UPDATE web_sessions SET expires_at = ? WHERE id = ?", [now() + WEB_SESSION_TTL, sha256(id)]);
+  },
+  end(id: string) {
+    db.run("DELETE FROM web_sessions WHERE id = ?", [sha256(id)]);
+  },
+};
+
+// Wrong sign-in attempts per keyed hash of an IP or Apple ID.
+export type SigninFail = { count: number; strikes: number; until: number; last: number };
+export const signinFails = {
+  get(key: string): SigninFail | null {
+    return db.query<SigninFail, [string]>("SELECT count, strikes, until, last FROM signin_fails WHERE key = ?").get(key);
+  },
+  put(key: string, e: SigninFail) {
+    db.run("INSERT OR REPLACE INTO signin_fails (key, count, strikes, until, last) VALUES (?, ?, ?, ?, ?)", [key, e.count, e.strikes, e.until, e.last]);
+  },
+  delete(key: string) {
+    db.run("DELETE FROM signin_fails WHERE key = ?", [key]);
+  },
+  // Entries with no failure for a day are forgotten.
+  sweep() {
+    db.run("DELETE FROM signin_fails WHERE last < ?", [now() - 24 * 60 * 60 * 1000]);
+  },
+};
+
+// One row per tool call, without its content, kept 90 days.
+export const calls = {
+  add(accountId: string, tool: string, ms: number, ok: boolean) {
+    db.run("INSERT INTO calls (account_id, at, tool, ms, ok) VALUES (?, ?, ?, ?, ?)", [accountId, now(), tool, ms, ok ? 1 : 0]);
+  },
+  sweep() {
+    db.run("DELETE FROM calls WHERE at < ?", [now() - 90 * 24 * 60 * 60 * 1000]);
+  },
+};
+
+export const oauth = {
+  saveCode(input: { code: string; client_id: string; account_id: string; redirect_uri: string; code_challenge: string; scope: string; ttlMs: number }) {
+    db.run(
+      "INSERT INTO oauth_codes (code, client_id, account_id, redirect_uri, code_challenge, scope, key, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      [input.code, input.client_id, input.account_id, input.redirect_uri, input.code_challenge, input.scope, lockKey(input.code, keyOf(input.account_id)), now() + input.ttlMs],
+    );
+  },
+  takeCode(code: string) {
+    type Row = { code: string; client_id: string; account_id: string; redirect_uri: string; code_challenge: string; scope: string; key: Uint8Array; expires_at: number };
+    const row = db.query<Row, [string]>("SELECT * FROM oauth_codes WHERE code = ?").get(code);
+    db.run("DELETE FROM oauth_codes WHERE code = ?", [code]);
+    return row && row.expires_at > now() ? row : null;
+  },
+  saveToken(input: { token: string; kind: "access" | "refresh"; client_id: string; account_id: string; scope: string; family: string; ttlMs: number }) {
+    db.run(
+      "INSERT OR REPLACE INTO oauth_tokens (token_hash, kind, client_id, account_id, scope, family, key, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      [sha256(input.token), input.kind, input.client_id, input.account_id, input.scope, input.family, lockKey(input.token, keyOf(input.account_id)), now() + input.ttlMs],
+    );
+  },
+  tokenRow(tokenHash: string) {
+    type Row = { token_hash: string; kind: "access" | "refresh"; client_id: string; account_id: string; scope: string; family: string; key: Uint8Array; expires_at: number; revoked: number; rotated_at: number | null };
+    return db.query<Row, [string]>("SELECT * FROM oauth_tokens WHERE token_hash = ?").get(tokenHash);
+  },
+  token(tokenHash: string) {
+    const row = oauth.tokenRow(tokenHash);
+    return row && row.expires_at > now() && row.revoked === 0 ? row : null;
+  },
+  revokeFamily(family: string) {
+    db.run("UPDATE oauth_tokens SET revoked = 1 WHERE family = ?", [family]);
+  },
+  rotate(tokenHash: string, family: string) {
+    // Revokes the family and stamps the rotated token, so a retry within the grace minute still works.
+    db.transaction(() => {
+      oauth.revokeFamily(family);
+      db.run("UPDATE oauth_tokens SET rotated_at = ? WHERE token_hash = ?", [now(), tokenHash]);
+    })();
+  },
+  /** The clients holding a live refresh token for the account. */
+  clients(accountId: string): string[] {
+    return db.query<{ client_id: string }, [string, number]>("SELECT DISTINCT client_id FROM oauth_tokens WHERE account_id = ? AND kind = 'refresh' AND revoked = 0 AND expires_at > ?").all(accountId, now()).map((r) => r.client_id);
+  },
+  // Ends one client at once, with no grace minute.
+  revokeClient(accountId: string, clientId: string) {
+    db.run("UPDATE oauth_tokens SET revoked = 1, rotated_at = NULL WHERE account_id = ? AND client_id = ?", [accountId, clientId]);
+  },
+  sweep() {
+    // Revoked tokens stay until they would have expired: replaying one must still end its whole chain.
+    db.run("DELETE FROM oauth_tokens WHERE expires_at < ?", [now() - 24 * 60 * 60 * 1000]);
+    db.run("DELETE FROM oauth_codes WHERE expires_at < ?", [now()]);
+    db.run("DELETE FROM web_sessions WHERE expires_at < ?", [now()]);
+  },
+};
+
+// One CRDT replica identity per installation; Apple merges our edits under it.
+export function replicaId(): Uint8Array {
+  const stored = metaGet("replica_id");
+  if (stored !== null) return Buffer.from(stored, "base64");
+  const id = crypto.getRandomValues(new Uint8Array(16));
+  metaPut("replica_id", Buffer.from(id).toString("base64"));
+  return id;
+}
+
+// The version numbers iCloud's web app last sent, for a start when Apple's pages can't be reached.
+export const webVersion = {
+  get: <T>(): T | null => JSON.parse(metaGet("web_version") ?? "null"),
+  put: (value: unknown) => metaPut("web_version", JSON.stringify(value)),
+};
+
+export const noteIndex = {
+  loadFolders(accountId: string): FolderMeta[] {
+    return db.query<{ folder_id: string; title: Uint8Array; parent_id: string | null }, [string]>(
+      "SELECT folder_id, title, parent_id FROM idx_folders WHERE account_id = ?",
+    ).all(accountId).map((r) => ({ id: r.folder_id, title: openFor(accountId, r.title), parentId: r.parent_id }));
+  },
+  loadNotes(accountId: string): NoteMeta[] {
+    return db.query<{ note_id: string; text: Uint8Array | null; text_tag: string | null; folder_id: string; modified: number; created: number; tag: string | null }, [string]>(
+      "SELECT note_id, text, text_tag, folder_id, modified, created, tag FROM idx_notes WHERE account_id = ?",
+    ).all(accountId).map((r) => {
+      const [title, snippet, body, types] = r.text ? (JSON.parse(openFor(accountId, r.text)) as [string, string, string, string[]?]) : ["", "", ""];
+      return { id: r.note_id, title, snippet, body, types, folderId: r.folder_id, modified: r.modified, created: r.created, tag: r.tag ?? undefined, textTag: r.text_tag ?? undefined };
+    });
+  },
+  syncState(accountId: string): { token: string; complete: boolean } | null {
+    const row = db.query<{ sync_token: string; complete: number }, [string]>("SELECT sync_token, complete FROM idx_sync WHERE account_id = ?").get(accountId);
+    return row ? { token: row.sync_token, complete: row.complete === 1 } : null;
+  },
+  saveSyncToken(accountId: string, token: string, complete: boolean) {
+    db.run("INSERT OR REPLACE INTO idx_sync (account_id, sync_token, complete, updated_at) VALUES (?, ?, ?, ?)", [accountId, token, complete ? 1 : 0, now()]);
+  },
+  upsertFolder(accountId: string, f: FolderMeta) {
+    db.run("INSERT OR REPLACE INTO idx_folders (account_id, folder_id, title, parent_id) VALUES (?, ?, ?, ?)", [accountId, f.id, sealFor(accountId, f.title), f.parentId]);
+  },
+  deleteFolder(accountId: string, folderId: string) {
+    db.run("DELETE FROM idx_folders WHERE account_id = ? AND folder_id = ?", [accountId, folderId]);
+  },
+  upsertNote(accountId: string, n: NoteMeta) {
+    db.run("INSERT OR REPLACE INTO idx_notes (account_id, note_id, text, text_tag, folder_id, modified, created, tag) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      [accountId, n.id, n.textTag === undefined ? null : sealFor(accountId, JSON.stringify([n.title, n.snippet, n.body, n.types ?? []])), n.textTag ?? null, n.folderId, n.modified, n.created, n.tag ?? null]);
+  },
+  deleteNote(accountId: string, noteId: string) {
+    db.run("DELETE FROM idx_notes WHERE account_id = ? AND note_id = ?", [accountId, noteId]);
+  },
+  clear(accountId: string) {
+    db.transaction(() => {
+      db.run("DELETE FROM idx_folders WHERE account_id = ?", [accountId]);
+      db.run("DELETE FROM idx_notes WHERE account_id = ?", [accountId]);
+      db.run("DELETE FROM idx_sync WHERE account_id = ?", [accountId]);
+    })();
+  },
+};
+
+// Encrypted values kept per account beside its index. For a week: each note's versions. For a day: markdown handed out, web sources, pending
+// creates. Until the account is deleted: its tag list, replica maps, last call.
+export const kept = {
+  get<T>(accountId: string, key: string): T | null {
+    const row = db.query<{ value: Uint8Array }, [string, string, number]>("SELECT value FROM kept WHERE account_id = ? AND key = ? AND (expires_at IS NULL OR expires_at > ?)").get(accountId, key, now());
+    return row ? (JSON.parse(openFor(accountId, row.value)) as T) : null;
+  },
+  /** Live keys starting with the prefix, in order. */
+  keys(accountId: string, prefix: string): string[] {
+    return db.query<{ key: string }, [string, string, string, number]>("SELECT key FROM kept WHERE account_id = ? AND key > ? AND key < ? AND (expires_at IS NULL OR expires_at > ?) ORDER BY key").all(accountId, prefix, `${prefix}~`, now()).map((r) => r.key);
+  },
+  put(accountId: string, key: string, value: unknown, ttlMs?: number) {
+    db.run("INSERT OR REPLACE INTO kept (account_id, key, value, expires_at) VALUES (?, ?, ?, ?)", [accountId, key, sealFor(accountId, JSON.stringify(value)), ttlMs === undefined ? null : now() + ttlMs]);
+  },
+  delete(accountId: string, key: string) {
+    db.run("DELETE FROM kept WHERE account_id = ? AND key = ?", [accountId, key]);
+  },
+  sweep() {
+    db.run("DELETE FROM kept WHERE expires_at < ?", [now()]);
+  },
+};

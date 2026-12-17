@@ -1,0 +1,53 @@
+import convert from "heic-convert";
+import sharp, { type Metadata } from "sharp";
+import { mimeOf } from "../apple/codec/uti";
+
+// What current models see at full size: up to 2576 px on the long side and 3.75 megapixels, as JPEG or PNG up to 5 MB.
+const MAX_SIDE = 2576;
+const MAX_PIXELS = 3_750_000;
+export const MODEL_IMAGE_BYTES = 5 * 1024 * 1024;
+// Rows shared by slices of a tall picture, 120 points of a drawing, so every handwritten line is whole on one.
+export const OVERLAP = 240;
+
+type Preview = { bytes: Uint8Array; mime: "image/jpeg" | "image/png"; width: number; height: number; original: boolean };
+
+/** A drawing's svg as PNG at twice its size, as Apple renders drawings, lightly compressed for speed. */
+export async function drawingPng(svg: string, density = 144): Promise<Uint8Array> {
+  return new Uint8Array(await sharp(Buffer.from(svg), { density }).png({ compressionLevel: 3 }).toBuffer());
+}
+
+// Copies the model can see at full resolution; the original bytes when they already fit.
+export async function previewImages(bytes: Uint8Array, uti: string): Promise<Preview[]> {
+  try {
+    const mime = mimeOf(uti);
+    let src: Uint8Array = bytes;
+    if (mime === "image/heic" || mime === "image/heif") src = new Uint8Array(await convert({ buffer: bytes, format: "JPEG", quality: 0.92 }));
+    const meta = await sharp(src).metadata();
+    const width = meta.width ?? 0;
+    const height = meta.height ?? 0;
+    const fits = (mime === "image/jpeg" || mime === "image/png") && (meta.orientation ?? 1) === 1 && bytes.length <= MODEL_IMAGE_BYTES && Math.max(width, height) <= MAX_SIDE && width * height <= MAX_PIXELS;
+    if (fits) return [{ bytes, mime, width, height, original: true }];
+    return await slices(src, mime === "image/png" && !!meta.hasAlpha, meta);
+  } catch (e) {
+    console.error("[preview]", e instanceof Error ? e.message : e);
+    return [];
+  }
+}
+
+// Turns a picture upright and fits its width; a wide one shrinks, a tall one is cut into slices.
+async function slices(src: Uint8Array, png: boolean, meta: Metadata): Promise<Preview[]> {
+  const { width: x = 1, height: y = 1, orientation = 1 } = meta;
+  const [w, h] = orientation >= 5 ? [y, x] : [x, y];
+  const fit = Math.floor(Math.min(MAX_SIDE, h > w ? Infinity : Math.sqrt((MAX_PIXELS * w) / h)));
+  const { data, info } = await sharp(src).rotate().resize({ width: fit, withoutEnlargement: true }).raw().toBuffer({ resolveWithObject: true });
+  const { width, height, channels } = info;
+  const tall = Math.min(MAX_SIDE, Math.floor(MAX_PIXELS / width));
+  const out: Preview[] = [];
+  for (let top = 0; ; top += tall - OVERLAP) {
+    const rows = Math.min(tall, height - top);
+    const image = sharp(data, { raw: { width, height, channels } }).extract({ left: 0, top, width, height: rows });
+    const bytes = await (png ? image.png() : image.jpeg({ quality: 90 })).toBuffer();
+    out.push({ bytes: new Uint8Array(bytes), mime: png ? "image/png" : "image/jpeg", width, height: rows, original: false });
+    if (top + rows >= height) return out;
+  }
+}

@@ -1,0 +1,67 @@
+# Architecture
+One Bun process, one SQLite file. Apple is the source of truth.
+## Stack
+Bun, Hono, `bun:sqlite`, MCP SDK, remark, node-diff3, sharp, heic-convert, MuPDF.
+## Parts
+Web and MCP call Core. Only Apple talks to Apple.
+
+| Part | Does |
+| --- | --- |
+| Web | Sign-in, consent, folder picker, settings. |
+| MCP | OAuth server, tools. |
+| Core | Sharing, index, read, write. |
+| Apple | Sign-in relay, session, CloudKit, codec. |
+| Store | Everything below. |
+## Data
+Everything is sealed with the account's key or hashed.
+
+| Data | Lives |
+| --- | --- |
+| Apple ID, name, session, trust token | Account |
+| Shared folders | Until changed |
+| Index: all folders, tags, shared text | Text drops on untick |
+| Drawing svgs, folder order, replica maps, last call | Account |
+| Last 50 AI edits of each note, the note before and after | 7 days |
+| Last 10 copies of each note handed out, web file addresses | 1 day |
+| Create retry keys | 10 minutes |
+| OAuth tokens, browser sign-in | Until they expire |
+| Failed sign-in counts | 1 day |
+| Each tool call's time, tool, duration and outcome, never its content | 90 days |
+
+An account and all of this lives until sign out or 30 idle days.
+## Keys
+- Each account has a random key. Disk holds it only locked.
+- What opens it: the Apple password, a browser sign-in or an app's token. Each is mixed with `DATA_KEY`.
+- Memory holds an open key until the account idles an hour. After a restart, work waits for the account's next request.
+## Read
+The note decodes into markdown, and each line maps to its place in the note.
+## Write
+One path for every change. Create edits an empty note.
+1. Base: the note as last handed out for whole markdown, the note now for edits, else the newest copy that holds the old text.
+2. Target: the agent's markdown, or the base with edits applied.
+3. Merge base, target and the note now. A table counts as one block, or merges by rows when both changed it.
+4. Parse the merged note whole. Unchanged blocks keep what Apple stored.
+5. Verify the round trip, record the intent, commit one atomic batch, update the index.
+## Search
+- The index follows Apple's change feed: folders for all, text for shared ones.
+- Each search syncs first, up to 0.9 s.
+- SQLite full-text search ranks by BM25, in memory only. A word found nowhere falls back to the closest words in the notes.
+## Drawing
+- `core/drawing.ts` turns svg into strokes and text boxes, `core/preview.ts` renders the pictures, `apple/codec/paperBundle.ts` writes Apple's format.
+- An edit changes only the records of changed elements and keeps the others byte for byte.
+- Models get up to 2576 px and 3.75 megapixels. Tall pictures come in overlapping slices.
+## Always true
+- The account comes from the login, never the caller.
+- Every tool checks the folder against what is shared.
+- Unchanged content stays byte for byte.
+- A write is one atomic batch and lands once.
+- Quick Notes and Recently Deleted are never renamed, moved, deleted or emptied.
+- Forms and sign-in steps accept this site's pages only.
+## When things fail
+- Dead Apple session: renew from the trust token, else send the user to settings.
+- Apple busy: resend up to three times, after the wait it names.
+- Writes to one account go to Apple one request at a time, waiting ones together. When Apple refuses a joined request, each goes alone.
+- The note changed meanwhile: refetch once, then refuse.
+- Round-trip check fails: the write stops and nothing changes.
+## Codec
+Vendored from icloud-md `a5160cc` (MIT), plus highlights, inline code, dashed lists, native links and hashtags. The byte round-trip checks stay.
