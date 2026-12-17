@@ -19,6 +19,9 @@ const CSS = `
   --text-heading: 700 34px/1.125 var(--sf-pro); --text-title-large: 600 22px/normal var(--sf-pro); --text-title: 600 18px/22px var(--sf-pro);
   --text-body-large: 400 17px/1.5 var(--sf-pro); --text-body: 400 16px/1.5 var(--sf-pro); --text-button: 600 17px/20px var(--sf-pro); --text-button-small: 600 15px/20px var(--sf-pro); --text-label: 600 15px/normal var(--sf-pro); --text-caption: 400 15px/normal var(--sf-pro);
   font: var(--text-body); color: var(--color-blue-700); background: var(--color-blue-50); color-scheme: light; -webkit-text-size-adjust: 100%; -webkit-font-smoothing: antialiased; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+/* On an HDR screen the light shines past white, which CSS colors can't name, so each is a one pixel HDR image. */
+:root { --bright-blue: linear-gradient(color-mix(in srgb, var(--color-blue-500) 95%, var(--color-white-100)) 0 0); --soft-white: linear-gradient(#fff, #fff); }
+@media (dynamic-range: high) { @supports (dynamic-range-limit: no-limit) { :root { --bright-blue: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABEAIAAADA54+dAAAABGNJQ1AJEAABTSMj/gAAAAhjTExJADRKuAA0Srgw6psuAAAAD0lEQVR42mPIkCu4MJsZAAh2AmUvDkdfAAAAAElFTkSuQmCC); --soft-white: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABEAIAAADA54+dAAAABGNJQ1AJEAABTSMj/gAAAAhjTExJACmoEAApqBCNg4JpAAAADElEQVR42mOYswgEAQ0JA7uJ1dB/AAAAAElFTkSuQmCC); } } }
 html { scrollbar-gutter: stable both-edges; }
 * { box-sizing: border-box; margin: 0; padding: 0; min-width: 0; }
 body { position: relative; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; gap: var(--space-48); padding: var(--space-24) var(--space-16); }
@@ -51,10 +54,28 @@ details[open]::details-content { grid-template-rows: 1fr; visibility: visible; o
 details p, .note { line-height: 1.4; text-wrap: balance; } details p { min-height: 0; overflow: hidden; } details p::before { content: ""; display: block; height: var(--space-12); }
 footer a { color: inherit; }
 .button { display: flex; align-items: center; justify-content: center; gap: var(--space-12); width: 100%; padding: var(--space-16) var(--space-12); border-radius: var(--radius-999); font: var(--text-button); color: var(--color-blue-900); background: var(--opacity-white-30); box-shadow: var(--glass); }
-.button.primary { background: var(--color-blue-500); color: var(--color-white-100); box-shadow: none; }
-.button.revoke { background: var(--color-pink); }
+/* Under the mouse a main button fades to a brighter fill. */
+@property --fill { syntax: "<percentage>"; inherits: false; initial-value: 100%; }
+.button.primary { --color: var(--color-blue-500); --shown: min(100%, (100% - var(--fill)) * 10000) 100%; color: var(--color-white-100); box-shadow: none;
+  background: linear-gradient(color-mix(in srgb, var(--color) var(--fill), transparent) 0 0), var(--bright, var(--bright-blue)) 0 0 / var(--shown); }
+.button.revoke { --color: var(--color-pink); --bright: linear-gradient(color-mix(in srgb, var(--color-pink) 95%, var(--color-white-100)) 0 0); }
+/* A glass button turns white under the mouse: a white copy fades in behind its text. */
+.button { position: relative; isolation: isolate; }
+.button:not(.primary, .switch *)::after { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--soft-white); box-shadow: 0 4px 16px rgba(23,48,107,.05); opacity: 0; transition: opacity .25s; }
 .button.small { width: auto; padding: var(--space-12) var(--space-24); font: var(--text-button-small); }
-.button, .link { transition: scale .3s var(--settle); } .button:active, .link:active { scale: .96; transition-duration: .05s; }
+.button, .link, summary { transition: scale .3s var(--settle), --fill .25s; }
+@media (hover: hover) {
+  .button:hover { scale: 1.03; }
+  .button.primary:hover:not(:disabled) { --fill: 0%; }
+  .button:not(:disabled):hover::after { opacity: 1; }
+  /* A link inside a sentence darkens. */
+  a:not(.button, .link):hover { color: var(--color-blue-900); }
+}
+/* A link under the mouse turns bold over an unseen regular copy, which holds its place. */
+[data-text] { position: relative; white-space: nowrap; } [data-text]::before { content: attr(data-text); visibility: hidden; }
+[data-text] > span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: font-weight .1s ease-out; }
+@media (hover: hover) { :is(.link, summary):hover [data-text] > span { font-weight: 800; } }
+.button:active, .link:active { scale: .96; transition-duration: .05s; }
 /* A long press leaves a button in place: no page preview, no text selection, no dragging away. */
 .button, .link, .item label { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-user-drag: none; }
 .button:disabled { cursor: default; scale: none; }
@@ -92,7 +113,8 @@ form:not(.failed) .digits:focus-within :is(i:first-child:empty, i:not(:empty) + 
 .switch::before { content: ""; position: absolute; z-index: -1; inset: var(--space-4) auto var(--space-4) var(--space-4); width: calc((100% - var(--space-4)) / var(--n, 3) - var(--space-4)); border-radius: var(--radius-999); background: var(--color-blue-900); transition: translate .3s cubic-bezier(.25,.4,.25,1); }
 .switch:has(:nth-child(2) > :checked)::before { translate: calc(100% + var(--space-4)); }
 .switch:has(:nth-child(3) > :checked)::before { translate: calc(200% + var(--space-8)); }
-.switch .button.small { flex: 1; padding-inline: 0; cursor: pointer; font-weight: 400; color: var(--color-blue-700); background: none; transition: color .3s cubic-bezier(.25,.4,.25,1), scale .3s cubic-bezier(.25,.4,.25,1); }
+.switch .button.small { flex: 1; padding-inline: 0; cursor: pointer; font-weight: 400; color: var(--color-blue-700); background: none; transition: font-weight .1s ease-out, color .3s cubic-bezier(.25,.4,.25,1), scale .3s cubic-bezier(.25,.4,.25,1); }
+@media (hover: hover) { .switch .button.small:hover { scale: none; font-weight: 600; } }
 .switch .button.small:has(:checked) { font-weight: 600; color: var(--color-white-100); }
 .switch .button:has(:focus-visible) { outline: 2px solid var(--color-blue-500); outline-offset: 2px; }
 /* The chosen AI's note and steps show at once; only their height animates. */
@@ -148,7 +170,7 @@ header { view-transition-name: title; } .glass { view-transition-name: box; } .c
 ::view-transition-group(box) { border-radius: var(--radius-48); background: var(--opacity-white-30); box-shadow: var(--glass); }
 ::view-transition-image-pair(box) { display: none; }
 ::view-transition-group(content) { clip-path: inset(-32px -100px); }
-@media (prefers-reduced-motion: reduce) { details::details-content { transition: none; } *, ::before { transition: none !important; } .ghost { animation: none; } ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { details::details-content { transition: none; } *, ::before { transition: none !important; } .ghost { animation: none; } .button:hover { scale: none; } ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; } }
 `;
 
 const LOGO = await Bun.file(new URL("./logo.svg", import.meta.url)).text();
@@ -161,6 +183,7 @@ const ICONS = {
   attention: `<path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 7.5v5M12 16.2v.1" fill="none" stroke="var(--color-pink)" stroke-width="2" stroke-linecap="round"/>`,
   info: `<path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 11v5M12 7.8v.1" fill="none" stroke="var(--color-blue-500)" stroke-width="2" stroke-linecap="round"/>`,
 };
+const bold = (text: string) => `<span data-text="${text}"><span>${text}</span></span>`;
 const svg = (paths: string, size = 24) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
 const icon = (name: keyof typeof ICONS, size = 24) => svg(ICONS[name], size);
 
@@ -249,7 +272,7 @@ export const termsPage = (next: string | null) => page("Apple terms", [termsScre
 
 export function signInPage(next: string, prefillEmail?: string): string {
   return page("Sign in", [
-    { id: "signin", title: "Sign in to iCloud", note: `<details><summary>How your sign-in stays private${icon("chev", 20)}</summary><p>We don't see your password. Your browser sends Apple a proof that you know it. This is called a zero-knowledge proof. Your email is stored encrypted.</p></details>`, content: `<form class="stack" data-submit="startSignIn" novalidate>
+    { id: "signin", title: "Sign in to iCloud", note: `<details><summary>${bold("How your sign-in stays private")}${icon("chev", 20)}</summary><p>We don't see your password. Your browser sends Apple a proof that you know it. This is called a zero-knowledge proof. Your email is stored encrypted.</p></details>`, content: `<form class="stack" data-submit="startSignIn" novalidate>
 <label class="field">Apple ID<input id="email" type="email" autocomplete="username" placeholder="you@icloud.com" value="${esc(prefillEmail ?? "")}" required></label>
 <label class="field">Password<input id="password" type="password" autocomplete="current-password" placeholder="Your Apple password" required></label>
 ${errorLine}
@@ -342,8 +365,8 @@ const ago = (ms: number) => {
 const row = (r: { icon: string; state?: "ok" | "bad"; title: string; sub: string; action?: string; dim?: boolean; id?: string }) => `<div class="row${r.dim ? " dim" : ""}"><div class="badge ${r.state ?? ""}">${svg(r.icon)}</div><div class="texts"><b>${esc(r.title)}</b><span${r.id ? ` id="${r.id}" role="status"` : ""}>${esc(r.sub)}</span></div>${r.action ?? ""}</div>`;
 
 const accessAction = ({ bad, action: { label, path, post } }: Access) => {
-  const look = bad ? "button small primary" : "link";
-  return post ? `<form method="post" action="${path}"><button type="submit" class="${look}">${label}</button></form>` : `<a class="${look}" href="${path}">${label}</a>`;
+  const look = bad ? "button small primary" : "link", text = bad ? label : bold(label);
+  return post ? `<form method="post" action="${path}"><button type="submit" class="${look}">${text}</button></form>` : `<a class="${look}" href="${path}">${text}</a>`;
 };
 
 export function settingsPage(input: SettingsInput): string {
@@ -359,14 +382,14 @@ export function settingsPage(input: SettingsInput): string {
   const rows = [
     needs === "signin" ? row({ ...apple, state: "bad", sub: "Apple sign-in expired", action: `<a class="button small primary" href="/?next=%2Fsettings">Reconnect</a>` })
       : needs === "device" ? row({ ...apple, state: "bad", sub: "Needs approval on your device", id: "pcs", action: `<button type="button" class="button small primary" data-click="armPcs" data-busy="Approve">Approve</button>` })
-      : row({ ...apple, state: "ok", sub: account.apple_id, action: `<button type="button" class="link" data-click="show" data-show="sign-out">Sign out</button>` }),
-    row({ icon: ICONS.folder, state: needs || input.building ? undefined : revoked ? "bad" : "ok", title: "Shared folders", sub: folders, dim: !!needs, action: needs ? "" : `<a class="link" href="/folders">Edit</a>` }),
+      : row({ ...apple, state: "ok", sub: account.apple_id, action: `<button type="button" class="link" data-click="show" data-show="sign-out">${bold("Sign out")}</button>` }),
+    row({ icon: ICONS.folder, state: needs || input.building ? undefined : revoked ? "bad" : "ok", title: "Shared folders", sub: folders, dim: !!needs, action: needs ? "" : `<a class="link" href="/folders">${bold("Edit")}</a>` }),
     row({
       icon: ICONS.spark, state: !needs && !paused && apps.length && lastCall ? "ok" : undefined, title: "Your AI", dim: !!needs,
       sub: needs ? "Waiting for your Apple account" : paused ? paused : !apps.length ? "Not connected yet" : lastCall ? `Last used ${ago(lastCall)}` : "Connected. Try: “Find my notes about travel.”",
-      action: needs || paused ? "" : `<a class="${apps.length ? "link" : "button small primary"}" href="/connect">${apps.length ? "Connect more" : "Connect"}</a>`,
+      action: needs || paused ? "" : `<a class="${apps.length ? "link" : "button small primary"}" href="/connect">${apps.length ? bold("Connect more") : "Connect"}</a>`,
     }),
-    ...apps.map((a) => row({ icon: ICONS.spark, title: a.name, sub: a.name === a.host ? "" : a.host, action: `<form method="post" action="/disconnect"><input type="hidden" name="client" value="${esc(a.id)}"><button type="submit" class="link">Disconnect</button></form>` })),
+    ...apps.map((a) => row({ icon: ICONS.spark, title: a.name, sub: a.name === a.host ? "" : a.host, action: `<form method="post" action="/disconnect"><input type="hidden" name="client" value="${esc(a.id)}"><button type="submit" class="link">${bold("Disconnect")}</button></form>` })),
     ...(access ? [row({ ...access, state: access.bad ? "bad" : "ok", action: accessAction(access) })] : []),
   ];
 

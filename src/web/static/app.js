@@ -5,6 +5,8 @@ const $ = (id) => document.getElementById(id);
 const go = (url) => location.assign(url);
 // Safari on iPhone zooms on a double tap whatever touch-action says; pinching still zooms.
 document.addEventListener("dblclick", (e) => e.preventDefault());
+// Safari on iPhone shows pressed buttons only when the page listens for touches.
+document.addEventListener("touchstart", () => {}, { passive: true });
 
 // Plays a change within the page like one between pages. One that refreshes the page keeps its rows, and each slides to its new place.
 function change(put, renews = false) {
