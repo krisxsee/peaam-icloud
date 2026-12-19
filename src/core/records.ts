@@ -141,27 +141,19 @@ export async function fileRecords(client: AppleClient, id: string, file: NewFile
   ];
 }
 
-// A copy of another note's attachment: the same records under new names, every asset uploaded again because Apple needs a new receipt.
+// A copy of another note's attachment: the same records under new names, pointing at the files Apple already stores.
 async function copyAttachmentRecords(client: AppleClient, id: string, source: AttachmentSource, noteId: string, now: number): Promise<RecordCreate[]> {
-  const mediaId = source.media ? newId() : undefined;
-  // Uploads every field of both records in parallel.
-  const copyFields = async (record: CloudKitRecord, recordId: string): Promise<Record<string, unknown>> =>
-    Object.fromEntries(await Promise.all(Object.entries(record.fields).map(async ([key, field]): Promise<[string, unknown]> => {
-      if (key === "Note") return [key, { value: recordRef(noteId) }];
-      if (key === "Media" && mediaId) return [key, { value: recordRef(mediaId) }];
-      if (key === "CreationDate" || key === "LastModificationDate") return [key, { value: now }];
-      if (field.type !== "ASSETID" && field.type !== "ASSETID_LIST") return [key, { value: field.value }];
-      const assets = field.type === "ASSETID_LIST" ? (field.value as any[]) : [field.value];
-      const uploaded = await Promise.all(assets.map(async (asset: any) => {
-        if (!asset?.downloadURL) throw new Error(`Apple did not provide original bytes for ${key}.`);
-        const response = await client.download(asset.downloadURL);
-        if (!response.ok) throw new Error(`Apple could not download ${key} (${response.status}).`);
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        return client.uploadAsset({ recordName: recordId, recordType: record.recordType, fieldName: key, bytes });
-      }));
-      return [key, { value: field.type === "ASSETID_LIST" ? uploaded : uploaded[0] }];
-    })));
-  const [mediaFields, attachmentFields] = await Promise.all([source.media && mediaId ? copyFields(source.media, mediaId) : null, copyFields(source.attachment, id)]);
-  const media = mediaFields && mediaId ? [{ recordName: mediaId, recordType: "Media", parentRecordName: noteId, fields: mediaFields }] : [];
-  return [...media, { recordName: id, recordType: source.attachment.recordType, parentRecordName: noteId, fields: attachmentFields }];
+  const copies = [...(source.media ? [{ record: source.media, recordName: newId() }] : []), { record: source.attachment, recordName: id }];
+  const stored = copies.flatMap(({ record }) => Object.entries(record.fields).flatMap(([fieldName, { type, value }]) =>
+    type === "ASSETID" ? [{ recordName: record.recordName, fieldName }]
+    : type === "ASSETID_LIST" ? (value as unknown[]).map((_, listIndex) => ({ recordName: record.recordName, fieldName, listIndex })) : []));
+  const reused = stored.length ? await client.reuseAssets(stored) : [];
+  const set: Record<string, unknown> = { Note: recordRef(noteId), ...(source.media ? { Media: recordRef(copies[0]!.recordName) } : {}), CreationDate: now, LastModificationDate: now };
+  return copies.map(({ record, recordName }) => ({
+    recordName, recordType: record.recordType, parentRecordName: noteId,
+    fields: Object.fromEntries(Object.entries(record.fields).map(([key, field]) => {
+      const assets = reused.filter((_, n) => stored[n]!.recordName === record.recordName && stored[n]!.fieldName === key);
+      return [key, { value: field.type === "ASSETID_LIST" ? assets : assets[0] ?? set[key] ?? field.value }];
+    })),
+  }));
 }

@@ -289,6 +289,14 @@ export class AppleClient {
     return body.singleFile;
   }
 
+  // Asks Apple for new references to stored assets, so a copy moves no bytes. One answer per asset, in order; a list field names each item by its index.
+  async reuseAssets(assets: { recordName: string; fieldName: string; listIndex?: number }[]): Promise<unknown[]> {
+    const data = await this.ck("assets/rereference", { assets, zoneID: NOTES_ZONE });
+    const failed = data?.assets?.find((a: any) => !a.receipt);
+    if (failed || data?.assets?.length !== assets.length) throw new CloudKitError(200, failed?.serverErrorCode, `Asset reuse failed: ${failed?.reason ?? "no answer"}`);
+    return data.assets;
+  }
+
   // Asset downloads are signed URLs; no cookies, short expiry.
   async download(url: string): Promise<Response> {
     return fetch(url, { headers: ICLOUD, signal: AbortSignal.timeout(30_000) });

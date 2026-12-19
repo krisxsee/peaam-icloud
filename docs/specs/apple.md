@@ -46,6 +46,7 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 ## Attachments
 - Named by the note's `attachmentIdentifier`. `Deleted` 1 removes, 0 restores.
 - Tables carry `MergeableDataEncrypted`. Files point at a `Media` record holding the asset.
+- A copied file reuses the stored asset through `assets/rereference`, with a `listIndex` per item of a list field. Apple deletes an asset once its last reference goes.
 - Image: `Width` and `Height` in pixels, else devices frame the wrong shape.
 - Card size: `Attachment_UserSpecific` when set, else large when `MetadataData` says `small_icons: false`, small otherwise.
 - Tag: an `InlineAttachment` (`AltTextEncrypted` `#tag`, `TokenContentIdentifierEncrypted` upper case without accents) plus one account-wide `Hashtag` record (`StandardizedContentEncrypted` same, `DisplayTextEncrypted` without #, no parent). Without it the tag stays grey.
