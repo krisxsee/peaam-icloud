@@ -5,8 +5,8 @@ import { BlockList, isIP } from "node:net";
 import sharp from "sharp";
 import { BASE_URL } from "../config";
 import { version } from "../../package.json";
-import { extOfMime, kindOf, utiOfName } from "../apple/codec/uti";
-import { EditRefused, type Media } from "./edit";
+import { extOfMime } from "../apple/codec/uti";
+import { EditRefused } from "./edit";
 
 const FILE_LIMIT = 25 * 1024 * 1024;
 const PAGE_LIMIT = 2 * 1024 * 1024;
@@ -61,7 +61,7 @@ async function destination(url: URL): Promise<{ address: string; family: 4 | 6 }
 class Answered extends EditRefused {
   constructor(readonly status: number) { super(`That address answered ${status}.`); }
 }
-type Download = { url: URL; status: number; location?: string; contentType: string; bytes: Uint8Array };
+type Download = { url: URL; status: number; location?: string; contentType: string; sentName: string; bytes: Uint8Array };
 
 function requestOnce(url: URL, pinned: { address: string; family: 4 | 6 }, limit: number): Promise<Omit<Download, "url">> {
   // A page is read only for its title, up to the page limit; a file past its limit refuses.
@@ -84,11 +84,12 @@ function requestOnce(url: URL, pinned: { address: string; family: 4 | 6 }, limit
       const status = res.statusCode ?? 0;
       const location = typeof res.headers.location === "string" ? res.headers.location : undefined;
       const contentType = String(res.headers["content-type"] ?? "");
+      const sentName = /filename\*?\s*=\s*"?([^";]+)/i.exec(String(res.headers["content-disposition"] ?? ""))?.[1]?.trim() ?? "";
       // A page only needs its head for the title; the rest never downloads.
       if (isHtml(contentType)) { truncate = true; limit = Math.min(limit, PAGE_LIMIT); }
       if (status < 200 || status > 299) {
         res.resume();
-        resolve({ status, location, contentType, bytes: new Uint8Array() });
+        resolve({ status, location, contentType, sentName, bytes: new Uint8Array() });
         return;
       }
       if (!truncate && Number(res.headers["content-length"] ?? 0) > limit) {
@@ -108,14 +109,14 @@ function requestOnce(url: URL, pinned: { address: string; family: 4 | 6 }, limit
           }
           if (available > 0) chunks.push(chunk.subarray(0, available));
           size = limit;
-          resolve({ status, location, contentType, bytes: Buffer.concat(chunks, size) });
+          resolve({ status, location, contentType, sentName, bytes: Buffer.concat(chunks, size) });
           res.destroy();
           return;
         }
         chunks.push(chunk);
         size += chunk.length;
       });
-      res.on("end", () => resolve({ status, location, contentType, bytes: Buffer.concat(chunks, size) }));
+      res.on("end", () => resolve({ status, location, contentType, sentName, bytes: Buffer.concat(chunks, size) }));
       res.on("error", reject);
     });
     req.on("error", reject);
@@ -155,43 +156,16 @@ export const decodeEntities = (s: string): string => s.replace(/&(#x[\da-f]+|#\d
   return ({ amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " } as Record<string, string>)[key]!;
 });
 
+// What a page's head declares under a name, as for link previews.
+function declared(head: string, name: string): string | undefined {
+  const tag = new RegExp(`<meta\\b[^>]*(?:property|name)\\s*=\\s*["']${name}["'][^>]*>`, "i").exec(head)?.[0];
+  const content = tag && /content\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
+  return content ? decodeEntities(content[1] ?? content[2] ?? "").trim() : undefined;
+}
+
 // A page's own name for itself: og:title, else <title>.
-function pageTitle(page: string): string {
-  // The head is enough; the download already stops at the page limit.
-  const html = page.split(/<\/head>/i)[0]!;
-  const og = /<meta\b[^>]*property\s*=\s*["']og:title["'][^>]*>/i.exec(html)?.[0];
-  const content = og && /content\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(og);
-  const title = content ? content[1] ?? content[2] : /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1];
-  return decodeEntities(title ?? "").replace(/\s+/g, " ").trim();
-}
-
-const attr = (tag: string, name: string) => {
-  const m = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(tag);
-  return m ? decodeEntities(m[1] ?? m[2] ?? "").trim() : "";
-};
-
-// A page's main files of one kind, best first: the link preview's, then every video or audio it plays, links to or names in a script.
-function pageMedia(page: string, base: URL, media: Media): string[] {
-  const head = page.split(/<\/head>/i)[0]!;
-  const file = (src: string) => src.split(/[?#]/)[0]!.split("/").pop()!;
-  const names = media === "photo" ? ["og:image", "og:image:url", "twitter:image"] : [`og:${media}:secure_url`, `og:${media}:url`, `og:${media}`];
-  const named = names.map((name) => attr(new RegExp(`<meta\\b[^>]*(?:property|name)\\s*=\\s*["']${name}["'][^>]*>`, "i").exec(head)?.[0] ?? "", "content"));
-  const linked = [...page.matchAll(/\bsrc\s*=\s*["']([^"']+)["']/gi), ...page.matchAll(/\bhref\s*=\s*["']([^"']+)["']/gi), ...page.replaceAll("\\/", "/").matchAll(/(https?:\/\/[^\s"'<>)]+)/gi)].map((m) => decodeEntities(m[1]!)).filter((src) => kindOf(utiOfName(src.split(/[?#]/)[0]!) ?? "") === media);
-  // A page showing a smaller copy of a picture links the original under the same name.
-  const originals = media !== "photo" ? [] : [...page.matchAll(/\bhref\s*=\s*["']([^"']+)["']/gi)].map((m) => decodeEntities(m[1]!)).filter((src) => file(src) && named.some((n) => file(n).endsWith(`px-${file(src)}`)));
-  return [...new Set([...originals, ...named, ...linked])].flatMap((src) => { try { return src ? [new URL(src, base).href] : []; } catch { return []; } }).slice(0, 10);
-}
-
-// Free files of one kind on Wikimedia Commons small enough to attach that match every word.
-async function commons(words: string, media: Media): Promise<string> {
-  try {
-    const search = `${words.match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? ""} filetype:${media === "photo" ? "bitmap" : media} filesize:0,${FILE_LIMIT / 1024}`;
-    const { bytes } = await download(`https://commons.wikimedia.org/w/api.php?${new URLSearchParams({ action: "query", list: "search", srnamespace: "6", srlimit: "3", format: "json", srsearch: search })}`, PAGE_LIMIT);
-    const hits: { title: string }[] = JSON.parse(new TextDecoder().decode(bytes)).query.search;
-    if (hits.length) return `These attach with "${media}": ${hits.map((h) => encodeURI(`https://commons.wikimedia.org/wiki/${h.title.replaceAll(" ", "_")}`)).join(" , ")}`;
-  } catch { /* no suggestion, then */ }
-  return `Another page that ${media === "photo" ? "shows" : "plays"} one may.`;
-}
+const pageTitle = (head: string): string =>
+  (declared(head, "og:title") ?? decodeEntities(/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(head)?.[1] ?? "")).replace(/\s+/g, " ").trim();
 
 function imageFormat(bytes: Uint8Array): "jpg" | "png" | "gif" | "webp" | null {
   const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -216,37 +190,34 @@ function fileName(url: URL, name: string | undefined, format: string): string {
 const isHtml = (contentType: string) => /^text\/html|^application\/xhtml\+xml/i.test(contentType);
 
 // What an address serves, a page or a file, in one fetch; a failure says why and the write decides.
-type Fetched = { kind: "page"; title: string; unreachable?: string } | { kind: "file"; name: string; bytes: Uint8Array; pixels?: string };
+// A page asked for its photo that has none says why in noPhoto.
+type Fetched = { kind: "page"; title: string; unreachable?: string; noPhoto?: string } | { kind: "file"; name: string; bytes: Uint8Array; pixels?: string };
 
-export async function fetchAddress(url: string, name?: string, media?: Media): Promise<Fetched> {
-  // A file not found stays a link, and the reply names ones that attach.
-  const missing = async (why: string, title = ""): Promise<Fetched> => ({ kind: "page", title, unreachable: media ? `${why} ${await commons(name ?? title, media)}` : why });
+/** With `photo`, a page gives the picture it declares for link previews. */
+export async function fetchAddress(url: string, name?: string, photo = false): Promise<Fetched> {
   let file: Awaited<ReturnType<typeof download>>;
   try {
     file = await download(url, FILE_LIMIT);
   } catch (e) {
     // A site that blocks robots still has the page, so it becomes a card.
-    if (e instanceof Answered && e.status !== 404 && e.status !== 410) return media ? missing("That site turns the service away.") : { kind: "page", title: "" };
-    if (e instanceof EditRefused) return missing(e.message);
+    if (e instanceof Answered && e.status !== 404 && e.status !== 410) return { kind: "page", title: "", ...(photo ? { noPhoto: "that site turns the service away" } : {}) };
+    if (e instanceof EditRefused) return { kind: "page", title: "", unreachable: e.message };
     throw e;
   }
   if (isHtml(file.contentType) || file.bytes.length === 0) {
-    const page = new TextDecoder().decode(file.bytes.subarray(0, PAGE_LIMIT));
-    const title = pageTitle(page);
+    // The head is enough; the download already stops at the page limit.
+    const head = new TextDecoder().decode(file.bytes.subarray(0, PAGE_LIMIT)).split(/<\/head>/i)[0]!;
+    const title = pageTitle(head);
     // A deep page naming only its site is a missing page, like a removed video. A home page may be one level down, as /en/.
     const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
     const home = /^\/[^/]*\/?$/.test(file.url.pathname) && !file.url.search;
     if (!home && (!bare(title) || file.url.hostname.split(".").some((label) => bare(label) === bare(title)))) {
       return { kind: "page", title, unreachable: "The page there is empty: it names only its site." };
     }
-    // Only a format Apple plays counts.
-    let why: string | undefined;
-    for (const src of media ? pageMedia(page, file.url, media) : []) {
-      const got = await fetchAddress(src, name || title || undefined);
-      if (got.kind === "file" && (media === "photo" ? imageFormat(got.bytes) : kindOf(utiOfName(got.name) ?? "") === media)) return got;
-      if (got.kind === "page") why ??= got.unreachable;
-    }
-    return media ? missing(why ?? `That page gives no ${media} file.`, title) : { kind: "page", title };
+    if (!photo) return { kind: "page", title };
+    const picture = declared(head, "og:image") || declared(head, "twitter:image");
+    const got = picture && URL.canParse(picture, file.url.href) ? await fetchAddress(new URL(picture, file.url).href, name || title || undefined) : undefined;
+    return got?.kind === "file" && got.pixels ? got : { kind: "page", title, noPhoto: "that page names no photo that loads" };
   }
   const image = imageFormat(file.bytes);
   if (image) {
@@ -263,9 +234,10 @@ export async function fetchAddress(url: string, name?: string, media?: Media): P
     return { kind: "file", name: fileName(file.url, name, image), bytes: file.bytes, pixels };
   }
   const type = file.contentType.split(";")[0]!.trim().toLowerCase();
-  const fromUrl = /\.([a-z0-9]{1,5})$/i.exec(file.url.pathname)?.[1]?.toLowerCase();
-  // A specific type names the file; a generic one leaves it to the address, so README.md served as plain text stays .md. An unknown type attaches as a plain binary file.
+  // The name the site sends with a download counts before the address, which may be just an id.
+  const fromName = [file.sentName, file.url.pathname].map((s) => /\.([a-z0-9]{1,8})$/i.exec(s)?.[1]?.toLowerCase()).find(Boolean);
+  // A specific type names the file; a generic one leaves it to the name, so README.md served as plain text stays .md. An unknown type attaches as a plain binary file.
   const named = type === "text/plain" ? undefined : extOfMime(type);
-  const ext = named ?? fromUrl ?? extOfMime(type) ?? "bin";
+  const ext = named ?? fromName ?? extOfMime(type) ?? "bin";
   return { kind: "file", name: fileName(file.url, name, ext), bytes: file.bytes };
 }

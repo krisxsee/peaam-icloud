@@ -27,6 +27,7 @@ The choice, then why.
 - Files move by reference: bytes skip the agent.
 - Files attach from the web only, for now: Claude doesn't yet pass chat files to custom connectors. ChatGPT does, so it can come first.
 - A file that can't be fetched stays a link and is named: a silent link reads as success.
+- From a page, only the photo it declares for link previews attaches: every site names it the same way, and other files on a page would be a guess.
 - Empty lines are the agent's to place: Notes shows a paragraph gap as an empty row.
 - Undo brings back a whole version: people know version history, and reversing single edits among later ones needs many rules.
 - A version is named by its time: users think in times, and "the last edit" may be another chat's.

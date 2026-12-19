@@ -5,7 +5,7 @@ import { findMarkdownTableBlocks } from "../apple/codec/markdownTable";
 import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "../apple/codec/noteAttachments";
 import { effectiveStart, PLAIN_STYLE, type FormatParagraph, type InlineSpan } from "../apple/codec/noteFormat";
 import { HASHTAG_RE, parseNoteMarkdown, plainAt } from "../apple/codec/parseNoteMarkdown";
-import { CARD_EMBED, MEDIA, type Media, DRAWING_EMBED, DRAWING_LINE, EditRefused, evenRows, Fault, FILE_EMBED, MARKER_EMBED, markerType } from "./edit";
+import { CARD_EMBED, DRAWING_EMBED, DRAWING_LINE, EditRefused, evenRows, Fault, FILE_EMBED, MARKER_EMBED, markerType } from "./edit";
 import { blocks, carry, carryRange, isTable, sameRuns, tableRuns, type Line } from "./layout";
 import type { LinkTarget } from "./records";
 
@@ -15,7 +15,7 @@ export type Use =
   | { kind: "table"; slot?: number; grid: FormattedCell[][] }
   | { kind: "file"; id: string; size?: ViewSize }
   | { kind: "drawing"; svg: string }
-  | { kind: "address"; url: string; alt: string; size?: ViewSize; media?: Media }
+  | { kind: "address"; url: string; alt: string; size?: ViewSize; photo?: boolean }
   | { kind: "link"; target: LinkTarget }
   | { kind: "tag"; tag: string }
   | { kind: "unknown"; typeUti: string };
@@ -276,15 +276,14 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
           const [whole, , fileId, fileSize, alt, url, urlSize, link, tag] = m;
           if (row.plainBefore.includes(whole)) continue;
           let use: Use | null = null;
-          // "photo", "video" or "audio" asks for the page's main file of that kind, never its card.
-          const words = (fileSize ?? urlSize ?? "").split(/\s+/), media = MEDIA.find((m) => words.includes(m));
-          const named = words.find((w) => w && w !== media), size = named ? { size: named as ViewSize } : {};
+          // "photo" asks for the page's photo, never its card.
+          const words = (fileSize ?? urlSize ?? "").split(/\s+/), photo = words.includes("photo"), named = words.find((w) => w && w !== "photo"), size = named ? { size: named as ViewSize } : {};
           if (m.groups?.drawing) use = { kind: "drawing", svg: Buffer.from(m.groups.drawing, "hex").toString() };
           else if (fileId) use = { kind: "file", id: fileId, ...size };
           else if (url) {
-            const slot = media ? undefined : (ctx.cardsByUrl.get(url) ?? []).find((s) => !ctx.claimed.has(s));
+            const slot = photo ? undefined : (ctx.cardsByUrl.get(url) ?? []).find((s) => !ctx.claimed.has(s));
             if (slot !== undefined) { ctx.claimed.add(slot); use = { kind: "old", slot, ...size }; }
-            else use = { kind: "address", url, alt: alt ?? "", ...size, ...(media ? { media } : {}) };
+            else use = { kind: "address", url, alt: alt ?? "", photo, ...size };
           } else if (link) {
             const target = await ctx.link(link);
             if (target) use = { kind: "link", target };

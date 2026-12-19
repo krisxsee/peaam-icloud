@@ -56,7 +56,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - Going back makes a version too, so the one left can come back.
 - A note keeps every version for a day, then the last of each hour and the oldest, for 7 days.
 - A resent edit that already landed answers so and changes nothing.
-- The reply lists files attached, lines others changed and lines that differ from those sent.
+- The reply lists files attached with their ids, lines others changed and lines that differ from those sent.
 ### move
 `{reference | references, folder?, name?}`
 - Moves notes and folders, and brings back a deleted note.
@@ -80,8 +80,8 @@ A note is one markdown document, and each line break is a paragraph. Beyond stan
 | `+ item` | Dashed list |
 | `==text==` | Orange highlight |
 | `<mark color="purple\|pink\|mint\|blue">` | Other highlights |
-| `![name](page "photo\|video\|audio")` | The file from that page, full size |
-| `![name](address)` | The file at its own address |
+| `![name](address)` | The file at its own address, any type, up to 25 MB |
+| `![name](url "photo")` | The photo the page shows in link previews, a size after it. A page without one becomes a card. |
 | `![name](url "small\|large")` | Preview card |
 | `![name](attachment:id "small\|medium\|large")` | Resize, copy or bring back a file. `medium` is for PDFs and scans. |
 | `name = value`, one per line | Math with its result |
@@ -90,7 +90,6 @@ A note is one markdown document, and each line break is a paragraph. Beyond stan
 - Headings deeper than ### land as ###.
 - A `[[Title]]` with no matching note stays text.
 - Where markdown would misread a style, it reads as `<b>`, `<i>`, `<s>` or `<code>`.
-- A photo, video or recording not found gets up to three Wikimedia Commons pages to try.
 ## Drawing
 The guide in `src/mcp.ts` teaches the agent to draw. This is the contract:
 - An svg becomes a native drawing: one unit a point, 768 wide, growing down to fit.

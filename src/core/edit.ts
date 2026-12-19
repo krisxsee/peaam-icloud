@@ -27,11 +27,8 @@ export const SEPARATOR = /^\s*\|\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 export const LIST_ITEM = /^\s*([-*+]|\d+[.)])\s/;
 
 // Embed markdown as read writes it and a write parses it: files, cards, Apple-only markers and drawings.
-// The size word may come quoted or bare: ![Photo](url "small") or ![Photo](url small).
-// "photo", "video" or "audio" takes that file from a web page; a size may follow it.
-export const MEDIA = ["photo", "video", "audio"] as const;
-export type Media = (typeof MEDIA)[number];
-const SIZE = `(?:\\s+"?((?:small|medium|large)|(?:photo|video|audio)(?:\\s+(?:small|medium|large))?)"?)?`;
+// The size word may come quoted or bare: ![Photo](url "small") or ![Photo](url small). "photo" before it takes a page's photo.
+const SIZE = `(?:\\s+"?(photo|(?:photo\\s+)?(?:small|medium|large))"?)?`;
 // A web address may hold brackets in pairs, as Wikipedia's do.
 const WEB_ADDRESS = `https?:\\/\\/(?:[^\\s()"]|\\([^\\s()"]*\\))+`;
 export const FILE_EMBED = `!\\[([^\\]\\n]*)\\]\\(attachment:([A-Za-z0-9-]+)${SIZE}\\)`;
@@ -111,7 +108,7 @@ const CODE_SPAN = /(`[^`]*`)/;
 // Applies fn to the text outside inline code spans; code stays as written.
 const outsideCode = (s: string, fn: (text: string) => string) => s.split(CODE_SPAN).map((seg, n) => (n % 2 ? seg : fn(seg))).join("");
 
-// Old text matches ignoring escapes, drawn elements' ids, spacing, a link's or file's name and size, a note link's id and the italic mark; exact matches win.
+// Old text matches ignoring escapes, drawn elements' ids, spacing, the number of empty lines, a link's or file's name and size, a note link's id and the italic mark; exact matches win.
 const SHORT_ID = / id="[0-9a-f]{8}"/y;
 const EMBED_AT = /!?\[[^\]\n]*\]\(((?:[^\s()]|\([^\s()]*\))+)(?:\s+"[^"\n]*")?\)/y;
 const LINK_ID = /\\?\|\s*note:[\w-]+\s*(?=\]\])/y;
@@ -148,6 +145,7 @@ function normalized(s: string): { text: string; map: number[] } {
       const line = s.slice(lineStart, lineEnd === -1 ? s.length : lineEnd);
       if (SEPARATOR.test(line)) continue;
     }
+    if (ch === "\n" && text[text.length - 1] === "\n") continue;
     push(ch === "_" ? "*" : ch, i);
   }
   map.push(s.length);
@@ -155,19 +153,40 @@ function normalized(s: string): { text: string; map: number[] } {
 }
 
 type Range = { start: number; end: number };
-function ranges(haystack: string, needle: string): Range[] {
+// Empty lines closing the old text also match past the note's last line, so an end may lie beyond the note.
+function ranges(note: string, needle: string): Range[] {
   const out: Range[] = [];
+  const haystack = needle.trim() ? note + /\n*$/.exec(needle)![0] : note;
   for (let i = haystack.indexOf(needle); i !== -1; i = haystack.indexOf(needle, i + needle.length)) out.push({ start: i, end: i + needle.length });
   if (out.length || !needle.trim()) return out;
   const h = normalized(haystack), n = normalized(needle).text;
-  for (let i = n ? h.text.indexOf(n) : -1; i !== -1; i = h.text.indexOf(n, i + n.length)) out.push({ start: h.map[i]!, end: h.map[i + n.length - 1]! + 1 });
+  const before = /^\n*/.exec(needle)![0].length, after = /\n*$/.exec(needle)![0].length;
+  for (let i = h.text.indexOf(n); i !== -1; i = h.text.indexOf(n, i + n.length)) {
+    let start = h.map[before ? i + 1 : i]!, end = h.map[i + n.length - (after ? 2 : 1)]! + 1;
+    // Takes as many empty lines around it as the old text has.
+    for (let k = 0; k < before && haystack[start - 1] === "\n"; k++) start--;
+    for (let k = 0; k < after && haystack[end] === "\n"; k++) end++;
+    out.push({ start, end });
+  }
   return out;
 }
 
-// The note's line most like the old text's first line, so a retry needs no read.
-function nearest(note: string, old: string): string | undefined {
+// The first line of the old text that differs and the note's line in its place, so a retry needs no read.
+function mismatch(note: string, old: string): { sent: string; reads?: string } {
+  const lines = old.replace(/^\n+/, "").split("\n");
+  let at: Range | undefined;
+  for (let k = 0; k < lines.length; k++) {
+    const hit = ranges(note, lines.slice(0, k + 1).join("\n"))[0];
+    if (!hit) return { sent: lines[k]!, reads: at ? note.slice(at.end).split("\n").slice(1).find((l) => l.trim()) : nearest(note, lines[k]!) };
+    at = hit;
+  }
+  return { sent: old };
+}
+
+// The note's line most like this one.
+function nearest(note: string, sent: string): string | undefined {
   const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]+/gu));
-  const want = words(old.split("\n").find((l) => l.trim()) ?? "");
+  const want = words(sent);
   let best: string | undefined, most = 0;
   for (const line of note.split("\n")) {
     const shared = [...words(line)].filter((w) => want.has(w)).length;
@@ -182,10 +201,12 @@ export function applyEdits(markdown: string, edits: Edit[]): string {
   for (const e of edits) {
     if (!e.old) { out = out.replace(/\n*$/, (tail) => `\n${e.new.replace(/^\n/, "")}${tail}`); continue; }
     const hits = ranges(out, e.old);
-    if (!hits.length) { const line = nearest(out, e.old); throw new Missing(`Not found: ${JSON.stringify(e.old.slice(0, 80))}.${line ? ` The closest line now reads: ${JSON.stringify(line.slice(0, 300))}.` : ""} Copy it from the note as read.`); }
+    if (!hits.length) { const { sent, reads } = mismatch(out, e.old); throw new Missing(`Not found: ${JSON.stringify(sent.slice(0, 300))}.${reads === undefined ? "" : ` The note's line there reads: ${JSON.stringify(reads.slice(0, 300))}.`} Copy it from the note as read.`); }
     if (hits.length > 1 && !e.all) throw new EditRefused(`${JSON.stringify(e.old.slice(0, 80))} occurs ${hits.length} times. Include more of its line, or set all.`);
     for (const { start, end } of hits.reverse()) {
-      out = out.slice(0, start) + e.new + out.slice(end);
+      // Empty lines matched past the note's end are not added either.
+      const past = Math.max(0, end - out.length);
+      out = out.slice(0, start) + e.new.replace(new RegExp(`\\n{0,${past}}$`), "") + out.slice(end);
     }
   }
   return out;

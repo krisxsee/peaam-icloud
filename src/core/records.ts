@@ -8,8 +8,10 @@ import type { Paper } from "./drawing";
 
 // Field shapes Apple's own client writes, copied from captured records.
 
+/** A new file's bytes saved at Apple, waiting for their records. */
+export type Upload = { mediaId: string; asset: Record<string, unknown> };
 /** A file to attach: new bytes, or a copy of another note's attachment. */
-type NewFile = { name: string; uti: string; bytes: Uint8Array } | { source: AttachmentSource };
+type NewFile = { name: string; uti: string; bytes: Uint8Array; upload: Upload } | { source: AttachmentSource };
 /** An attachment of a shared note, with its Media record when it has a file. */
 export type AttachmentSource = { attachment: CloudKitRecord; media?: CloudKitRecord };
 export type LinkTarget = { id: string; title: string; owner: string };
@@ -124,11 +126,15 @@ async function paperFields(client: AppleClient, id: string, paper: Paper, png: P
   return { PaperDatabase: { value: database }, FallbackImage: { value: fallback }, Width: { value: paper.width }, Height: { value: paper.height }, MetadataData: { value: b64(JSON.stringify(metadata)) } };
 }
 
-// A file: its bytes uploaded to a Media record, plus the Attachment the note points at.
+export async function uploadFile(client: AppleClient, bytes: Uint8Array): Promise<Upload> {
+  const mediaId = newId();
+  return { mediaId, asset: await client.uploadAsset({ recordName: mediaId, recordType: "Media", fieldName: "Asset", bytes }) };
+}
+
+// A file: its uploaded bytes on a Media record, plus the Attachment the note points at.
 export async function fileRecords(client: AppleClient, id: string, file: NewFile, noteId: string, now: number, versionMap: VersionMap): Promise<RecordCreate[]> {
   if ("source" in file) return copyAttachmentRecords(client, id, file.source, noteId, now);
-  const mediaId = newId();
-  const asset = await client.uploadAsset({ recordName: mediaId, recordType: "Media", fieldName: "Asset", bytes: file.bytes });
+  const { mediaId, asset } = file.upload;
   return [
     { recordName: mediaId, recordType: "Media", parentRecordName: noteId, fields: { MinimumSupportedNotesVersion: { value: 14 }, Deleted: { value: 0 }, FilenameEncrypted: { value: b64(file.name) }, Asset: { value: asset } } },
     attachment(id, noteId, file.uti, now, { TitleEncrypted: { value: b64(file.name) }, FileSize: { value: file.bytes.length }, Media: { value: recordRef(mediaId) }, ...(await imageSize(file.bytes, file.uti)) }, versionMap),

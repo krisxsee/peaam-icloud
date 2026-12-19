@@ -26,7 +26,7 @@ import { findFolder } from "./search";
 import { drawingSvg, newDrawing, redraw, type KeptDrawing } from "./drawing";
 import { readPaper } from "../apple/codec/paperBundle";
 import { drawingPng } from "./preview";
-import { cardMetadataSize, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, linkTargetId, newId, standardTag, tableRecord, urlPreviewRecord, type AttachmentSource, type LinkTarget } from "./records";
+import { cardMetadataSize, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, linkTargetId, newId, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
 import { fetchAddress } from "./web";
 
 export class NotFound extends Error {}
@@ -586,14 +586,24 @@ async function planWrite(client: AppleClient, index: AccountIndex, allowed: Set<
   const addresses = uses.filter((u): u is Use & { kind: "address" } => u.kind === "address");
   // A few downloads at a time keep memory bounded; an address used twice downloads once.
   const downloads = new Map<string, ReturnType<typeof fetchAddress>>();
+  const uploaded = new Map<Use & { kind: "address" }, Upload>();
+  // Each file goes to Apple as soon as it is here. One too slow stays a link, so the rest of the note lands.
+  const store = (u: Use & { kind: "address" }, bytes: Uint8Array) => uploadFile(client, bytes).then((up) => { uploaded.set(u, up); }, (e) => {
+    if (!(e instanceof Error && e.name === "TimeoutError")) throw e;
+    fetched.set(u, { kind: "page", title: "", unreachable: `Apple took too long to save this ${(bytes.length / 1024 / 1024).toFixed(1)} MB file; a smaller one attaches` });
+  });
   const probes = (async () => {
+    const stores: Promise<void>[] = [];
     for (let i = 0; i < addresses.length; i += PARALLEL_FETCHES) {
       await Promise.all(addresses.slice(i, i + PARALLEL_FETCHES).map(async (u) => {
-        const key = `${u.url}\n${u.alt.trim()}\n${u.media ?? ""}`;
-        if (!downloads.has(key)) downloads.set(key, fetchAddress(u.url, u.alt.trim() || undefined, u.media));
-        fetched.set(u, await downloads.get(key)!);
+        const key = `${u.url}\n${u.alt.trim()}\n${u.photo}`;
+        if (!downloads.has(key)) downloads.set(key, fetchAddress(u.url, u.alt.trim() || undefined, u.photo));
+        const got = await downloads.get(key)!;
+        fetched.set(u, got);
+        if (got.kind === "file") { const saving = store(u, got.bytes); saving.catch(() => {}); stores.push(saving); }
       }));
     }
+    await Promise.all(stores);
   })();
   probes.catch(() => {}); // awaited below; this only keeps an early failure from counting as unhandled
   const foreign = await lookupMap(client, [...foreignIds]);
@@ -608,8 +618,8 @@ async function planWrite(client: AppleClient, index: AccountIndex, allowed: Set<
   }
   for (const p of sources.values()) p.catch(() => {});
   await probes;
-  // An address becomes what it serves: a page a card, a file an attachment. One that fails, or serves a page where a file
-  // was meant, stays a plain link, and the reply gives the reason.
+  // An address becomes what it serves: a page a card, a file an attachment. One that fails, or serves a page at a file's
+  // address, stays a plain link, and the reply gives the reason.
   const missed = [...fetched].flatMap(([u, got]) => (got.kind === "page" && (got.unreachable || fileNamed(u.url)) ? [[u, got.unreachable ?? "it serves a web page, not a file"] as const] : []));
   for (const d of drafts) for (const u of d.uses.toReversed()) if (missed.some(([m]) => m === u)) asLink(d, u as Use & { kind: "address" });
   if (missed.length) uses = drafts.flatMap((d) => d.uses);
@@ -617,7 +627,8 @@ async function planWrite(client: AppleClient, index: AccountIndex, allowed: Set<
   let drew = false;
   const attached: string[] = [];
   const keep: [string, unknown][] = [];
-  const warnings: string[] = missed.length ? [`Kept as plain links, not attached: ${missed.map(([u, why]) => `${u.url} (${why})`).join("; ")}. Real addresses, looked up on the web, attach them.`] : [];
+  const warnings: string[] = missed.length ? [`Kept as plain links, not attached: ${missed.map(([u, why]) => `${u.url} (${why})`).join("; ")}. Real addresses, looked up on the web, attach them; for a photo, a page showing it does too, as ![name](url "photo").`] : [];
+  for (const [u, got] of fetched) if (got.kind === "page" && got.noPhoto && !missed.some(([m]) => m === u)) warnings.push(`Shown as a preview card: ${u.url} (${got.noPhoto}).`);
 
   const now = Date.now();
   const versionMap = (await learnMaps(client, index)).attachments;
@@ -749,7 +760,7 @@ async function planWrite(client: AppleClient, index: AccountIndex, allowed: Set<
         const name = src.unnamed ? decodeAttachmentFilename(undefined, id, src.uti) : src.name;
         displays.push(fileDisplay(name, id, newFileSize(id, name, src.uti, u.size)));
         extra.push(name);
-        attached.push(name);
+        attached.push(`${name} (attachment:${id})`);
         break;
       }
       case "drawing": {
@@ -803,12 +814,12 @@ async function planWrite(client: AppleClient, index: AccountIndex, allowed: Set<
         } else {
           const name = got.name.trim().replace(/[\\/]/g, "-");
           const uti = utiOfName(name) ?? "public.data";
-          uploads.push(fileRecords(client, id, { name, uti, bytes: got.bytes }, noteId, now, versionMap));
+          uploads.push(fileRecords(client, id, { name, uti, bytes: got.bytes, upload: uploaded.get(u)! }, noteId, now, versionMap));
           slots.push(attachmentSlot(id, uti));
           displays.push(fileDisplay(name, id, newFileSize(id, name, uti, u.size)));
           extra.push(name);
           downloaded.push([u.url, id]);
-          attached.push(`${name}${got.pixels ? ` (${got.pixels})` : ""}`);
+          attached.push(`${name} (${got.pixels ? `${got.pixels}, ` : ""}attachment:${id})`);
         }
         break;
       }
@@ -1206,7 +1217,7 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   const edited = changedLines(keys, plan.paragraphs);
   const reconciled = reconcileNoteFormat(doc, plan.paragraphs, replica, edited.fresh, edited.touched);
   if (!reconciled.ok) throw new Fault(`Formatting change: ${reconciled.reason}`);
-  const owner = index.owner;
+  const owner = plan.sizes.size ? await accountOwner(client, index) : undefined;
   // A file brought back keeps its size record at Apple, which is looked up; new files have none.
   const made = new Set(plan.ops.filter((o) => !("recordChangeTag" in o)).map((o) => o.recordName));
   if (owner) await fill(client, related, [...plan.sizes.keys()].filter((id) => !made.has(id)).map((id) => userSpecificRecordName(owner, id)));
