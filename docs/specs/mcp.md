@@ -20,7 +20,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 Per account:
 - 120 calls at once, refilling at 60 a minute, at most 1,000 an hour.
 - The same call failing the same way 5 times in a row pauses calls 5 minutes.
-- Writes change at most 10 notes a minute. Moving or renaming a folder counts as one, deleting it as every note inside.
+- Writes change at most 80 notes at once, refilling at 10 a minute, at most 500 a day. Moving or renaming a folder counts as one, deleting it as every note inside. Linking notes made together counts each linked note once more.
 
 Per address, the connect page takes 30 requests a minute. A refusal says how long to wait.
 ## Tools
@@ -45,7 +45,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - The first line is the title.
 - Default folder: Notes when shared, else the first shared.
 - A missing folder is made inside a shared one. `folder` alone makes only the folder.
-- `notes` creates several, linkable by `[[Title]]`.
+- `notes` creates several, linkable by `[[Title]]`, even when an older note has the same title. When two of them share a title, the link goes to the first, and the reply names both.
 - A resent create makes one note.
 ### edit
 `{reference | references, markdown? | edits? | restore?}`
@@ -76,7 +76,7 @@ A note is one markdown document, and each line break is a paragraph. Beyond stan
 | Write | Get |
 | --- | --- |
 | `#word` | Tag |
-| `[[Title\|note:id]]` | Link to a note. `[[Title]]` works while the title is unique. |
+| `[[Title\|note:id]]` | Link to a note. `[[Title]]` works for notes made in the same call, and while the title is unique. |
 | `+ item` | Dashed list |
 | `==text==` | Orange highlight |
 | `<mark color="purple\|pink\|mint\|blue">` | Other highlights |

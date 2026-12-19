@@ -109,6 +109,12 @@ type Target = { kind: "note" | "folder"; id: string };
 // A write tool's work on all items of a call at once: an answer or an error per item, in order.
 type Run = (ctx: Ctx, targets: Target[]) => Promise<(WriteResult | Error)[]>;
 const settle = <T>(p: Promise<T>): Promise<T | Error> => p.catch((e) => (e instanceof Error ? e : new Error(String(e))));
+/** Writes each item, 6 at a time so Apple sees no burst. A failure stops none. */
+async function writeEach<A, T>(list: readonly A[], write: (item: A, i: number) => Promise<T>): Promise<(T | Error)[]> {
+  const out: (T | Error)[] = [], rest = list.entries();
+  await Promise.all(Array.from({ length: 6 }, async () => { for (const [i, item] of rest) out[i] = await settle(write(item, i)); }));
+  return out;
+}
 
 // Characters of note text per read, shared by its notes: with headers it stays under the 50,000 Claude shows whole.
 const NOTE_PART = 40_000;
@@ -127,7 +133,7 @@ function ago(at: number): string {
 const PDF_PICTURES = 10;
 // The drawing guide, read on request, so sessions that never draw spend no tokens on it.
 const GUIDE = "guide:drawing";
-const NOTE_FORMAT = `A note's first line is its title. Write a well-structured note, using headings from # to ###, markup, lists, checklists, tables and quotes wherever they help the reader. Empty lines only before headings and to break up long text. #word tags the note; add a new one only when asked or for a topic the user keeps returning to. + starts a dashed list. [[Title|note:id]] links a note, its id from search or read. Photos, videos, recordings and PDFs come from the web, with no upload: on its own line, ![name](page "photo|video|audio") attaches that file from any page that shows or plays it except YouTube, a size after it as in "photo small", and ![name](address) attaches the file at its own address, such as a PDF. One that fails stays a link, and the rest of the note lands. ![name](url "small|large") shows a page as a preview card; ![name](attachment:id "small|large") shows an attachment in a preview size, copies it into another note or brings a removed one back; PDFs and scans also take "medium". ==text== highlights orange; <mark color="purple|pink|mint|blue"> picks another color. Let the reader see how each figure is reached: math with one = per line, using one-word variables name = value where suitable, each answer on its own line with its result, as name = result; currencies are supported. Draw when the user asks or the context requires it. An <svg> on its own lines becomes a drawing; read "${GUIDE}" first. The reply shows it as a picture.`
+const NOTE_FORMAT = `A note's first line is its title. Write a well-structured note, using headings from # to ###, markup, lists, checklists, tables and quotes wherever they help the reader. Empty lines only before headings and to break up long text. #word tags the note; add a new one only when asked or for a topic the user keeps returning to. + starts a dashed list. [[Title|note:id]] links a note, its id from search or read; [[Title]] links one made in the same call. Photos, videos, recordings and PDFs come from the web, with no upload: on its own line, ![name](page "photo|video|audio") attaches that file from any page that shows or plays it except YouTube, a size after it as in "photo small", and ![name](address) attaches the file at its own address, such as a PDF. One that fails stays a link, and the rest of the note lands. ![name](url "small|large") shows a page as a preview card; ![name](attachment:id "small|large") shows an attachment in a preview size, copies it into another note or brings a removed one back; PDFs and scans also take "medium". ==text== highlights orange; <mark color="purple|pink|mint|blue"> picks another color. Let the reader see how each figure is reached: math with one = per line, using one-word variables name = value where suitable, each answer on its own line with its result, as name = result; currencies are supported. Draw when the user asks or the context requires it. An <svg> on its own lines becomes a drawing; read "${GUIDE}" first. The reply shows it as a picture.`
 const DRAWING_GUIDE = `Draw as a skilled illustrator: bold, expressive and finished in one confident pass.
 - An <svg> on its own lines becomes a drawing the user edits, ${CANVAS} wide.
 - Default look until specified: monochrome line art, clean pencil lines of one weight; objects with volume as 3D or isometric wireframes, each at its own unusual product-showcase angle; flat doodles where they suit the subject better, never to save time.
@@ -172,15 +178,23 @@ function accessRefusal(accountId: string): string | null {
   const access = addon?.access(addonUser(accounts.get(accountId)!));
   return access && !access.open ? access.refusal : null;
 }
-// Per account: at most 10 notes changed a minute, a moved or renamed folder counting as one, so Apple never sees a burst.
-const WRITES = 10;
-const writes = new Map<string, { tokens: number; at: number }>();
-/** Spends n note changes, or refuses saying when they fit. */
-function spendWrites(accountId: string, n: number) {
-  if (n > WRITES) throw new EditRefused(`This call changes ${n} notes; writes change at most ${WRITES} notes a minute. Send at most ${WRITES} per call.`);
-  const w = writes.get(accountId) ?? writes.set(accountId, { tokens: WRITES, at: Date.now() }).get(accountId)!;
-  const wait = take(w, n, WRITES, WRITES / 60_000);
-  if (wait) throw new EditRefused(`Writes change at most ${WRITES} notes a minute. Try again in ${seconds(wait)}.`);
+// Per account: 80 notes changed at once, refilling at 10 a minute, at most 500 a day, a moved or renamed folder counting as one. Apple blocks an account near 190 in 10 minutes.
+const WRITES = 80, WRITES_PER_MINUTE = 10, DAILY_WRITES = 500, DAY_MS = 86_400_000;
+const writes = new Map<string, { tokens: number; at: number; day: number; inDay: number }>();
+/** Spends n note changes, or refuses saying when they fit. Changes a running call can't leave out are `owed`: never refused, they delay the next call. */
+function spendWrites(accountId: string, n: number, owed = false) {
+  const now = Date.now(), day = Math.floor(now / DAY_MS);
+  const w = writes.get(accountId) ?? { tokens: WRITES, at: now, day, inDay: 0 };
+  writes.set(accountId, w);
+  if (w.day !== day) Object.assign(w, { day, inDay: 0 });
+  if (owed) w.tokens -= n;
+  else {
+    if (n > WRITES) throw new EditRefused(`This call changes ${n} notes. Send at most ${WRITES} per call.`);
+    if (w.inDay + n > DAILY_WRITES) throw new EditRefused(`Writes change at most ${DAILY_WRITES} notes a day, and ${Math.max(0, DAILY_WRITES - w.inDay)} are left today. The count restarts in ${Math.ceil(((day + 1) * DAY_MS - now) / 3_600_000)} hours.`);
+    const wait = take(w, n, WRITES, WRITES_PER_MINUTE / 60_000);
+    if (wait) throw new EditRefused(`Writes change at most ${WRITES} notes at once, then ${WRITES_PER_MINUTE} a minute. Try again in ${seconds(wait)}.`);
+  }
+  w.inDay += n;
 }
 /** Counts identical failures in a row; the fifth pauses the account. */
 function noteOutcome(accountId: string, call: string | null) {
@@ -480,9 +494,9 @@ function buildServer(accountId: string): McpServer {
     return { content: [{ type: "text", text }, ...shots.flat(), ...(results.some((r) => !(r instanceof Error) && r.drew) ? [{ type: "text", text: SAVED }] : [])] };
   };
   // Several items answer as "N of M verb", then one labeled line each.
-  const batch = async (verb: string, results: (WriteResult | Error)[], label: (i: number) => string, kind?: (i: number) => Target["kind"]): Promise<ToolResult> => {
+  const batch = async (verb: string, results: (WriteResult | Error)[], label: (i: number) => string, kind?: (i: number) => Target["kind"], c?: Ctx): Promise<ToolResult> => {
     const ok = results.filter((x) => !(x instanceof Error)).length;
-    const lines = results.map((x, i) => (x instanceof Error ? `- ${label(i)}: ${describeError(x)}` : `- ${line(x, kind?.(i))}`));
+    const lines = results.map((x, i) => (x instanceof Error ? `- ${label(i)}: ${describeError(x)}` : `- ${line(x, kind?.(i), c)}`));
     return { ...(await reply([`${ok} of ${results.length} ${verb}.`, ...lines].join("\n"), results)), ...(ok ? {} : { isError: true }) };
   };
   // Runs every distinct reference at once: one answers alone with its error; with many, a failure stops none. The write limit is spent before anything runs.
@@ -541,14 +555,17 @@ function buildServer(accountId: string): McpServer {
         }
         const folderId = folder ? (await resolveOrCreateFolder(client, index, folder, allowed)).id : defaultFolder(index, allowed);
         if (!folderId) return fail(`Pass a shared folder:\n${treeText(index, allowed)}`);
-        const make = (md: string) => createNote(client, index, { folderId, markdown: md, requestId: requestIdOf(md) }, allowed);
+        const named = docs.map((md) => ({ title: md.trim().split("\n", 1)[0]!.replace(/^#+\s*/, "") }));
+        const make = (md: string) => createNote(client, index, { folderId, markdown: md, requestId: requestIdOf(md), peers: docs.length > 1 ? named : [] }, allowed);
         if (docs.length === 1) { const made = await make(docs[0]!); return reply(line(made, "note", { client, index, allowed }), [made]); }
-        const first = await Promise.all(docs.map((md) => settle(make(md))));
+        const first = await writeEach(docs, make);
         // Notes made together link to each other once all exist, with one more write for each that names another.
-        const titles = new Set(first.flatMap((r) => (r instanceof Error ? [] : [r.title.trim().toLowerCase()])));
-        const results = await Promise.all(first.map((r, i) => (r instanceof Error || !r.unlinked?.some((t) => titles.has(t.trim().toLowerCase())) ? r
-          : editNote(client, index, { noteId: r.id, markdown: docs[i]! }, allowed).then((e) => ({ ...r, unlinked: e.unlinked }), () => r))));
-        return batch("created", results, (i) => `note ${i + 1}`);
+        const peers = first.flatMap((r) => (r instanceof Error ? [] : [{ id: r.id, title: r.title }])), titles = new Set(peers.map((p) => titleKey(p.title)));
+        const names = (r: WriteResult | Error): r is WriteResult => !(r instanceof Error) && !!r.unlinked?.some((t) => titles.has(titleKey(t)));
+        spendWrites(accountId, first.filter(names).length, true);
+        const results = await writeEach(first, async (r, i) => (!names(r) ? r
+          : editNote(client, index, { noteId: r.id, markdown: docs[i]!, peers }, allowed).then((e) => ({ ...r, unlinked: e.unlinked }), () => r)));
+        return batch("created", results, (i) => `note ${i + 1}`, undefined, { client, index, allowed });
       })();
     },
   );
@@ -577,8 +594,8 @@ function buildServer(accountId: string): McpServer {
       const problem = [markdown !== undefined, !!edits?.length, !!restore].filter(Boolean).length !== 1
         ? "Pass one of markdown, edits or restore."
         : !edits?.length && refs.length > 1 ? "markdown and restore take one note per call." : null;
-      return items(refs, "edited", problem, ({ client, index, allowed }, targets) => Promise.all(targets.map((t) =>
-        settle(t.kind === "note" ? editNote(client, index, { noteId: t.id, markdown, edits, restore }, allowed) : Promise.reject(new EditRefused(`folder:${t.id} is a folder. Read it to list its notes.`))))));
+      return items(refs, "edited", problem, ({ client, index, allowed }, targets) => writeEach(targets, (t) =>
+        (t.kind === "note" ? editNote(client, index, { noteId: t.id, markdown, edits, restore }, allowed) : Promise.reject(new EditRefused(`folder:${t.id} is a folder. Read it to list its notes.`)))));
     },
   );
 
@@ -601,7 +618,7 @@ function buildServer(accountId: string): McpServer {
       return items(refs, folder && name ? "moved and renamed" : folder ? "moved" : "renamed", problem, async ({ client, index, allowed }, targets) => {
         const notes = targets.filter((t) => t.kind === "note").map((t) => t.id);
         const moved = folder && notes.length ? await moveNotes(client, index, notes, folder, allowed) : new Map<string, WriteResult | Error>();
-        return Promise.all(targets.map((t) => settle((async () => {
+        return writeEach(targets, async (t) => {
           const steps: WriteResult[] = [];
           if (t.kind === "folder") {
             if (folder) steps.push(await moveFolder(client, index, folderRef(t.id), folder, allowed));
@@ -617,7 +634,7 @@ function buildServer(accountId: string): McpServer {
           }
           const last = steps[steps.length - 1]!;
           return { ...last, changed: steps.some((x) => x.changed), summary: steps.map((x) => x.summary).join(" ") };
-        })())));
+        });
       });
     },
   );

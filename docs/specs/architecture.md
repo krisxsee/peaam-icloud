@@ -55,6 +55,7 @@ One path for every change. Create edits an empty note.
 - Every tool checks the folder against what is shared.
 - Unchanged content stays byte for byte.
 - A write is one atomic batch and lands once.
+- A call writing many notes saves 6 at a time.
 - Quick Notes and Recently Deleted are never renamed, moved, deleted or emptied.
 - Forms and sign-in steps accept this site's pages only.
 ## When things fail

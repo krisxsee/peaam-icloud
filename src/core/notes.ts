@@ -43,9 +43,11 @@ type ReadNote = {
   editable: boolean; reason?: string; attachments: AttachmentInfo[]; files: Map<string, CloudKitRecord>;
 };
 export type WriteResult = { id: string; changed: boolean; summary: string; title: string; pictures?: Uint8Array[]; drew?: boolean; /** The version this edit made, and the one before it. */ at?: number; before?: number; /** [[Titles]] that name no shared note and stay plain text. */ unlinked?: string[] };
+/** A note made in the same call. A [[Title]] means it before any older note of that name, and waits as text until it has an id. */
+type Peer = { title: string; id?: string };
 /** The whole note as it should read, edits on it, a time to bring it back to, or a new title. */
-type EditInput = { noteId: string; markdown?: string; edits?: Edit[]; restore?: string; title?: string };
-type CreateInput = { folderId: string; markdown: string; requestId: string };
+type EditInput = { noteId: string; markdown?: string; edits?: Edit[]; restore?: string; title?: string; peers?: Peer[] };
+type CreateInput = { folderId: string; markdown: string; requestId: string; peers?: Peer[] };
 
 type Decoded = {
   record: CloudKitRecord;
@@ -480,7 +482,7 @@ function slotsByParagraph(paragraphs: readonly FormatParagraph[]): number[][] {
 }
 
 // `self` is the note being written: [[its own title]] links to it, even during create.
-function draftContext(client: AppleClient, index: AccountIndex, allowed: Set<string>, d?: Decoded, self?: { id: string; title: string }): DraftContext {
+function draftContext(client: AppleClient, index: AccountIndex, allowed: Set<string>, d?: Decoded, self?: { id: string; title: string }, peers: Peer[] = []): DraftContext {
   const bySlot = d ? slotsByParagraph(d.classified.format ?? []) : [];
   const unlinked = new Set<string>();
   const cardsByUrl = new Map<string, number[]>();
@@ -499,11 +501,13 @@ function draftContext(client: AppleClient, index: AccountIndex, allowed: Set<str
     slotsOf: (para) => bySlot[para] ?? [],
     cardsByUrl,
     claimed: new Set(),
-    // A title resolves among the shared notes; a repeated title needs [[Title|note:<id>]].
+    // A title means a note made in the same call, else a shared one; a title several shared notes have needs [[Title|note:<id>]].
     link: async (raw) => {
       const title = linkTitle(raw), id = linkPin(raw);
-      let target: NoteMeta | undefined;
+      const near = id ? [] : peers.filter((p) => p.id !== self?.id && titleKey(p.title) === titleKey(title));
+      let target: { id: string; title: string } | undefined;
       if (id) target = visible(noteById(index, id));
+      else if (near.length) target = near.find((p): p is Required<Peer> => !!p.id);
       else {
         const build = () => {
           byTitle = new Map();
@@ -519,7 +523,7 @@ function draftContext(client: AppleClient, index: AccountIndex, allowed: Set<str
         if (hits.length !== 1 && !synced) { synced = true; await refreshIndex(client); hits = build().get(titleKey(title)) ?? []; }
         if (hits.length > 1) throw new EditRefused(`${hits.length} shared notes are titled "${title}". Pick one: ${hits.map((n) => `[[${title}|note:${n.id}]] (${folderPath(index, n.folderId)}, ${new Date(n.modified).toISOString().replace("T", " ").slice(0, 16)})`).join(", ")}.`);
         target = hits[0];
-        if (!target && self && titleKey(title) === titleKey(self.title)) target = { id: self.id, title: self.title } as NoteMeta;
+        if (!target && self && titleKey(title) === titleKey(self.title)) target = self;
       }
       const owner = target && await accountOwner(client, index);
       if (target && owner) return { id: target.id, title: target.title || title, owner };
@@ -1182,7 +1186,7 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   if (merged.markdown === d.layout.markdown) return unchanged(clashes ? clashes.trim() : undefined);
 
   // The whole note is drafted: every unchanged paragraph goes back as Apple stored it.
-  const ctx = draftContext(client, index, allowed, d, { id: noteId, title: d.classified.titleLine });
+  const ctx = draftContext(client, index, allowed, d, { id: noteId, title: d.classified.titleLine }, input.peers);
   const target = merged.markdown && normalize(merged.markdown, new Set(now.map((l) => l.text)));
   const drafts = await draft(now, target ? target.split("\n") : [], ctx);
   if (!drafts.length) throw new EditRefused("The note would be empty. Keep at least its title, or delete the note instead.");
@@ -1250,7 +1254,7 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
 
   // A new note is an edit of an empty one: every line is new.
   const markdown = normalize(titleFirst("", fromMarkdown(input.markdown)));
-  const ctx = draftContext(client, index, allowed, undefined, { id: recordName, title: markdown.split("\n")[0]!.replace(/^#+\s*/, "") });
+  const ctx = draftContext(client, index, allowed, undefined, { id: recordName, title: markdown.split("\n")[0]!.replace(/^#+\s*/, "") }, input.peers);
   const drafts = await draft([], markdown.split("\n"), ctx);
   const replica = replicaId();
   const plan = await planWrite(client, index, allowed, recordName, drafts, replica, ctx);

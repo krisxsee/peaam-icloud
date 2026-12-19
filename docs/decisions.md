@@ -10,6 +10,7 @@ The choice, then why.
 - Deploys only from GitHub: the open code is the running code.
 - Wrong passwords pause sign-in, briefly, then for a day: guessing stays slow, a typo costs little.
 - Calls and changed notes are limited per account: a looping agent can't flood Apple or rewrite thousands of notes.
+- 80 notes at once, then 10 a minute: Apple blocked an account for 17 minutes after 186 changes in 10, and this stays at 180.
 - Only the connect page is limited per address: AI clients share servers, so a limit there would lock out everyone behind them.
 - Each account has its own key, opened by what the user holds: a stolen disk opens nothing.
 - A new Apple password starts the account fresh: the old key can't be opened.
@@ -22,6 +23,7 @@ The choice, then why.
 - Merge first, then parse the whole note: parsed in pieces, tables turn into text.
 - Read markdown line by line: in standard markdown one stray line changes its neighbors.
 - Match attachments by identity: repeated text lands in the wrong place.
+- A `[[Title]]` means a note made in the same call before an older one of that name: a new wiki links to itself.
 - Files move by reference: bytes skip the agent.
 - Files attach from the web only, for now: Claude doesn't yet pass chat files to custom connectors. ChatGPT does, so it can come first.
 - A file that can't be fetched stays a link and is named: a silent link reads as success.
