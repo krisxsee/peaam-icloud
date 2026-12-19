@@ -219,8 +219,8 @@ function refusalKind(reply: string): string {
   for (const [start, kind] of [["Nothing was changed: a safety check", "service fault"], ["Something went wrong on the service", "service error"], ["Apple did not answer", "apple timeout"], ["Sign in", "signed out"], ["Still reading", "still syncing"]] as const) if (reply.startsWith(start)) return kind;
   return "input refused";
 }
-// Per account, at most 3 reports a day.
-const REPORTS = 3;
+// Per account, at most 50 reports a day.
+const REPORTS = 50;
 const reports = new Map<string, number[]>();
 
 function buildServer(accountId: string): McpServer {

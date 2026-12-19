@@ -68,7 +68,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 Only when the host files reports.
 - Sends Peaam's team a bug, feedback or idea in the user's words, with the support code, the time and the account's last 20 calls: tool, time, result kind and note ids. Never titles, note text, paths or emails.
 - The AI offers it when calls keep failing or the user is unhappy, says in one line what goes in, and sends only after the user says yes.
-- At most 3 reports per account a day.
+- At most 50 reports per account a day.
 - Service faults end by pointing the AI to it.
 ## Markdown
 A note is one markdown document, and each line break is a paragraph. Beyond standard markdown:
