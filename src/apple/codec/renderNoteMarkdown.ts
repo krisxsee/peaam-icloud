@@ -1,6 +1,6 @@
 /** Renders the formatting model as markdown, one line per note paragraph, each readable by itself. remark-stringify handles inline notation and escaping. */
 
-import type { Heading, Paragraph, PhrasingContent } from "mdast";
+import type { Heading, Paragraph, PhrasingContent, Root } from "mdast";
 import remarkStringify, { type Options } from "remark-stringify";
 import {
   effectiveStart,
@@ -43,11 +43,12 @@ const hide = (text: string) => text.replace(/[*_~[\]#=\-&.@:]/g, (c) => String.f
 const show = (text: string) => text.replace(/[\ufdd0-\ufddb]/g, (c) => SYMBOLS[c.charCodeAt(0) - 0xfdd0]!);
 const text: NonNullable<NonNullable<Options["handlers"]>["text"]> = (node, _, state, info) => {
   const hidden = `${info.before}${node.value}${info.after}`.replace(INERT, hide);
-  return show(state.safe(hidden.slice(info.before.length, hidden.length - info.after.length), info));
+  return state.safe(hidden.slice(info.before.length, hidden.length - info.after.length), info);
 };
 
-/** The one writer: symbols that mean nothing where they stand go out as they are. */
-export const writer = markdown().use(remarkStringify, { bullet: "*", handlers: { text } }).freeze();
+const writer = markdown().use(remarkStringify, { bullet: "*", handlers: { text } }).freeze();
+/** Writes one block: symbols that mean nothing where they stand go out as they are. */
+export const write = (block: Root["children"][number]): string => show(writer.stringify({ type: "root", children: [block] }).replace(/\n$/, ""));
 
 const HEADING_DEPTHS: Partial<Record<ParagraphKind, 1 | 2 | 3>> = {
   title: 1,
@@ -78,10 +79,10 @@ function renderLines(paragraphs: readonly FormatParagraph[], tagged: readonly bo
     const { kind, indent, blockQuoteLevel } = paragraph;
     const push = (line: string) => lines.push(line ? "> ".repeat(blockQuoteLevel) + line : ">".repeat(blockQuoteLevel));
     const inline = (node: Paragraph | Heading) => {
-      const write = (tags: boolean) => writer.stringify({ type: "root", children: [{ ...node, children: phrasing(paragraph.text, normalizeSpans(paragraph, tags), tags) }] }).replace(/\n$/, "");
-      const line = write(tagged[i] ?? false);
+      const styled = (tags: boolean) => write({ ...node, children: phrasing(paragraph.text, normalizeSpans(paragraph, tags), tags) });
+      const line = styled(tagged[i] ?? false);
       // Symbols that work only with a neighbouring letter written as a code (`&#x65;`) become tags too.
-      return SPELLED.test(line) ? write(true) : line;
+      return SPELLED.test(line) ? styled(true) : line;
     };
     if (blockQuoteLevel !== paragraphs[i - 1]?.blockQuoteLevel) lists.close();
 
@@ -184,7 +185,7 @@ function leafPhrasing(pieces: readonly StyledText[], tagged: boolean): PhrasingC
 }
 
 /**
- * Wraps pieces in inline constructs, the style with the fewest groups outermost, so delimiters never pile up
+ * Wraps pieces in inline constructs, the style with the fewest groups outermost and of those the longest, so delimiters never pile up
  * (`***word** rest*`, never `***word****rest*`). Underline and highlight go out as raw `<u>` and `<mark>` pairs.
  */
 function buildPhrasing(
@@ -194,9 +195,10 @@ function buildPhrasing(
 ): PhrasingContent[] {
   let dimension: InlineDimension | undefined;
   let fewestGroups = Number.POSITIVE_INFINITY;
+  let longest = 0;
   for (const candidate of dimensions) {
     let groups = 0;
-    let anyStyled = false;
+    let styled = 0;
     let previous: string | boolean | undefined;
     for (const piece of pieces) {
       const value = dimensionValue(piece.span, candidate);
@@ -205,11 +207,12 @@ function buildPhrasing(
         previous = value;
       }
       if (value !== false && value !== "") {
-        anyStyled = true;
+        styled += piece.text.length;
       }
     }
-    if (anyStyled && groups < fewestGroups) {
+    if (styled && (groups < fewestGroups || (groups === fewestGroups && styled > longest))) {
       dimension = candidate;
+      longest = styled;
       fewestGroups = groups;
     }
   }
@@ -229,7 +232,7 @@ function buildPhrasing(
     if (value === false || value === "") {
       out.push(...inner);
     } else if (dimension === "link") {
-      out.push({ type: "link", url: value as string, children: inner });
+      out.push({ type: "link", url: (value as string).replace(/&(?!#?\w+;)/g, hide), children: inner });
     } else if (tagged && dimension !== "highlight") {
       const tag = STYLE_TAGS[dimension];
       out.push({ type: "html", value: `<${tag}>` }, ...inner, { type: "html", value: `</${tag}>` });

@@ -7,7 +7,7 @@ import { page } from "./web/pages";
 
 /** What a host adds to its own copy: a module outside this repo, at `addon.js` beside the database. */
 export type Addon = {
-  /** Answers a public address before the product does, or leaves it with null. */
+  /** Sees every request before the product does: answers it, or leaves it with null. */
   visit(req: Request): Promise<Response | null>;
   /** Answers a signed-in user's address the product doesn't know. */
   handle(req: Request, user: AddonUser): Promise<Response>;

@@ -112,6 +112,12 @@ CREATE TABLE IF NOT EXISTS calls (
 );
 CREATE INDEX IF NOT EXISTS calls_at ON calls (at);
 `);
+// The shape of each note's text; an older one is fetched again, while versions and everything else stay.
+const TEXT_SCHEMA = "2";
+if (metaGet("text_schema") !== TEXT_SCHEMA) {
+  db.exec("UPDATE idx_notes SET text = NULL, text_tag = NULL");
+  metaPut("text_schema", TEXT_SCHEMA);
+}
 
 export type AppleState = {
   jar: Record<string, string>;
@@ -339,8 +345,8 @@ export const noteIndex = {
     return db.query<{ note_id: string; text: Uint8Array | null; text_tag: string | null; folder_id: string; modified: number; created: number; tag: string | null }, [string]>(
       "SELECT note_id, text, text_tag, folder_id, modified, created, tag FROM idx_notes WHERE account_id = ?",
     ).all(accountId).map((r) => {
-      const [title, snippet, body, types] = r.text ? (JSON.parse(openFor(accountId, r.text)) as [string, string, string, string[]?]) : ["", "", ""];
-      return { id: r.note_id, title, snippet, body, types, folderId: r.folder_id, modified: r.modified, created: r.created, tag: r.tag ?? undefined, textTag: r.text_tag ?? undefined };
+      const [title, snippet, body, embeds] = r.text ? (JSON.parse(openFor(accountId, r.text)) as [string, string, string, NoteMeta["embeds"]]) : ["", "", ""];
+      return { id: r.note_id, title, snippet, body, embeds, folderId: r.folder_id, modified: r.modified, created: r.created, tag: r.tag ?? undefined, textTag: r.text_tag ?? undefined };
     });
   },
   syncState(accountId: string): { token: string; complete: boolean } | null {
@@ -358,7 +364,7 @@ export const noteIndex = {
   },
   upsertNote(accountId: string, n: NoteMeta) {
     db.run("INSERT OR REPLACE INTO idx_notes (account_id, note_id, text, text_tag, folder_id, modified, created, tag) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      [accountId, n.id, n.textTag === undefined ? null : sealFor(accountId, JSON.stringify([n.title, n.snippet, n.body, n.types ?? []])), n.textTag ?? null, n.folderId, n.modified, n.created, n.tag ?? null]);
+      [accountId, n.id, n.textTag === undefined ? null : sealFor(accountId, JSON.stringify([n.title, n.snippet, n.body, n.embeds ?? []])), n.textTag ?? null, n.folderId, n.modified, n.created, n.tag ?? null]);
   },
   deleteNote(accountId: string, noteId: string) {
     db.run("DELETE FROM idx_notes WHERE account_id = ? AND note_id = ?", [accountId, noteId]);

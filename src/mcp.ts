@@ -12,7 +12,7 @@ import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit"
 import { CANVAS } from "./core/drawing";
 import { changed, descendants, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, type AccountIndex } from "./core/index";
 import { dateOf as date, findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote } from "./core/search";
-import { Conflict, createNote, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteVersion, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, readFiles, readNote } from "./core/notes";
+import { brief, Conflict, createNote, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteVersion, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, readFiles, readNote } from "./core/notes";
 import { MODEL_IMAGE_BYTES, OVERLAP, previewImages } from "./core/preview";
 import { allowedFolders, defaultFolder, folderTree, type FolderNode } from "./core/scope";
 import { accounts, calls, kept } from "./store";
@@ -56,13 +56,13 @@ function parseRef(reference: string, index: AccountIndex, allowed: Set<string>):
   if (hits.length > 1) throw new EditRefused(`${hits.length} shared notes are titled "${text}": ${hits.map((n) => `${noteRef(n.id)} in ${folderPath(index, n.folderId)}, ${date(n.modified)}`).join("; ")}. Pass one of these references.`);
   const folder = findFolder(index, allowed, text.replace(/^folder:\s*/, ""));
   if (folder) return { kind: "folder", id: folder };
-  throw new NotFound(`No shared note or folder is called "${text}". Search for it, then use the note:<id> it returns.`);
+  throw new NotFound(`No shared note or folder is called "${text}". For a note, search by its words. For a new folder, create with it as the folder makes it.`);
 }
 
-// The section under a heading, with its parent headings, up to the next heading of its level; the whole note when the cursor names none.
-function section(body: string, cursor?: string): string {
-  const want = cursor?.replace(/^#+/, "").trim().toLowerCase();
-  if (!want || Number(want)) return body;
+// The section under a heading, with its parent headings, up to the next heading of its level; the whole note when no heading fits.
+function sectionOf(body: string, heading?: string): string {
+  const want = heading?.replace(/^#+/, "").trim().toLowerCase();
+  if (!want) return body;
   const headings = [...body.matchAll(/^(#{1,3}) (.*)$/gm)], at = headings.findIndex((h) => h[2]!.toLowerCase().includes(want));
   if (at < 0) return body;
   const above: string[] = [];
@@ -121,7 +121,7 @@ const NOTE_PART = 40_000;
 // A note's versions as a list to go back through.
 function historyText(ref: string, list: Awaited<ReturnType<typeof noteVersions>>): string {
   if (!list.length) return `${ref} has no versions: nothing changed it through this service in the last 7 days.`;
-  const some = (mark: string, lines: string[]) => [...lines.slice(0, 12).map((l) => `  ${mark} ${l.length > 100 ? `${l.slice(0, 100)}…` : l}`), ...(lines.length > 12 ? [`  ${mark} ${lines.length - 12} more lines`] : [])];
+  const some = (mark: string, lines: string[]) => [...lines.slice(0, 12).map((l) => `  ${mark} ${brief(l)}`), ...(lines.length > 12 ? [`  ${mark} ${lines.length - 12} more lines`] : [])];
   return [`${ref}, versions newest first, each with what it changed from the one below it. To go back to before a change, pass edit restore and the time of the version below it; later changes leave and stay here as versions. history with a time returns that version whole. When several fit the request, ask the user which, by when it was and what changed.`,
     ...list.flatMap((v, i) => [`${isoTime(v.at)}, ${ago(v.at)}, ${v.made}${i === list.length - 1 ? ", oldest kept" : ""}:`, ...some("-", v.removed), ...some("+", v.added)])].join("\n");
 }
@@ -133,7 +133,7 @@ function ago(at: number): string {
 const PDF_PICTURES = 10;
 // The drawing guide, read on request, so sessions that never draw spend no tokens on it.
 const GUIDE = "guide:drawing";
-const NOTE_FORMAT = `A note's first line is its title. Write a well-structured note, using headings from # to ###, markup, lists, checklists, tables and quotes wherever they help the reader. Empty lines only before headings and to break up long text. #word tags the note; add a new one only when asked or for a topic the user keeps returning to. + starts a dashed list. [[Title|note:id]] links a note, its id from search or read; [[Title]] links one made in the same call. On its own line, ![name](url "photo") attaches the main photo of the web page at that url, so a page about the subject is enough; a size may follow, as in "photo small". ![name](address) attaches a file of any type from its own address, the one that downloads it. A dead address stays a link, and the rest of the note lands. ![name](url "small|large") shows a page as a preview card; ![name](attachment:id "small|large") shows an attachment in a preview size, copies it into another note or brings a removed one back; PDFs and scans also take "medium". ==text== highlights orange; <mark color="purple|pink|mint|blue"> picks another color. Let the reader see how each figure is reached: math with one = per line, using one-word variables name = value where suitable, each answer on its own line with its result, as name = result; currencies are supported. Draw when the user asks or the context requires it. An <svg> on its own lines becomes a drawing; read "${GUIDE}" first. The reply shows it as a picture.`
+const NOTE_FORMAT = `A note's first line is its title. Write a well-structured note, using headings from # to ###, markup, lists, checklists, tables and quotes wherever they help the reader. Empty lines only before headings and to break up long text. #word tags the note; add a new one only when asked or for a topic the user keeps returning to. + starts a dashed list. [[Title|note:id]] links a note, its id from search or read; [[Title]] links one made in the same call. On its own line, ![name](url "photo") attaches the main photo of the web page at that url, so a page about the subject is enough; a size may follow, as in "photo small". ![name](address) attaches a file of any type, up to 25 MB, from its own address, the one that downloads it; a smaller version saves faster. A dead address stays a link, and the rest of the note lands. ![name](url "small|large") shows a page as a preview card; ![name](attachment:id "small|large") shows an attachment in a preview size, copies it into another note or brings a removed one back; PDFs and scans also take "medium". ==text== highlights orange; <mark color="purple|pink|mint|blue"> picks another color. Let the reader see how each figure is reached: math with one = per line, using one-word variables name = value where suitable, each answer on its own line with its result, as name = result; currencies are supported. Draw when the user asks or the context requires it. An <svg> on its own lines becomes a drawing; read "${GUIDE}" first. The reply shows it as a picture.`
 const DRAWING_GUIDE = `Draw as a skilled illustrator: bold, expressive and finished in one confident pass.
 - An <svg> on its own lines becomes a drawing the user edits, ${CANVAS} wide.
 - Default look until specified: monochrome line art, clean pencil lines of one weight; objects with volume as 3D or isometric wireframes, each at its own unusual product-showcase angle; flat doodles where they suit the subject better, never to save time.
@@ -327,7 +327,7 @@ function buildServer(accountId: string): McpServer {
         }
         if (afterMs) candidates = candidates.filter((n) => n.modified >= afterMs);
         if (beforeMs) candidates = candidates.filter((n) => n.modified < beforeMs);
-        if (type) candidates = candidates.filter((n) => (n.types ?? []).some((t) => kindOf(t) === type));
+        if (type) candidates = candidates.filter((n) => n.embeds?.some((e) => kindOf(e.uti) === type));
         const notes = rank(candidates, index, query ?? "");
         const loading = textPending(index, scope);
         const start = cursor ? Number(cursor) || 0 : 0;
@@ -346,9 +346,9 @@ function buildServer(accountId: string): McpServer {
         }
         if (loading) lines.push("Some notes in the shared folders are still being fetched; results are partial. Search again in a moment.");
         lines.push(`${notes.length} note(s)${query ? ` matching "${query}"` : ""}${start ? `, from ${start + 1}` : ""}${page.length ? ". Excerpts only; read a note for the rest:" : "."}`);
-        for (const { note: n, excerpt } of page) {
+        for (const { note: n, excerpt, files } of page) {
           const opening = excerpt.replace(/[\ufffc\s]+/g, " ").trim();
-          lines.push(`- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${date(n.modified)}${opening ? ` · excerpt: ${opening}` : ""}`);
+          lines.push(`- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${date(n.modified)}${opening ? ` · excerpt: ${opening}` : ""}${files.length ? ` · matching files: ${files.join("; ")}` : ""}`);
         }
         if (next) lines.push(`More: pass cursor "${next}".`);
         return { content: [{ type: "text", text: lines.join("\n") }] };
@@ -364,14 +364,15 @@ function buildServer(accountId: string): McpServer {
       inputSchema: {
         reference: z.string().optional().describe("note:<id>, folder:<id>, a note title or a folder path."),
         references: manyRefs.optional().describe("Several notes in one call."),
-        cursor: z.string().optional().describe("The cursor from the previous part of a long note or page of a folder, or a heading to read its section alone."),
+        cursor: z.string().optional().describe("The cursor from the previous part of a long note or page of a folder."),
+        section: z.string().optional().describe("A heading, to read its part alone. For a question or change about one part of a note."),
         attachments: z.preprocess((v) => (v === false || v === "false" ? undefined : typeof v === "string" ? (v === "true" || v === "all" ? true : [v]) : v), z.union([z.literal(true), z.array(z.string())]).optional()).describe("true for every file, or file ids from a previous read. Returns file contents, not the markdown: a drawing comes as its picture."),
         svg: z.boolean().optional().describe("Drawings as svg code instead of pictures, all or those in attachments. Only to change a drawing or reuse its lines; to see one, its picture is enough."),
         history: z.preprocess((v) => (v === "true" ? true : v === false || v === "false" ? undefined : v), z.union([z.literal(true), z.string()]).optional()).describe("true for the note's versions from the last 7 days, with time and change; a version's time for that version whole."),
       },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
-    ({ reference, references, attachments, svg, history, cursor }) => {
+    ({ reference, references, section, attachments, svg, history, cursor }) => {
       const asked = [reference, ...(references ?? [])].filter((r): r is string => !!r), guides = asked.map((r) => (r.trim().toLowerCase() === GUIDE ? DRAWING_GUIDE : undefined));
       return asked.length && guides.every(Boolean) ? { content: [{ type: "text" as const, text: guides.join("\n\n") }] } : withAccount(async (ctx) => {
         const { client, index, allowed } = ctx;
@@ -450,7 +451,7 @@ function buildServer(accountId: string): McpServer {
           } else {
             // A long note comes in parts cut at a line break; the cursor reads on.
             const drawn = svg ? drawingsOf(note.markdown).filter((s) => !Array.isArray(attachments) || attachments.includes(svgId(s)!)) : [];
-            const body = svg ? drawn.join("\n\n") || "No drawing here reads as svg. Pass attachments to see its picture." : section(note.markdown, one ? cursor : undefined), start = one && cursor ? Number(cursor) || 0 : 0;
+            const body = svg ? drawn.join("\n\n") || "No drawing here reads as svg. Pass attachments to see its picture." : sectionOf(note.markdown, section), start = one && cursor ? Number(cursor) || 0 : 0;
             // The first note is cut to fit; a later one that doesn't fit whole waits for the next read.
             if (room < NOTE_PART && body.length > room) { content.pop(); left.push(`${note.title} (${noteRef(note.id)})`); continue; }
             const cut = start + NOTE_PART >= body.length ? body.length : Math.max(body.lastIndexOf("\n", start + NOTE_PART), start + 1);
@@ -574,7 +575,7 @@ function buildServer(accountId: string): McpServer {
     "edit",
     {
       title: "Edit notes",
-      description: `Change notes. markdown is the whole note as it should read. edits turn old text from read into new, in order; all changes every match; new alone goes at the end. Read once, then edit freely: edits apply to the note as it is now, and each reply shows what changed that you did not write. On lines changed on both sides the note keeps its text and the reply shows both. One call takes every change a request needs, and its reply gives the time that undoes it. To undo or go back, pass restore with a time: the whole note returns to exactly how it was then, files included, and every later change leaves, the user's too. The note as it is now stays a version, so restoring it redoes. Every version is in read's history. The times are for your calls; tell the user what changed and how long ago. "Go back to before X" is always a restore, later changes or not. Only when the user asks to keep later changes, read the version before X and edit that part back. To change a drawing, read it with svg, then edit that code.\n\n${NOTE_FORMAT}`,
+      description: `Change notes. markdown is the whole note as it should read. edits turn old text from read into new, in order; all changes every match; new alone goes at the end. Read once, then edit freely: edits apply to the note as it is now, and each reply shows what changed that you did not write, and after markdown the lines it took out. On lines changed on both sides the note keeps its text and the reply shows both. One call takes every change a request needs, and its reply gives the time that undoes it. To undo or go back, pass restore with a time: the whole note returns to exactly how it was then, files included, and every later change leaves, the user's too. The note as it is now stays a version, so restoring it redoes. Every version is in read's history. The times are for your calls; tell the user what changed and how long ago. "Go back to before X" is always a restore, later changes or not. Only when the user asks to keep later changes, read the version before X and edit that part back. To change a drawing, read it with svg, then edit that code.\n\n${NOTE_FORMAT}`,
       inputSchema: {
         reference: z.string().optional().describe("note:<id> or the note's title."),
         references,
@@ -698,6 +699,20 @@ function buildServer(accountId: string): McpServer {
 
 
 
+// A page's text, one line per printed line: a PDF can store a word in pieces, so pieces that stand side by side join.
+function pageText(page: mupdf.Page): string {
+  type Line = { text: string; bbox: { x: number; y: number; w: number; h: number } };
+  const blocks = JSON.parse(page.toStructuredText("preserve-whitespace").asJSON()).blocks as { lines?: Line[] }[];
+  let out = "", last: Line["bbox"] | undefined;
+  for (const { text, bbox: b } of blocks.flatMap((x) => x.lines ?? [])) {
+    if (!text.trim()) continue;
+    const level = last && Math.abs(b.y + b.h / 2 - last.y - last.h / 2) < Math.min(b.h, last.h) / 2, gap = level ? b.x - last!.x - last!.w : -Infinity;
+    out += (gap < -b.h / 2 ? "\n" : gap > b.h / 4 ? " " : "") + text;
+    last = b;
+  }
+  return out.replace(/[ \t]+/g, " ").replace(/ ?\n ?/g, "\n").trim();
+}
+
 // A file as the model takes it: pictures as images, PDFs as text, text as text, anything else by name.
 async function attachmentContent(att: { name: string; type: string; bytes: Uint8Array }): Promise<any[]> {
   const mime = mimeOf(att.type) ?? "application/octet-stream";
@@ -717,7 +732,7 @@ async function attachmentContent(att: { name: string; type: string; bytes: Uint8
     const parts: any[] = [{ type: "text", text: `${att.name} (${total} pages)` }];
     let room = NOTE_PART, pictures = PDF_PICTURES;
     for (let i = 0; i < total; i++) {
-      const page = doc.loadPage(i), t = page.toStructuredText("preserve-whitespace").asText().trim();
+      const page = doc.loadPage(i), t = pageText(page);
       if (t) { const cut = t.slice(0, room); room -= cut.length; parts.push({ type: "text", text: `Page ${i + 1}\n${cut}` }); }
       else if (pictures-- > 0) {
         const [x0, , x1] = page.getBounds(), zoom = 1400 / (x1 - x0);

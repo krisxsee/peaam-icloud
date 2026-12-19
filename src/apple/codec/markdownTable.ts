@@ -8,7 +8,7 @@ import type { PhrasingContent, Root, Table, TableCell, TableRow } from "mdast";
 import type { FormattedCell } from "./decodeTableRecord.js";
 import { inlineStylesEqual, PLAIN_STYLE, pushSpan, type InlineSpan } from "./noteFormat.js";
 import { flattenInline, lineFromPieces, markdown as dialect } from "./parseNoteMarkdown.js";
-import { phrasing, readsAlike, writer } from "./renderNoteMarkdown.js";
+import { phrasing, readsAlike, write } from "./renderNoteMarkdown.js";
 
 interface MarkdownTableBlock {
   /** Line index (0-based) of the block's header row. */
@@ -41,7 +41,7 @@ function stringifyGrid(grid: readonly FormattedCell[][], tagged: boolean): strin
       }),
     ),
   };
-  return writer.stringify({ type: "root", children: [table] }).replace(/\n$/, "");
+  return write(table);
 }
 
 function cellChildren(cell: FormattedCell, tagged: boolean): PhrasingContent[] {

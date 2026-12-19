@@ -79,7 +79,7 @@ Journey 1 messages, and what passes beyond the requirements.
 - It reads in light and dark mode.
 - A color change takes one call.
 - An edit lands in the same spot on every device and keeps a person's strokes and text.
-- The reply names what is drawn, never how.
+- The reply names only what is drawn.
 ## Journey 2
 One fresh Sonnet session per line, in parallel, starting "In my Test notes,". After a change, the groups it touches; before a deploy, all.
 ### Writing

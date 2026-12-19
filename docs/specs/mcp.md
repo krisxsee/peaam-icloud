@@ -11,7 +11,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - Each tool states what it does and its defaults, once.
 - Inputs take the forms models send: one item or a list, a title or path as reference.
 - References: `note:<id>`, `folder:<id>`, a note title, a folder path or its end.
-- When a title fits several notes, the reply lists them to choose from.
+- When a title fits several notes, the reply lists them to choose from. When a name fits nothing, the reply says create makes that folder.
 - Many items answer one by one. Edits to one note land as one write.
 - A refusal names the fix.
 - Every tool sets `readOnlyHint` and `destructiveHint`, with `openWorldHint` false but for report_problem. search and read only read. edit and delete are destructive.
@@ -26,17 +26,18 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 ## Tools
 ### search
 `{query?, folder?, after?, before?, type?, related?, cursor?}`
-- 25 notes per page, best first, each with a marked excerpt.
+- 25 notes per page, best first, each with an excerpt and up to 3 files that match, by kind, name and the words found in them.
 - `type`: image, drawing, scan, pdf, audio, video, link, file.
 - `related` lists notes that share words and tags with one note.
 - With nothing passed: folders, tags and newest notes.
 ### read
-`{reference | references, attachments?, svg?, history?, cursor?}`
+`{reference | references, section?, attachments?, svg?, history?, cursor?}`
 - A note as markdown, files in place with name and id.
-- `attachments` returns file contents: pictures as images, PDFs as text, scanned pages as pictures.
+- `section` with a heading returns that part alone, under its parent headings.
+- `attachments` returns file contents: pictures as images, PDFs as text with words whole and no empty lines, scanned pages as pictures.
 - `svg` returns drawings as code.
 - `history: true` lists the note's versions, with time and change. `history` with a time returns that version whole.
-- A long note comes in parts of about 40,000 characters, each with the cursor for the next. A heading as the cursor reads its section.
+- A long note comes in parts of about 40,000 characters, each with the cursor for the next.
 - Several notes share one part. Those that don't fit are named to read next.
 - A folder lists its notes, 100 per page.
 - `guide:drawing` returns the drawing guide, with no sign-in.
@@ -52,11 +53,12 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - `markdown` is the whole note.
 - `edits` are `{old, new}` pairs, applied in order to the note as it is now. `all` changes every match, `new` alone appends.
 - Every reply gives the edit's time and the time that undoes it.
-- `restore` with a time returns the whole note to how it was then, files included. The reply lists the lines taken out and the lines back.
+- `restore` with a time returns the whole note to how it was then, files included. The reply lists the lines taken out and the lines back, up to 20 of each, cut to 100 characters.
 - Going back makes a version too, so the one left can come back.
 - A note keeps every version for a day, then the last of each hour and the oldest, for 7 days.
 - A resent edit that already landed answers so and changes nothing.
-- The reply lists files attached with their ids, lines others changed and lines that differ from those sent.
+- The reply counts the lines changed and lists files attached with their ids, lines others changed and lines that differ from those sent.
+- After `markdown` it also lists the lines taken out, up to 20, cut to 100 characters.
 ### move
 `{reference | references, folder?, name?}`
 - Moves notes and folders, and brings back a deleted note.
@@ -66,7 +68,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - To Recently Deleted for 30 days, a folder with its notes. A folder holding an unshared one stays.
 ### report_problem
 Only when the host files reports.
-- Sends Peaam's team a bug, feedback or idea in the user's words, with the support code, the time and the account's last 20 calls: tool, time, result kind and note ids. Never titles, note text, paths or emails.
+- Sends Peaam's team a bug, feedback or idea in the user's words, with the support code, the time and the account's last 20 calls: tool, time, result kind and note ids. Titles, note text, paths and emails stay out.
 - The AI offers it when calls keep failing or the user is unhappy, says in one line what goes in, and sends only after the user says yes.
 - At most 50 reports per account a day.
 - Service faults end by pointing the AI to it.

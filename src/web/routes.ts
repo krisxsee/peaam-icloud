@@ -8,7 +8,7 @@ import { BASE_URL, WEB_COOKIE, WEB_COOKIE_OPTIONS } from "../config";
 import { allowBridge, connectedApp, foreign, issueCode, resolveClient } from "../oauth";
 import { addon, addonUser } from "../addon";
 import { accounts, grants, kept, oauth, webSessions, type Account, type Grant } from "../store";
-import { connectPage, consentPage, expiredPage, foldersPage, settingsPage, signInPage, termsPage } from "./pages";
+import { connectPage, consentPage, expiredPage, foldersPage, settingsPage, signInPage, termsPage, webAccessPage } from "./pages";
 
 type Env = { Variables: { account: Account } };
 
@@ -19,8 +19,6 @@ webRoutes.use("*", async (c, next) => {
   await next();
   c.header("Cache-Control", "no-store");
 });
-
-webRoutes.use("*", async (c, next) => (await addon?.visit(c.req.raw)) ?? next());
 
 // Behind the tunnel the request URL is plain http, so the public origin is checked too.
 export const sameOrigin = (c: { req: { header: (n: string) => string | undefined; url: string } }): boolean => {
@@ -70,7 +68,7 @@ webRoutes.get("/oauth/authorize", async (c) => {
     const { index, tree } = await loadTree(account.id);
     return c.html(consentPage({ index, client, redirect, query: q, tree, grants: grants.list(account.id), revoked: !!kept.get(account.id, "revoked"), building: !index.ready }));
   } catch (e) {
-    if (e instanceof ReconnectError) return c.redirect(e.reason === "terms" ? `/settings?next=${encodeURIComponent(here)}` : `/?next=${encodeURIComponent(here)}`);
+    if (e instanceof ReconnectError) return c.redirect(e.reason === "terms" || e.reason === "web" ? `/settings?next=${encodeURIComponent(here)}` : `/?next=${encodeURIComponent(here)}`);
     throw e;
   }
 });
@@ -206,6 +204,7 @@ webRoutes.get("/settings", async (c) => {
   }
   const next = safeNext(c.req.query("next"));
   if (needs === "terms") return c.html(termsPage(next));
+  if (needs === "web") return c.html(webAccessPage(next));
   const index = loadIndex(account.id);
   // Apple answers nothing now, so the page shows the stored folders.
   if (needs) {
@@ -238,13 +237,13 @@ webRoutes.post("/terms/check", async (c) => {
   return c.json({ outcome });
 });
 
-// The full Advanced Data Protection handshake, device prompt included, up to 40 s. Then the folder walk restarts.
+// Checks web access, then the full Advanced Data Protection handshake, device prompt included, up to 40 s. Then the folder walk restarts.
 webRoutes.post("/pcs", async (c) => {
   const account = c.get("account");
   try {
     const client = await AppleClient.load(account.id);
     const outcome = await client.obtainPcs(true);
-    if (outcome !== "ok") return c.json({ outcome });
+    if (outcome !== "ok") return c.json({ outcome: outcome === "web-access-off" ? "web" : outcome });
     resumeIndex(client);
     return c.json({ outcome: "ok" });
   } catch (e) {

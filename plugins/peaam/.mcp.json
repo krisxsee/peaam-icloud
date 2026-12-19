@@ -2,7 +2,7 @@
   "mcpServers": {
     "peaam": {
       "type": "http",
-      "url": "https://peaam.fly.dev/mcp"
+      "url": "https://peaam.com/mcp"
     }
   }
 }

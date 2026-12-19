@@ -17,11 +17,13 @@ Cowork with Apple Notes. Think together with Claude, ChatGPT or any other favori
 - **Draw together.** Draws hand-drawn diagrams and doodles right in your note, and adds to your sketches.
 - **Sketch and back.** Reads your handwriting and sketches, and turns them into notes, lists, plans or whatever comes next.
 ## Connect
-Beta address: `https://peaam.fly.dev/mcp`
+Beta address: `https://peaam.com/mcp`
 - **Claude** (any plan, Free allows one connector): on the web, Customize > Connectors > Add > Add custom connector. Then use it on any device.
 - **ChatGPT** (web): [Plugins](https://chatgpt.com/plugins) > + > Add custom MCP server. Editing needs Business, Enterprise or Edu.
 
 Sign in with your Apple ID, pick folders, ask.
+
+Needs iCloud data access on the web. It's on unless you turned it off or turned on Advanced Data Protection: iPhone Settings > your name > iCloud > iCloud.com > Allow Data Access (Access iCloud Data on the Web before iOS 26.4).
 ## Trust
 Your notes stay in Apple. We keep only what's needed to connect. Don't want to trust us? [Run your own copy](#self-host).
 - Your Apple password stays in your browser: sign-in uses a zero-knowledge proof (SRP).
@@ -64,6 +66,6 @@ bun run dev
 
 Claude and ChatGPT need a public HTTPS address: point a [cloudflared](https://github.com/cloudflare/cloudflared) tunnel at port 3000 and set it as `BASE_URL` in `.env.local`. Check types with `bun run typecheck`.
 ## Docs
-[Requirements](docs/requirements.md), [decisions](docs/decisions.md), [architecture](docs/specs/architecture.md), [MCP](docs/specs/mcp.md), [Apple](docs/specs/apple.md), [acceptance](docs/specs/acceptance.md).
+[Changelog](CHANGELOG.md), [requirements](docs/requirements.md), [decisions](docs/decisions.md), [architecture](docs/specs/architecture.md), [MCP](docs/specs/mcp.md), [Apple](docs/specs/apple.md), [acceptance](docs/specs/acceptance.md).
 ## License
 AGPL-3.0.

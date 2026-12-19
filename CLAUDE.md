@@ -38,6 +38,14 @@ Test only on the deployed service, and only when the user asks for a test. Never
 - A copy proves only copying. Send many items in one call rather than one call each.
 ### Git
 All lowercase. type: what was done in 1-7 words. Types: feat, fix, refactor, perf, docs, chore. One line only, nothing else.
+### Changelog
+- CHANGELOG.md follows Keep a Changelog 2.0.0 and SemVer: newest first, `## x.y.z - YYYY-MM-DD`.
+- Every user-visible change adds one line under Unreleased, in the same commit.
+- Group lines under Added, Changed, Deprecated, Removed, Fixed, Security, in that order.
+- One line per change, what a user notices, in README words. Leave out refactors, docs and internals.
+- Release: rename Unreleased to the version and date, set package.json to match, tag `vX.Y.Z`.
+- Patch for fixes and polish, minor for new features, major for breaking changes. Before 1.0.0, breaking changes go in a minor.
+- When a README feature changes, its changelog line and README line say the same thing.
 ### Where docs live
 - [requirements.md](docs/requirements.md): what, the user's page.
 - [decisions.md](docs/decisions.md): why.
@@ -45,3 +53,4 @@ All lowercase. type: what was done in 1-7 words. Types: feat, fix, refactor, per
 - [architecture.md](docs/specs/architecture.md): how and where.
 - [apple.md](docs/specs/apple.md): Apple's side.
 - [acceptance.md](docs/specs/acceptance.md): what a user sees pass.
+- [CHANGELOG.md](CHANGELOG.md): what changed, per version.

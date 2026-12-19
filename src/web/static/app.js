@@ -153,13 +153,18 @@ async function submitCode(form) {
   }
 }
 
-// The last step of signing in. Apple's new terms can stop it; their button runs it again.
+// What a step's screen adds when its check finds the step still open.
+const STILL = { web: "Web access is still off. Turn it on, then try again." };
+
+// The last step of signing in. Apple's new terms or web access turned off can stop it; their button runs it again.
 async function finishLogin(btn) {
   if (btn) working(btn, true);
   const login = await post("/auth/account-login", { vault }).catch(() => ({ error: NO_ANSWER }));
   if (login.ok) return go(page.next);
-  if (login.reason === "terms") return btn ? termsOpen(btn) : show("terms");
-  if (btn && !/session expired/i.test(login.error || "")) return termsOpen(btn, login.error);
+  const step = ["terms", "web"].includes(login.reason) ? login.reason : null;
+  if (step && btn?.closest("main").id === step) return hold(btn, STILL[step]);
+  if (step) return show(step);
+  if (btn && !/session expired/i.test(login.error || "")) return hold(btn, login.error);
   show("signin");
   for (const b of document.querySelectorAll(".working")) working(b, false);
   fail($("signin").querySelector("form"), login.error || "iCloud login failed.");
@@ -170,19 +175,34 @@ async function checkTerms(btn) {
   const { outcome } = await fetch("/terms/check", { method: "POST" }).then((r) => r.json()).catch(() => ({ outcome: "silent" }));
   if (outcome === "ok") go(page.next);
   else if (outcome === "signin") go("/?next=" + encodeURIComponent(page.next));
-  else termsOpen(btn, outcome === "silent" ? "Apple did not answer. Try again." : undefined);
+  else if (outcome === "web") go(location.href);
+  else hold(btn, outcome === "silent" ? "Apple did not answer. Try again." : undefined);
+}
+
+// Web access turned back on lets Apple hand over notes; an account with Advanced Data Protection then asks the device.
+async function checkWeb(btn) {
+  working(btn, true);
+  const { outcome } = await fetch("/pcs", { method: "POST" }).then((r) => r.json()).catch(() => ({ outcome: "silent" }));
+  if (outcome === "ok") go(page.next);
+  else if (outcome === "web") hold(btn, STILL.web);
+  else if (outcome === "silent") hold(btn, "Apple did not answer. Try again.");
+  else go(location.href);
 }
 
 // The screen already says what it means when it stays; anything else that went wrong shows as a line.
-function termsOpen(btn, message) {
+// On the web access screen the line takes the notice's place, so the notice returns after 5 seconds.
+let noticeBack;
+function hold(btn, message) {
+  const main = btn.closest("main");
   working(btn, false);
-  fail($("terms"), message);
+  fail(main, message);
+  clearTimeout(noticeBack);
+  if (main.id === "web") noticeBack = setTimeout(() => change(() => fail(main)), 5000);
 }
 
 const PCS_MESSAGES = {
   device: "Advanced Data Protection is on. Tap Approve, then allow web access on your iPhone, iPad or Mac.",
   timeout: "Your device did not answer in time. Unlock it, keep it online, and tap Approve again.",
-  "web-access-off": "Turn on Access iCloud Data on the Web in Settings > your name > iCloud, then tap Approve.",
   signin: "Apple sign-in expired. Sign in again.",
   terms: "Accept Apple's updated terms at iCloud.com, then return here.",
 };
@@ -195,6 +215,7 @@ async function armPcs(btn) {
   $("pcs").textContent = "Tap Allow on your Apple device";
   const { outcome } = await fetch("/pcs", { method: "POST" }).then((r) => r.json()).catch(() => ({}));
   if (outcome === "ok") return go(page.next);
+  if (outcome === "web") return go(location.href);
   working(btn, false);
   $("pcs").textContent = pcsMessage(outcome);
 }
@@ -229,7 +250,7 @@ function countShared() {
 const copy = (btn) => navigator.clipboard.writeText(btn.previousElementSibling.textContent).then(() => { btn.textContent = "Copied"; });
 
 // Elements name their handler: data-click, data-submit, data-input or data-change.
-const ACTIONS = { startSignIn, submitCode, digits, armPcs, finishLogin, checkTerms, fold, tick, copy, show: (b) => show(b.dataset.show) };
+const ACTIONS = { startSignIn, submitCode, digits, armPcs, finishLogin, checkTerms, checkWeb, fold, tick, copy, show: (b) => show(b.dataset.show) };
 for (const type of ["click", "submit", "input", "change"]) {
   document.addEventListener(type, (e) => {
     const el = e.target.closest(`[data-${type}]`);

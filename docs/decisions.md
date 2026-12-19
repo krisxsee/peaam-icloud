@@ -6,6 +6,7 @@ The choice, then why.
 - One sign-in attempt: Apple locks accounts that retry.
 - Advanced Data Protection stays on, approved on a device: the user's security stays theirs.
 - Write as devices do, with no sync layer: devices already merge.
+- Ask Apple what changed before reading a note again: one small answer stands in for the whole note.
 ## Service
 - Deploys only from GitHub: the open code is the running code.
 - Wrong passwords pause sign-in, briefly, then for a day: guessing stays slow, a typo costs little.
@@ -38,6 +39,8 @@ The choice, then why.
 - An AI app is trusted only by an address it alone receives at: Microsoft Copilot and VS Code share theirs with other developers, so they get the warning.
 - Tool text states facts: examples push agents into unasked acts.
 - Server instructions ask for the result alone: agents tell users about code and tool limits.
+- Reading one section is its own input: weaker models never tried a heading as the cursor.
+- A whole rewrite lists what it took out: the agent can't see what it dropped by accident.
 - SQLite's full-text engine ranks search: homemade ranking hides the right notes.
 - Folder actions live in move and delete: one verb per action.
 - Tool names, descriptions and inputs freeze once accepted: new wording makes users approve again.

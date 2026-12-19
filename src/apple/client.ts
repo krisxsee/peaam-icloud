@@ -34,7 +34,7 @@ export function accountLogin(jar: Jar, clientId: string, sessionToken: string, t
 }
 
 // Why the user has to come back to the web app before Notes work again.
-export type ReconnectReason = "signin" | "device" | "terms";
+export type ReconnectReason = "signin" | "device" | "terms" | "web";
 
 /** What a stored Apple status asks of the user: nothing when connected. */
 export const reasonOf = (status: Account["apple_status"] | undefined): ReconnectReason | null => (status === "ok" ? null : status === "terms" ? "terms" : "signin");
@@ -45,6 +45,8 @@ export const reasonText = (reason: ReconnectReason): string =>
     ? `Apple needs updated iCloud terms accepted before Notes can work. Tell the user to open https://www.icloud.com/, accept the terms, then open ${BASE_URL}/settings and tap "I've accepted the terms".`
     : reason === "device"
     ? `Apple needs a fresh approval on a trusted device before Notes can be read. Ask the user to open ${BASE_URL}/settings and follow the step shown there.`
+    : reason === "web"
+    ? `Access iCloud Data on the Web is off, so Apple keeps the notes closed. Ask the user to turn it on in iPhone Settings > their name > iCloud, then open ${BASE_URL}/settings and tap "Try again".`
     : `Apple sign-in expired. Ask the user to reconnect at ${BASE_URL}/settings.`;
 
 export class ReconnectError extends Error {
@@ -66,6 +68,8 @@ type ZonePage = { records: CloudKitRecord[]; syncToken: string | undefined; more
 
 const PCS_DEADLINE_MS = 40_000;
 type PcsOutcome = "ok" | "device" | "web-access-off" | "timeout";
+// What the user does when Apple holds back the Notes keys.
+const keysHeld = (outcome: PcsOutcome) => new ReconnectError(outcome === "web-access-off" ? "web" : "device");
 
 // Apple's "try again": for the whole call, or for one record when records don't stand alone.
 const TRY_AGAIN = /^(TRY_AGAIN_LATER|THROTTLED)$/;
@@ -97,7 +101,7 @@ export class AppleClient {
     return client;
   }
 
-  static async retryTerms(accountId: string): Promise<"ok" | "terms" | "signin"> {
+  static async retryTerms(accountId: string): Promise<"ok" | "terms" | "signin" | "web"> {
     const account = accounts.get(accountId);
     // Checking again after the terms were accepted leaves a working account as it is.
     if (account?.apple_status === "ok") return "ok";
@@ -115,6 +119,11 @@ export class AppleClient {
       return "ok";
     } catch (e) {
       if (e instanceof ReconnectError && e.reason === "terms") return "terms";
+      // The terms are accepted; web access is the next step, shown by settings.
+      if (e instanceof ReconnectError && e.reason === "web") {
+        accounts.markConnected(accountId);
+        return "web";
+      }
       throw e;
     }
   }
@@ -158,6 +167,7 @@ export class AppleClient {
       accounts.markTerms(this.accountId);
       throw new ReconnectError("terms");
     }
+    if (data.dsInfo.isWebAccessAllowed === false) throw new ReconnectError("web");
     if (!this.state.jar["X-APPLE-WEBAUTH-TOKEN"]) return false;
     if (data.webservices?.ckdatabasews?.url) this.state.ckUrl = data.webservices.ckdatabasews.url;
     accounts.saveState(this.accountId, this.state);
@@ -211,14 +221,16 @@ export class AppleClient {
       ({ res, data } = await send());
     }
     if (res.ok) return data;
-    // With Advanced Data Protection the private database stays closed until a device approves web access.
+    // The private database stays closed while web access is off, and with Advanced Data Protection until a device approves.
     if (res.status === 403 && /private db access disabled/i.test(String(data?.reason ?? ""))) {
-      if (retry && (await this.obtainPcs(false)) === "ok") return this.ck(operation, body, false);
-      throw new ReconnectError("device");
+      const outcome = retry ? await this.obtainPcs(false) : "device";
+      if (outcome === "ok") return this.ck(operation, body, false);
+      throw keysHeld(outcome);
     }
     if ((res.status === 401 || res.status === 421 || res.status === 450) && retry) {
       if (await this.renew()) {
-        if ((await this.obtainPcs(false)) !== "ok") throw new ReconnectError("device");
+        const outcome = await this.obtainPcs(false);
+        if (outcome !== "ok") throw keysHeld(outcome);
         return this.ck(operation, body, false);
       }
       // A 401 renewal cannot fix stays Apple's error; 421 and 450 mean the session is gone.

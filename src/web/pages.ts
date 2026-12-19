@@ -1,5 +1,4 @@
 import { COMMIT_URL, MCP_URL } from "../config";
-import { supportCode } from "../crypto";
 import { version } from "../../package.json";
 import { TRASH_FOLDER_RECORD_NAME } from "../apple/codec/encodeNoteRecord";
 import { allowedFromGrants, DEFAULT_FOLDER, type AccountIndex } from "../core/index";
@@ -64,7 +63,7 @@ footer a { color: inherit; }
 .button { position: relative; isolation: isolate; }
 .button:not(.primary, .switch *)::after { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--soft-white); box-shadow: 0 4px 16px rgba(23,48,107,.05); opacity: 0; transition: opacity .25s; }
 .button.small { width: auto; padding: var(--space-12) var(--space-24); font: var(--text-button-small); }
-.button, .link, summary { transition: scale .3s var(--settle), --fill .25s; }
+.button, .link { transition: scale .3s var(--settle), --fill .25s; }
 @media (hover: hover) {
   .button:hover { scale: 1.03; }
   .button.primary:hover:not(:disabled) { --fill: 0%; }
@@ -75,7 +74,7 @@ footer a { color: inherit; }
 /* A link under the mouse turns bold over an unseen regular copy, which holds its place. */
 [data-text] { position: relative; white-space: nowrap; } [data-text]::before { content: attr(data-text); visibility: hidden; }
 [data-text] > span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: font-weight .1s ease-out; }
-@media (hover: hover) { :is(.link, summary):hover [data-text] > span { font-weight: 800; } }
+@media (hover: hover) { .link:hover [data-text] > span { font-weight: 800; } }
 .button:active, .link:active { scale: .96; transition-duration: .05s; }
 /* A long press leaves a button in place: no page preview, no text selection, no dragging away. */
 .button, .link, .item label { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-user-drag: none; }
@@ -103,9 +102,8 @@ input { width: 100%; border: 0; outline: 0; background: var(--color-white-100); 
 .digits input::selection { background: none; }
 form:not(.failed) .digits:focus-within :is(i:first-child:empty, i:not(:empty) + i:empty, i:nth-child(6):not(:empty)) { box-shadow: inset 0 0 0 2px var(--color-blue-500); }
 .error { display: flex; gap: var(--space-8); font: var(--text-caption); color: var(--color-blue-900); padding-block: var(--space-8); margin-top: -16px; } .digits + .error { margin-top: -12px; }
-.notice { display: grid; justify-items: center; gap: var(--space-12); padding-block: var(--space-8); text-align: center; font: var(--text-body); color: var(--color-blue-900); text-wrap: balance; }
-/* The number stands beside the first line, so a longer step leaves it in place. */
-.step { display: flex; gap: var(--space-16); font: var(--text-body); color: var(--color-blue-900); } .step span { padding-block: 6px; }
+.notice { display: grid; justify-items: center; gap: var(--space-12); padding-block: var(--space-8); text-align: center; font: var(--text-body); color: var(--color-blue-900); text-wrap: balance; } .notice.error { margin-top: 0; } .failed .notice:has(+ .notice.error) { display: none; }
+.step { display: flex; align-items: center; gap: var(--space-16); font: var(--text-body); color: var(--color-blue-900); } .step span { padding-block: 6px; }
 .step b { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--color-blue-900); color: var(--color-white-100); font: var(--text-button-small); }
 .pill { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4); border-radius: var(--radius-999); background: var(--color-white-100); }
 .pill code { flex: 1; margin-right: var(--space-8); padding-left: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--text-body); color: var(--color-blue-900); user-select: all; }
@@ -225,7 +223,8 @@ ${screens.map(screen).join("\n")}
 </html>`;
 }
 
-const notice = (look: "info" | "attention", text: string) => `<div class="notice">${icon(look, 32)}<p>${text}</p></div>`;
+// One without text waits for an error.
+const notice = (look: "info" | "attention", text = "") => `<div class="notice${text ? "" : " error"}"${text ? "" : ` role="alert" hidden`}>${icon(look, 32)}<p>${text}</p></div>`;
 const step = (n: number, text: string) => `<div class="step"><b>${n}</b><span>${text}</span></div>`;
 const errorLine = `<p class="error" role="alert" hidden>${icon("attention", 20)}<span></span></p>`;
 
@@ -271,9 +270,22 @@ ${errorLine}
 
 export const termsPage = (next: string | null) => page("Apple terms", [termsScreen("checkTerms")], { data: { next: next ?? "/settings" } });
 
+// Web access off keeps Apple from handing over notes: the same screen during sign-in and later. An error replaces the notice.
+const webScreen = (action: "finishLogin" | "checkWeb", hidden = false): Screen => ({
+  id: "web", hidden, title: "Turn on web access",
+  content: `${notice("info", "Peaam reads your notes the way iCloud.com does, so Apple needs web access turned on.")}
+${notice("attention")}
+${step(1, "In iPhone Settings, tap your name &gt; iCloud")}
+${step(2, "Turn on Access iCloud Data on the Web. On iOS 26.4 or later: iCloud.com &gt; Allow Data Access")}
+${step(3, "Come back here and tap Try again")}
+<button type="button" class="button primary" data-click="${action}" data-busy="Checking">Try again</button>`,
+});
+
+export const webAccessPage = (next: string | null) => page("Web access", [webScreen("checkWeb")], { data: { next: next ?? "/settings" } });
+
 export function signInPage(next: string, prefillEmail?: string): string {
   return page("Sign in", [
-    { id: "signin", title: "Sign in to iCloud", note: `<details><summary>${bold("How your sign-in stays private")}${icon("chev", 20)}</summary><p>We don't see your password. Your browser sends Apple a proof that you know it. This is called a zero-knowledge proof. Your email is stored encrypted.</p></details>`, content: `<form class="stack" data-submit="startSignIn" novalidate>
+    { id: "signin", title: "Sign in to iCloud", note: `<details><summary>How your sign-in stays private${icon("chev", 20)}</summary><p>We don't see your password. Your browser sends Apple a proof that you know it. This is called a zero-knowledge proof. Your email is stored encrypted.</p></details>`, content: `<form class="stack" data-submit="startSignIn" novalidate>
 <label class="field">Apple ID<input id="email" type="email" autocomplete="username" placeholder="you@icloud.com" value="${esc(prefillEmail ?? "")}" required></label>
 <label class="field">Password<input id="password" type="password" autocomplete="current-password" placeholder="Your Apple password" required></label>
 ${errorLine}
@@ -285,6 +297,7 @@ ${errorLine}
 <button type="submit" class="button primary" data-busy="Verifying">Verify</button>
 </form>` },
     termsScreen("finishLogin", true),
+    webScreen("finishLogin", true),
   ], { data: { next } });
 }
 
@@ -349,7 +362,7 @@ type SettingsInput = {
   apps: { id: string; name: string; host: string }[];
   building: boolean;
   /** What Apple needs from the user before Notes work again, if anything. */
-  needs: Exclude<ReconnectReason, "terms"> | null;
+  needs: Exclude<ReconnectReason, "terms" | "web"> | null;
   /** The user revoked all folders. */
   revoked: boolean;
   next: string | null;
@@ -397,7 +410,7 @@ export function settingsPage(input: SettingsInput): string {
   // The title changes only when something is broken; each row tells its own state.
   const title = needs && access?.bad ? "Two things need you" : needs || access?.bad ? "One thing needs you" : "Settings";
   return page("Settings", [
-    { id: "settings", title, content: rows.join("\n"), foot: appFoot(`Not affiliated with Apple<br>Support code ${supportCode(account.id)}`) },
+    { id: "settings", title, content: rows.join("\n") },
     { id: "sign-out", hidden: true, title: "Sign out?", note: "This ends AI access and erases temporary data. Next time, Peaam will need a while to index your notes again.", content: `${row({ ...apple, state: "ok", sub: account.apple_id })}
 <form class="pair" method="post" action="/logout"><button type="button" class="button" data-click="show" data-show="settings">Stay</button><button type="submit" class="button primary">Sign out</button></form>` },
   ], { data: { next: input.next ?? "/settings", mark: input.mark, ...(needs ? {} : { apps: String(apps.length), unused: String(!lastCall) }) } });

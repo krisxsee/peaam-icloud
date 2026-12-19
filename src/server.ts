@@ -28,11 +28,16 @@ app.get("/healthz", (c) => c.text("ok"));
 // A script's address changes with its content, so browsers cache it for good.
 app.use("/static/*", serveStatic({ root: "src/web", onFound: (_, c) => c.header("Cache-Control", "public, max-age=31536000, immutable") }));
 
+// The host's add-on sees every other request first. Its files travel compressed.
+const FILES = "/:file{.*\\..+}";
+app.use(FILES, compress(), etag());
+app.use("*", async (c, next) => (await addon?.visit(c.req.raw)) ?? next());
+
 app.on("GET", ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"], (c) => c.json(resourceMetadata()));
 app.get("/.well-known/oauth-authorization-server", (c) => c.json(serverMetadata()));
 
-// Files come from the host's add-on. A missing one is a 404, never the sign-in page.
-app.get("/:file{.*\\..+}", compress(), etag(), async (c) => (await addon?.visit(c.req.raw)) ?? c.notFound());
+// A missing file is a 404, never the sign-in page.
+app.get(FILES, (c) => c.notFound());
 
 app.route("/oauth", oauthRoutes);
 

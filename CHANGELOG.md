@@ -1,0 +1,34 @@
+# Changelog
+## 0.9.3 - 2026-12-20
+### Added
+- Files of any type attach from the web, up to 25 MB.
+- AI writes up to 80 notes at once, linked to each other.
+- Search shows which files in a note match.
+- AI can report a problem for you, only after you say yes.
+- When iCloud web access is off, a screen shows how to turn it on.
+### Changed
+- Peaam's address is now `https://peaam.com/mcp`.
+- Reading notes and copying files is faster.
+- A web page attaches its main photo, or lands as a preview card.
+- Buttons and links respond to the mouse.
+- The folder screen reads "Choose what AI can see."
+- When Apple refuses a sign-in, the message says to wait a minute.
+## 0.9.2 - 2026-12-17
+First public release.
+### Added
+- **Connect:** Claude, ChatGPT and any MCP app reach Apple Notes through iCloud, on iPhone, iPad and Mac, even while they sleep.
+- **Sign-in:** Apple ID with 2FA and Advanced Data Protection. The password stays in the browser.
+- **Sharing:** AI sees only the folders you pick, for every connected app at once.
+- **Tools:** search, read, create, edit, move and delete.
+- **Search:** words, tags, folders, dates and file types, across titles, text, tables, file names and text in images and handwriting, typos included.
+- **Read and write:** notes as Markdown, changing only what was asked.
+- **Markup:** headings, bold, italic, strikethrough, underline, quotes, lists, checklists, highlights, code, links, hashtags and math.
+- **Tables:** cell styles, rows and columns added and removed.
+- **Drawings:** native and editable with Apple Pencil, in seven inks. AI adds to your sketches.
+- **Files:** photos, videos, recordings and PDFs attached from the web. AI reads images and PDFs.
+- **Safe edits:** your edits and the AI's merge. On the same line, yours wins.
+- **Undo:** any earlier version of a note comes back for 7 days.
+- **Organize:** notes and folders created, renamed, moved, merged, split and deleted to Recently Deleted.
+- **Privacy:** stored data locked with your own key. Sign out or 30 idle days deletes it all.
+- **Claude plugin:** reflect, link, merge, split, tidy and conflicts skills.
+- **Self-host:** one Docker container and one SQLite file.

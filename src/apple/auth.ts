@@ -157,7 +157,10 @@ authRoutes.post("/signin-init", async (c) => {
     body: { a: body.a, accountName: s.accountName, protocols: ["s2k", "s2k_fo"] },
   });
   const json: any = await res.json().catch(() => null);
-  if (!res.ok) return c.json({ ok: false, error: json?.serviceErrors?.[0]?.message ?? "Apple rejected the sign-in. Try again." });
+  if (!res.ok) {
+    console.error(`[signin] Apple refused the start: ${res.status} ${json?.serviceErrors?.[0]?.code ?? ""}`);
+    return c.json({ ok: false, error: json?.serviceErrors?.[0]?.message ?? `Apple refused the sign-in (${res.status}). Wait a minute and try again.` });
+  }
   return c.json({ ok: true, body: json });
 });
 
@@ -244,6 +247,9 @@ authRoutes.post("/account-login", async (c) => {
   absorbCookies(s.jar, res);
   if (data.termsUpdateNeeded) {
     return c.json({ ok: false, reason: "terms", error: "Apple requires updated terms before Notes can connect." });
+  }
+  if (data.dsInfo.isWebAccessAllowed === false) {
+    return c.json({ ok: false, reason: "web", error: "Access iCloud Data on the Web is off." });
   }
   if (!s.jar["X-APPLE-WEBAUTH-TOKEN"] || !data.webservices?.ckdatabasews?.url) {
     return c.json({ ok: false, error: "Apple accepted the sign-in but did not grant Notes access. Check iCloud.com, then sign in here again." });

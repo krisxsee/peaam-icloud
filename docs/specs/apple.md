@@ -12,6 +12,9 @@ Apple's unofficial web API and the rules Notes expects, each checked against rea
 - `accountLogin` answers 200 with `termsUpdateNeeded: true` and no `X-APPLE-WEBAUTH-TOKEN`. Reads then fail with 401 and `requestPCS` with 500.
 - Signing in again leaves it so. The user accepts on iCloud.com, then checks again.
 - Keep the Apple session and MCP tokens, so a live session skips 2FA.
+## Web access
+- `accountLogin` answers `dsInfo.isWebAccessAllowed: false` when Access iCloud Data on the Web is off. Notes stay closed until the user turns it on.
+- A session that lost it reads as CloudKit 403 "private db access disabled", then `requestPCS` `isWebAccessAllowed: false`.
 ## ADP keys
 `POST /setup/ws/1/requestPCS`, app name `notes3`. Ask only after CloudKit 403 "private db access disabled".
 
@@ -42,7 +45,7 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - Highlight: `AttributeRun.emphasis` 1 purple, 2 pink, 3 orange, 4 mint, 5 blue. Inline code is Courier plus mint.
 - Bold and italic: `fontHints` alone, 1 bold, 2 italic, with no font name. Omit it to clear, since 0 renders a heading thin.
 - Devices style a line by its first character and treat a shared paragraph id as one line, so give each line one style and its own id.
-- An embed is its placeholder character. Add a new one, never switch one to another record.
+- An embed is its placeholder character. Another record needs a new one.
 ## Attachments
 - Named by the note's `attachmentIdentifier`. `Deleted` 1 removes, 0 restores.
 - Tables carry `MergeableDataEncrypted`. Files point at a `Media` record holding the asset.
