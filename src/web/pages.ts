@@ -157,7 +157,7 @@ main:has([value=claude]:checked) [data-ai=claude], main:has([value=chatgpt]:chec
 .ghost { animation: breathe 1.8s ease-in-out infinite; } .ghost + .ghost { animation-delay: .3s; }
 .ghost i { width: 26px; height: 12px; border-radius: var(--radius-999); background: var(--color-blue-700); opacity: .2; } .ghost svg + i { width: 112px; margin-right: auto; } .ghost + .ghost svg + i { width: 76px; }
 @keyframes breathe { 50% { opacity: .35; } }
-@media (max-width: 480px) { :root { --text-question: 600 17px/normal var(--sf-pro); --text-button: 600 16px/20px var(--sf-pro); } .row { gap: var(--space-12); } .pill code { font-size: 14px; padding-left: var(--space-12); margin-right: var(--space-4); } .button.small { padding-inline: var(--space-16); } .switch .button.small { font-size: 14px; } }
+@media (max-width: 480px) { :root { --text-question: 600 16px/normal var(--sf-pro); --text-button: 600 16px/20px var(--sf-pro); } .row { gap: var(--space-12); } .pill code { font-size: 14px; padding-left: var(--space-12); margin-right: var(--space-4); } .button.small { padding-inline: var(--space-16); } .switch .button.small { font-size: 14px; } }
 /* The browser animates page changes: new contents show at once, the box glides to its new size. */
 @view-transition { navigation: auto; }
 header { view-transition-name: title; } .glass { view-transition-name: box; } .content { view-transition-name: content; }
