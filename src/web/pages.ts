@@ -13,12 +13,12 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 
 // Values and names follow the Figma file. Light only, like it.
 const CSS = `
-:root { --color-blue-50: #f0f8fe; --color-blue-500: #2f6bea; --color-blue-700: #475680; --color-blue-900: #17306b; --color-white-100: #fff; --color-pink: #e94695;
-  --space-4: 4px; --space-8: 8px; --space-12: 12px; --space-16: 16px; --space-24: 24px; --space-48: 48px; --radius-48: 48px; --radius-999: 999px;
-  --snap: cubic-bezier(.2,.7,.2,1); --opacity-white-30: rgba(255,255,255,.3); --glass-edge: inset .8px .8px #fff, inset -.8px -.8px #fff, inset 7px 7px 12px rgba(0,0,0,.023), inset -7px -7px 12px rgb(250,255,255); --glass: var(--glass-edge), 0 44px 100px rgba(23,48,107,.05);
+:root { --color-blue-50: #f0f8fe; --color-blue-500: #2f6bea; --color-blue-700: #475680; --color-blue-900: #17306b; --color-white-100: #fff; --color-pink-500: #e94695;
+  --space-4: 4px; --space-8: 8px; --space-12: 12px; --space-16: 16px; --space-24: 24px; --space-48: 48px; --radius-16: 16px; --radius-48: 48px; --radius-999: 999px;
+  --snap: cubic-bezier(.2,.7,.2,1); --opacity-white-30: rgba(255,255,255,.3); --opacity-blue-900-3: rgba(23,48,107,.03); --glass-edge: inset .8px .8px #fff, inset -.8px -.8px #fff, inset 7px 7px 12px rgba(0,0,0,.023), inset -7px -7px 12px rgb(250,255,255); --glass: var(--glass-edge), 0 44px 100px var(--opacity-blue-900-3);
   --sf-pro: -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif; --settle: cubic-bezier(.22,1,.36,1);
-  --text-heading: 700 34px/1.125 var(--sf-pro); --text-title-large: 600 22px/normal var(--sf-pro); --text-title: 600 18px/22px var(--sf-pro);
-  --text-body-large: 400 17px/1.5 var(--sf-pro); --text-body: 400 16px/1.5 var(--sf-pro); --text-button: 600 17px/20px var(--sf-pro); --text-button-small: 600 15px/20px var(--sf-pro); --text-label: 600 15px/normal var(--sf-pro); --text-caption: 400 15px/normal var(--sf-pro);
+  --text-heading: 700 34px/1.125 var(--sf-pro); --text-title-large: 600 22px/normal var(--sf-pro); --text-question: 600 18px/normal var(--sf-pro);
+  --text-body-large: 400 17px/1.5 var(--sf-pro); --text-body: 400 16px/1.5 var(--sf-pro); --text-button: 600 17px/20px var(--sf-pro); --text-button-small: 600 15px/20px var(--sf-pro); --text-caption: 400 15px/normal var(--sf-pro);
   font: var(--text-body); color: var(--color-blue-700); background: var(--color-blue-50); color-scheme: light; -webkit-text-size-adjust: 100%; -webkit-font-smoothing: antialiased; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 /* On an HDR screen the light shines past white, which CSS colors can't name, so each is a one pixel HDR image. */
 :root { --bright-blue: linear-gradient(color-mix(in srgb, var(--color-blue-500) 95%, var(--color-white-100)) 0 0); --soft-white: linear-gradient(#fff, #fff); }
@@ -59,7 +59,7 @@ footer a { color: inherit; }
 @property --fill { syntax: "<percentage>"; inherits: false; initial-value: 100%; }
 .button.primary { --color: var(--color-blue-500); --shown: min(100%, (100% - var(--fill)) * 10000) 100%; color: var(--color-white-100); box-shadow: none;
   background: linear-gradient(color-mix(in srgb, var(--color) var(--fill), transparent) 0 0), var(--bright, var(--bright-blue)) 0 0 / var(--shown); }
-.button.revoke { --color: var(--color-pink); --bright: linear-gradient(color-mix(in srgb, var(--color-pink) 95%, var(--color-white-100)) 0 0); }
+.button.revoke { --color: var(--color-pink-500); --bright: linear-gradient(color-mix(in srgb, var(--color-pink-500) 95%, var(--color-white-100)) 0 0); }
 /* A glass button turns white under the mouse: a white copy fades in behind its text. */
 .button { position: relative; isolation: isolate; }
 .button:not(.primary, .switch *)::after { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--soft-white); box-shadow: 0 4px 16px rgba(23,48,107,.05); opacity: 0; transition: opacity .25s; }
@@ -87,17 +87,17 @@ form:has(input:invalid:not(:autofill)) .primary { pointer-events: none; }
 @keyframes spin { to { rotate: 1turn; } }
 .actions { display: grid; gap: var(--space-12); }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-12); }
-.field { display: grid; gap: var(--space-8); font: var(--text-label); color: var(--color-blue-900); }
+.field { display: grid; gap: var(--space-8); font: var(--text-button-small); color: var(--color-blue-900); }
 input { width: 100%; border: 0; outline: 0; background: var(--color-white-100); color: var(--color-blue-900); }
 /* The white is painted as an inner shadow too, since browsers tint the background of fields they fill in. */
 .field input { --ring: transparent; padding: var(--space-16) var(--space-24); border-radius: var(--radius-999); font: var(--text-body); box-shadow: inset 0 0 0 2px var(--ring), inset 0 0 0 99px var(--color-white-100); }
 .field input:autofill { -webkit-text-fill-color: var(--color-blue-900); }
 .field input::placeholder { color: var(--color-blue-700); opacity: .6; }
 .field input:focus { --ring: var(--color-blue-500); }
-.failed input[type=password] { --ring: var(--color-pink); } .failed .digits i { box-shadow: inset 0 0 0 2px var(--color-pink); }
+.failed input[type=password] { --ring: var(--color-pink-500); } .failed .digits i { box-shadow: inset 0 0 0 2px var(--color-pink-500); }
 /* One hidden field over six boxes that show its digits; the next empty box is ringed. */
 .digits { position: relative; display: grid; grid-template-columns: repeat(3, 1fr) var(--space-16) repeat(3, 1fr); gap: var(--space-8); }
-.digits i { display: grid; place-items: center; height: 64px; border-radius: 16px; background: var(--color-white-100); color: var(--color-blue-900); font: var(--text-title-large); }
+.digits i { display: grid; place-items: center; height: 64px; border-radius: var(--radius-16); background: var(--color-white-100); color: var(--color-blue-900); font: var(--text-title-large); }
 .digits i:nth-child(4) { grid-column: 5; }
 .digits input { position: absolute; inset: 0; background: none; font: var(--text-body); letter-spacing: -1ch; -webkit-text-fill-color: transparent; caret-color: transparent; }
 .digits input::selection { background: none; }
@@ -106,17 +106,17 @@ form:not(.failed) .digits:focus-within :is(i:first-child:empty, i:not(:empty) + 
 .notice { display: grid; justify-items: center; gap: var(--space-12); padding-block: var(--space-8); text-align: center; font: var(--text-body-large); color: var(--color-blue-900); text-wrap: balance; }
 /* The number stands beside the first line, so a longer step leaves it in place. */
 .step { display: flex; gap: var(--space-16); font: var(--text-body-large); color: var(--color-blue-900); } .step span { padding-block: 5px; }
-.step b { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--color-blue-900); color: var(--color-white-100); font: var(--text-label); }
+.step b { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--color-blue-900); color: var(--color-white-100); font: var(--text-button-small); }
 .pill { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4); border-radius: var(--radius-999); background: var(--color-white-100); }
 .pill code { flex: 1; margin-right: var(--space-8); padding-left: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--text-body); color: var(--color-blue-900); user-select: all; }
 .pill .button { box-shadow: none; }
-.switch { position: relative; isolation: isolate; }
-.switch::before { content: ""; position: absolute; z-index: -1; inset: var(--space-4) auto var(--space-4) var(--space-4); width: calc((100% - var(--space-4)) / var(--n, 3) - var(--space-4)); border-radius: var(--radius-999); background: var(--color-blue-900); transition: translate .3s cubic-bezier(.25,.4,.25,1); }
+.switch { position: relative; isolation: isolate; background: var(--opacity-blue-900-3); }
+.switch::before { content: ""; position: absolute; z-index: -1; inset: var(--space-4) auto var(--space-4) var(--space-4); width: calc((100% - var(--space-4)) / var(--n, 3) - var(--space-4)); border-radius: var(--radius-999); background: var(--color-white-100); box-shadow: 0 44px 100px var(--opacity-blue-900-3); transition: translate .3s cubic-bezier(.25,.4,.25,1); }
 .switch:has(:nth-child(2) > :checked)::before { translate: calc(100% + var(--space-4)); }
 .switch:has(:nth-child(3) > :checked)::before { translate: calc(200% + var(--space-8)); }
-.switch .button.small { flex: 1; padding-inline: 0; cursor: pointer; font-weight: 400; color: var(--color-blue-700); background: none; transition: font-weight .1s ease-out, color .3s cubic-bezier(.25,.4,.25,1), scale .3s cubic-bezier(.25,.4,.25,1); }
+.switch .button.small { flex: 1; height: 52px; padding-inline: 0; cursor: pointer; font-weight: 400; color: var(--color-blue-700); background: none; transition: font-weight .1s ease-out, color .3s cubic-bezier(.25,.4,.25,1), scale .3s cubic-bezier(.25,.4,.25,1); }
 @media (hover: hover) { .switch .button.small:hover { scale: none; font-weight: 600; } }
-.switch .button.small:has(:checked) { font-weight: 600; color: var(--color-white-100); }
+.switch .button.small:has(:checked) { font-weight: 600; color: var(--color-blue-900); }
 .switch .button:has(:focus-visible) { outline: 2px solid var(--color-blue-500); outline-offset: 2px; }
 /* The chosen AI's note and steps show at once; only their height animates. */
 [data-ai] { visibility: hidden; }
@@ -128,9 +128,9 @@ main:has([value=claude]:checked) [data-ai=claude], main:has([value=chatgpt]:chec
 .row.dim { opacity: .5; }
 .badge { flex: none; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; color: var(--color-blue-700); background: var(--opacity-white-30); box-shadow: var(--glass); }
 .badge.ok { background: var(--color-blue-500); color: var(--color-white-100); box-shadow: none; }
-.badge.bad { background: var(--color-pink); color: var(--color-white-100); box-shadow: none; }
+.badge.bad { background: var(--color-pink-500); color: var(--color-white-100); box-shadow: none; }
 .texts { flex: 1; display: grid; gap: var(--space-4); font: var(--text-caption); overflow-wrap: anywhere; }
-.texts b { font: var(--text-title); color: var(--color-blue-900); }
+.texts b { font: var(--text-question); color: var(--color-blue-900); }
 .link { position: relative; font: var(--text-button-small); color: var(--color-blue-500); white-space: nowrap; }
 .link::after { content: ""; position: absolute; inset: -13px -8px; }
 .item, .ghost { display: flex; align-items: center; gap: var(--space-12); min-height: 44px; }
@@ -157,7 +157,7 @@ main:has([value=claude]:checked) [data-ai=claude], main:has([value=chatgpt]:chec
 .ghost { animation: breathe 1.8s ease-in-out infinite; } .ghost + .ghost { animation-delay: .3s; }
 .ghost i { width: 26px; height: 12px; border-radius: var(--radius-999); background: var(--color-blue-700); opacity: .2; } .ghost svg + i { width: 112px; margin-right: auto; } .ghost + .ghost svg + i { width: 76px; }
 @keyframes breathe { 50% { opacity: .35; } }
-@media (max-width: 480px) { :root { --text-title: 600 17px/22px var(--sf-pro); --text-button: 600 16px/20px var(--sf-pro); } .row { gap: var(--space-12); } .pill code { font-size: 14px; padding-left: var(--space-12); } .button.small { padding-inline: var(--space-16); } .switch .button.small { font-size: 14px; } }
+@media (max-width: 480px) { :root { --text-question: 600 17px/normal var(--sf-pro); --text-button: 600 16px/20px var(--sf-pro); } .row { gap: var(--space-12); } .pill code { font-size: 14px; padding-left: var(--space-12); margin-right: var(--space-4); } .button.small { padding-inline: var(--space-16); } .switch .button.small { font-size: 14px; } }
 /* The browser animates page changes: new contents show at once, the box glides to its new size. */
 @view-transition { navigation: auto; }
 header { view-transition-name: title; } .glass { view-transition-name: box; } .content { view-transition-name: content; }
@@ -181,7 +181,7 @@ const ICONS = {
   folder: `<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2h9A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="currentColor"/>`,
   spark: `<path d="M12 5l1.8 5.2L19 12l-5.2 1.8L12 19l-1.8-5.2L5 12l5.2-1.8z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>`,
   chev: `<path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`,
-  attention: `<path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 7.5v5M12 16.2v.1" fill="none" stroke="var(--color-pink)" stroke-width="2" stroke-linecap="round"/>`,
+  attention: `<path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 7.5v5M12 16.2v.1" fill="none" stroke="var(--color-pink-500)" stroke-width="2" stroke-linecap="round"/>`,
   info: `<path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 11v5M12 7.8v.1" fill="none" stroke="var(--color-blue-500)" stroke-width="2" stroke-linecap="round"/>`,
 };
 const bold = (text: string) => `<span data-text="${text}"><span>${text}</span></span>`;
