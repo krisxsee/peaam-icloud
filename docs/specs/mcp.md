@@ -14,7 +14,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - When a title fits several notes, the reply lists them to choose from.
 - Many items answer one by one. Edits to one note land as one write.
 - A refusal names the fix.
-- Every tool sets `readOnlyHint` and `destructiveHint`, with `openWorldHint` false. search and read only read. edit and delete are destructive.
+- Every tool sets `readOnlyHint` and `destructiveHint`, with `openWorldHint` false but for report_problem. search and read only read. edit and delete are destructive.
 - Server instructions name what the tools do, the shared folders and the settings link, and ask to delete only what the user asks.
 ## Limits
 Per account:
@@ -64,6 +64,12 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 ### delete
 `{reference | references}`
 - To Recently Deleted for 30 days, a folder with its notes. A folder holding an unshared one stays.
+### report_problem
+Only when the host files reports.
+- Sends Peaam's team a bug, feedback or idea in the user's words, with the support code, the time and the account's last 20 calls: tool, time, result kind and note ids. Never titles, note text, paths or emails.
+- The AI offers it when calls keep failing or the user is unhappy, says in one line what goes in, and sends only after the user says yes.
+- At most 3 reports per account a day.
+- Service faults end by pointing the AI to it.
 ## Markdown
 A note is one markdown document, and each line break is a paragraph. Beyond standard markdown:
 

@@ -1,10 +1,12 @@
 import * as mupdf from "mupdf";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { AppleClient, CloudKitError, ReconnectError, reasonText } from "./apple/client";
 import { BASE_URL } from "./config";
+import { supportCode } from "./crypto";
 import { isImage, kindOf, mimeOf } from "./apple/codec/uti";
 import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit";
 import { CANVAS } from "./core/drawing";
@@ -14,7 +16,7 @@ import { Conflict, createNote, deleteFolders, editNote, Gone, type WriteResult, 
 import { MODEL_IMAGE_BYTES, OVERLAP, previewImages } from "./core/preview";
 import { allowedFolders, defaultFolder, folderTree, type FolderNode } from "./core/scope";
 import { accounts, calls, kept } from "./store";
-import { addon, addonUser } from "./addon";
+import { addon, addonUser, alert, scrub } from "./addon";
 import { version } from "../package.json";
 
 // One reference or a list: models send both.
@@ -74,20 +76,27 @@ function fail(message: string) {
   return { content: [{ type: "text" as const, text: message }], isError: true };
 }
 
+// The support code of the call running now, so a fault carries it.
+const calling = new AsyncLocalStorage<string>();
+// When the host files reports, a fault ends by pointing the AI to report_problem.
+const REPORT = addon?.report ? " If it keeps happening, offer the user to send a report with report_problem." : "";
+
 function describeError(e: unknown): string {
   if (e instanceof ReconnectError) return e.message;
   if (e instanceof Gone) return `${e.message} ${GONE}`;
   if (e instanceof Conflict || e instanceof NotFound || e instanceof EditRefused) return e.message;
   if (e instanceof Fault) {
     console.error("[fault]", e.message, e.stack);
-    return "Nothing was changed: a safety check in the service stopped this write. The fault is the service's, not the input's, and it is logged.";
+    alert("fault", e, calling.getStore());
+    return `Nothing was changed: a safety check in the service stopped this write. The fault is the service's, not the input's, and it is logged.${REPORT}`;
   }
   // The client already retried through Apple's short busy spells.
   if (e instanceof CloudKitError && (e.status >= 500 || e.code === "TRY_AGAIN_LATER")) return `Apple is busy right now (${e.code ?? e.status}). Nothing was changed. Try the same call again in a moment.`;
   if (e instanceof CloudKitError) return `Apple refused this (${e.code ?? e.status}: ${e.message}). Nothing was changed, and the same call fails the same way. If it keeps happening, ask the user to check ${BASE_URL}/settings.`;
   if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) return "Apple did not answer in time. Try the same call again.";
   console.error("[tool]", e);
-  return "Something went wrong on the service, and nothing was changed. Try the same call again.";
+  alert("tool", e, calling.getStore());
+  return `Something went wrong on the service, and nothing was changed. Try the same call again.${REPORT}`;
 }
 
 function renderTree(nodes: FolderNode[], depth = 0): string[] {
@@ -181,6 +190,25 @@ function noteOutcome(accountId: string, call: string | null) {
   if (l.fails >= REPEATS) Object.assign(l, { pausedUntil: Date.now() + PAUSE, fails: 0, failed: "" });
 }
 
+// Per account, the last calls as logged, for a report the user agrees to send. Memory only.
+const RECENT = 20;
+const recent = new Map<string, string[]>();
+function remember(accountId: string, line: string) {
+  const l = recent.get(accountId) ?? recent.set(accountId, []).get(accountId)!;
+  l.push(`${new Date().toISOString().slice(0, 19)}Z ${line}`);
+  if (l.length > RECENT) l.shift();
+}
+/** Names a refusal by its kind only, so a report carries no titles, paths or words the AI sent. */
+function refusalKind(reply: string): string {
+  const apple = reply.match(/^Apple (?:is busy right now|refused this) \(([A-Z0-9_]+)/);
+  if (apple) return `apple ${reply.startsWith("Apple is busy") ? "busy" : "refused"} ${apple[1]}`;
+  for (const [start, kind] of [["Nothing was changed: a safety check", "service fault"], ["Something went wrong on the service", "service error"], ["Apple did not answer", "apple timeout"], ["Sign in", "signed out"], ["Still reading", "still syncing"]] as const) if (reply.startsWith(start)) return kind;
+  return "input refused";
+}
+// Per account, at most 3 reports a day.
+const REPORTS = 3;
+const reports = new Map<string, number[]>();
+
 function buildServer(accountId: string): McpServer {
   // Reads use the stored folders. Writes sync first, so folders and notes just made on a device resolve.
   const withAccount = (fn: (ctx: Ctx) => Promise<ToolResult>, fresh = false) => async (): Promise<ToolResult> => {
@@ -208,23 +236,27 @@ function buildServer(accountId: string): McpServer {
       `Search, read, write, draw, move and delete in the user's Apple Notes through iCloud${shared ? `, limited to the shared folders: ${shared}.\nThe user changes sharing, reconnects Apple or signs out at ${BASE_URL}/settings.` : ` once they share folders at ${MANAGE}; none are shared yet.`}`,
       `The notes hold what the user knows about their own life, family and work, in any language.`,
       `Delete only what the user asks: merge and split keep the originals.`,
+      ...(addon?.report ? [`When Peaam keeps failing or the user is unhappy with it, offer to send a report with report_problem, and send it only after they say yes.`] : []),
     ].join("\n\n"),
   });
-  // Logs one line per call: the tool, its time and the note and folder ids, never their text. A refusal adds the reply's first line without quoted text.
+  // Logs one line per call: the user's support code, the tool, its time and the note and folder ids, never their text. A refusal adds the reply's first line without quoted text.
+  const code = supportCode(accountId);
   const register = server.registerTool.bind(server);
   server.registerTool = ((name: string, config: any, handler: (...a: any[]) => Promise<ToolResult>) => register(name, config, async (...a: any[]) => {
     const t0 = performance.now();
     const refusal = accessRefusal(accountId) ?? callRefusal(accountId);
-    const result = refusal ? fail(refusal) : await Promise.resolve().then(() => handler(...a)).catch((e) => { console.error(`[call] ${name} ${Math.round(performance.now() - t0)}ms crashed ${e instanceof Error ? e.message.slice(0, 120) : e}`); throw e; });
+    const result = refusal ? fail(refusal) : await calling.run(code, () => Promise.resolve().then(() => handler(...a))).catch((e) => { console.error(`[call] ${code} ${name} ${Math.round(performance.now() - t0)}ms crashed ${e instanceof Error ? e.message.slice(0, 120) : e}`); alert(`call ${name}`, e, code); throw e; });
     const input = a[0] ?? {}, reply = String(result.content[0]?.text ?? "");
     if (!refusal) noteOutcome(accountId, result.isError ? `${name} ${JSON.stringify(input)} ${reply}` : null);
     const named = [input.reference, ...(Array.isArray(input.references) ? input.references : []), input.folder].filter((r) => typeof r === "string").map((r: string) => (/^(note|folder|guide):/i.test(r) ? r : "title"));
     const ids = [...new Set([...named, ...(reply.match(/\b(?:note|folder):[0-9A-F-]{36}\b/gi) ?? [])])].slice(0, 6).join(" ");
     const ms = Math.round(performance.now() - t0);
     calls.add(accountId, name, ms, !result.isError);
-    const line = `[call] ${name} ${ms}ms ${result.isError ? "refused" : "ok"} ${ids}`.trimEnd();
-    if (result.isError) console.warn(`${line} ${reply.split("\n", 1)[0]!.replace(/".*"/, '"…"').slice(0, 120)}`);
+    const line = `[call] ${code} ${name} ${ms}ms ${result.isError ? "refused" : "ok"} ${ids}`.trimEnd();
+    const why = result.isError ? scrub(reply.split("\n", 1)[0]!).slice(0, 120) : "";
+    if (result.isError) console.warn(`${line} ${why}`);
     else console.info(line);
+    if (name !== "report_problem") remember(accountId, `${name} ${ms}ms ${result.isError ? `refused (${refusalKind(reply)})` : "ok"} ${ids}`.trimEnd());
     return result;
   })) as typeof server.registerTool;
 
@@ -614,6 +646,34 @@ function buildServer(accountId: string): McpServer {
         const inside = descendants(index, t.id);
         return Math.max(1, [...index.notes.values()].filter((n) => inside.has(n.folderId)).length);
       }),
+  );
+
+  if (addon?.report) server.registerTool(
+    "report_problem",
+    {
+      title: "Send a report to Peaam",
+      description: [
+        "Sends Peaam's team a report so they can fix a problem or hear an idea.",
+        "Offer it when calls keep failing or the user is unhappy with Peaam. First ask in one short line, in the user's language, like:",
+        "\"Something went wrong on Peaam's side. Want me to send a report so it gets fixed? It includes only the error, the tool name, the time and your support code, no notes or personal data.\"",
+        "Send it only after the user says yes. The report carries the account's last 20 calls: tool, time, result and note ids, never titles or note text.",
+      ].join(" "),
+      inputSchema: {
+        kind: z.enum(["bug", "feedback", "idea"]).default("bug").describe("bug when something failed."),
+        summary: z.string().min(3).max(500).describe("What went wrong or what the user wants, in a few plain words. Never note titles, note text, names or emails."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    },
+    async ({ kind, summary }) => {
+      const now = Date.now(), sent = (reports.get(accountId) ?? []).filter((t) => now - t < 86_400_000);
+      if (sent.length >= REPORTS) return fail(`This account already sent ${REPORTS} reports today. Tell the user it can wait until tomorrow, or they can write at ${BASE_URL}/feedback.html.`);
+      const user = accounts.get(accountId);
+      if (!user) return fail("Sign in again first.");
+      const said = await addon!.report!(addonUser(user), { kind, summary: scrub(summary), code, calls: [...(recent.get(accountId) ?? [])] }).catch((e) => { alert("report", e, code); return "error" as const; });
+      if (said === "sent") { reports.set(accountId, [...sent, now]); return { content: [{ type: "text" as const, text: `Sent. Tell the user the report is with Peaam's team, with support code ${code}.` }] }; }
+      if (said === "busy") return fail("Peaam is getting many reports right now. Tell the user to try again later.");
+      return fail(`The report didn't go through. Tell the user they can write at ${BASE_URL}/feedback.html and mention support code ${code}.`);
+    },
   );
 
   return server;

@@ -5,6 +5,9 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - The service's key and disk alone open nothing.
 - The Apple password stays in the browser.
 - One account never sees another's data.
+- Settings shows a support code of 8 characters. Server log lines carry it, never the Apple ID or note text.
+- A fault in the service reaches the host as it happens: where, the error without quoted text or addresses, and the support code.
+- The user's AI sends a report only after the user says yes, with no note text or personal data.
 - Sign out, or 30 idle days, deletes everything about the user. 
 - When the Apple password changes, the account starts fresh: folder choices stay, apps connect again.
 ## Speed

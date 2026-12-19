@@ -1,5 +1,6 @@
 import { UA, absorbCookies, cookieHeader, type Jar } from "./session";
 import { BASE_URL } from "../config";
+import { supportCode } from "../crypto";
 import { accounts, webVersion, type Account, type AppleState } from "../store";
 import { NOTES_ZONE, type CloudKitRecord, type RecordDelete, type RecordUpdate } from "./codec/cloudkit";
 
@@ -138,7 +139,7 @@ export class AppleClient {
     const label = url.replace(/^https?:\/\/[^/]+/, "").replace(/\?.*/, "");
     const res = await send();
     const ms = Math.round(performance.now() - t0);
-    if (!res.ok || ms > 2000) console.warn(`[apple] ${res.status} ${label} ${ms}ms`);
+    if (!res.ok || ms > 2000) console.warn(`[apple] ${supportCode(this.accountId)} ${res.status} ${label} ${ms}ms`);
     absorbCookies(this.state.jar, res);
     if (cookieHeader(this.state.jar) !== before) accounts.saveState(this.accountId, this.state);
     const text = await res.text();

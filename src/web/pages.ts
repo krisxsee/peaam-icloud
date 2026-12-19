@@ -1,4 +1,5 @@
 import { COMMIT_URL, MCP_URL } from "../config";
+import { supportCode } from "../crypto";
 import { version } from "../../package.json";
 import { TRASH_FOLDER_RECORD_NAME } from "../apple/codec/encodeNoteRecord";
 import { allowedFromGrants, DEFAULT_FOLDER, type AccountIndex } from "../core/index";
@@ -396,7 +397,7 @@ export function settingsPage(input: SettingsInput): string {
   // The title changes only when something is broken; each row tells its own state.
   const title = needs && access?.bad ? "Two things need you" : needs || access?.bad ? "One thing needs you" : "Settings";
   return page("Settings", [
-    { id: "settings", title, content: rows.join("\n") },
+    { id: "settings", title, content: rows.join("\n"), foot: appFoot(`Not affiliated with Apple<br>Support code ${supportCode(account.id)}`) },
     { id: "sign-out", hidden: true, title: "Sign out?", note: `This ends AI access and erases temporary data. Next time, Peaam will need a while to index your notes again.${access ? ` ${access.signOut}` : ""}`, content: `${row({ ...apple, state: "ok", sub: account.apple_id })}
 <form class="pair" method="post" action="/logout"><button type="button" class="button" data-click="show" data-show="settings">Stay</button><button type="submit" class="button primary">Sign out</button></form>` },
   ], { data: { next: input.next ?? "/settings", mark: input.mark, ...(needs ? {} : { apps: String(apps.length), unused: String(!lastCall) }) } });

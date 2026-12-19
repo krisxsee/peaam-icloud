@@ -17,7 +17,15 @@ export type Addon = {
   signedIn(user: AddonUser, key: Buffer): void;
   /** True for an account that outlives sign out and idle days. */
   keeps(accountId: string): boolean;
+  /** Files a report the user agreed to send from their AI. Optional. */
+  report?(user: AddonUser, report: Report): Promise<"sent" | "busy" | "off" | "error">;
+  /** Hears about a fault in the service, as it happens. Optional, never waited on. */
+  alert?(fault: Fault): void;
 };
+/** What a user's AI sends: the user's own words and the account's last calls as logged, never note text. */
+export type Report = { kind: "feedback" | "idea" | "bug"; summary: string; code: string; calls: string[] };
+/** A fault with quoted text and addresses removed: where it happened, its message and first frames, and the user's support code when a call raised it. */
+export type Fault = { where: string; message: string; stack: string; code?: string };
 export type AddonUser = { id: string; key: string; email: string };
 /** A row in settings that can pause AI access: `open` allows it, `bad` asks the user to act. `waiting`, `refusal` and `signOut` are what settings, the AI and the sign-out page say. */
 export type Access = { open: boolean; bad: boolean; icon: string; title: string; sub: string; action: { label: string; path: string; post: boolean }; waiting: string; refusal: string; signOut: string };
@@ -27,5 +35,16 @@ const path = resolve(DATA_DIR, "addon.js");
 export const addon: Addon | null = existsSync(path)
   ? (await import(path)).default({ dir: DATA_DIR, origin: BASE_URL, page, lookupHash, lockKey, openKey } satisfies Host)
   : null;
+
+/** Removes quoted text and addresses, which can hold a note's words or a user's email. */
+export const scrub = (s: string) => s.replace(/"[^"]*"|'[^']*'|\u201c[^\u201d]*\u201d/g, '"…"').replace(/[^\s@"']+@[^\s@"']+/g, "[email]");
+
+/** Tells the host about a fault, scrubbed. Never throws. */
+export function alert(where: string, e: unknown, code?: string) {
+  if (!addon?.alert) return;
+  const err = e instanceof Error ? e : new Error(String(e));
+  const stack = (err.stack ?? "").split("\n").map((l) => l.trim()).filter((l) => l.startsWith("at ")).slice(0, 4).map(scrub).join("\n");
+  try { addon.alert({ where, message: scrub(`${err.name}: ${err.message}`).slice(0, 200), stack, code }); } catch {}
+}
 
 export const addonUser = (a: Account): AddonUser => ({ id: a.id, key: a.apple_key, email: a.apple_id });

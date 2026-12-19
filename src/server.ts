@@ -10,7 +10,7 @@ import { accounts, calls, kept, oauth, signinFails } from "./store";
 import { sameOrigin, webRoutes } from "./web/routes";
 import { refreshWebVersion } from "./apple/client";
 import { forgetAccount, unloadIdle } from "./core/index";
-import { addon } from "./addon";
+import { addon, alert } from "./addon";
 
 const app = new Hono();
 
@@ -62,6 +62,7 @@ app.route("/", webRoutes);
 
 app.onError((e, c) => {
   console.error(`[http] ${c.req.method} ${c.req.path}:`, e instanceof Error ? e.message : e);
+  alert(`http ${c.req.method} ${c.req.routePath}`, e);
   return c.text("Something went wrong.", 500);
 });
 

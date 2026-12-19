@@ -31,6 +31,8 @@ const signKey = subkey("sign");
 export const lookupHash = (value: string): string => createHmac("sha256", lookupKey).update(value.trim().toLowerCase()).digest("hex");
 
 /** A keyed signature: a value the service handed out comes back only unchanged. */
+/** A short code the user reads out from Settings: it marks their log lines, so a report finds them. It names no one. */
+export const supportCode = (accountId: string): string => createHash("sha256").update(`support:${accountId}`).digest("hex").slice(0, 8).toUpperCase();
 export const sign = (value: string): string => createHmac("sha256", signKey).update(value).digest("base64url");
 
 function sealWith(key: Uint8Array, value: string): Uint8Array {
