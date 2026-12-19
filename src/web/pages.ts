@@ -17,8 +17,8 @@ const CSS = `
   --space-4: 4px; --space-8: 8px; --space-12: 12px; --space-16: 16px; --space-24: 24px; --space-48: 48px; --radius-16: 16px; --radius-48: 48px; --radius-999: 999px;
   --snap: cubic-bezier(.2,.7,.2,1); --opacity-white-30: rgba(255,255,255,.3); --opacity-blue-900-3: rgba(23,48,107,.03); --glass-edge: inset .8px .8px #fff, inset -.8px -.8px #fff, inset 7px 7px 12px rgba(0,0,0,.023), inset -7px -7px 12px rgb(250,255,255); --glass: var(--glass-edge), 0 44px 100px var(--opacity-blue-900-3);
   --sf-pro: -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif; --settle: cubic-bezier(.22,1,.36,1);
-  --text-heading: 700 34px/1.125 var(--sf-pro); --text-title-large: 600 22px/normal var(--sf-pro); --text-question: 600 18px/normal var(--sf-pro);
-  --text-body-large: 400 17px/1.5 var(--sf-pro); --text-body: 400 16px/1.5 var(--sf-pro); --text-button: 600 17px/20px var(--sf-pro); --text-button-small: 600 15px/20px var(--sf-pro); --text-caption: 400 15px/normal var(--sf-pro);
+  --text-page-title: 700 34px/1.125 var(--sf-pro); --text-title: 600 18px/normal var(--sf-pro);
+  --text-body: 400 16px/1.5 var(--sf-pro); --text-button: 600 16px/20px var(--sf-pro); --text-button-small: 600 15px/20px var(--sf-pro); --text-caption: 400 15px/normal var(--sf-pro);
   font: var(--text-body); color: var(--color-blue-700); background: var(--color-blue-50); color-scheme: light; -webkit-text-size-adjust: 100%; -webkit-font-smoothing: antialiased; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 /* On an HDR screen the light shines past white, which CSS colors can't name, so each is a one pixel HDR image. */
 :root { --bright-blue: linear-gradient(color-mix(in srgb, var(--color-blue-500) 95%, var(--color-white-100)) 0 0); --soft-white: linear-gradient(#fff, #fff); }
@@ -38,8 +38,8 @@ svg { display: block; flex: none; }
 .live path { fill: none; }
 main { flex: 1; width: 100%; display: flex; flex-direction: column; align-items: center; gap: var(--space-24); }
 header { width: 100%; max-width: 640px; display: grid; justify-items: center; gap: var(--space-8); text-align: center; }
-h1 { font: var(--text-heading); letter-spacing: -.02em; color: var(--color-blue-900); text-wrap: balance; overflow-wrap: anywhere; }
-header p { max-width: 560px; font: var(--text-body-large); text-wrap: balance; }
+h1 { font: var(--text-page-title); letter-spacing: -.02em; color: var(--color-blue-900); text-wrap: balance; overflow-wrap: anywhere; }
+header p { max-width: 560px; font: var(--text-body); text-wrap: balance; }
 .card { position: relative; width: 100%; max-width: 480px; padding: var(--space-24); }
 .glass { position: absolute; inset: 0; border-radius: var(--radius-48); background: var(--opacity-white-30); box-shadow: var(--glass); }
 .content { position: relative; }
@@ -97,15 +97,15 @@ input { width: 100%; border: 0; outline: 0; background: var(--color-white-100); 
 .failed input[type=password] { --ring: var(--color-pink-500); } .failed .digits i { box-shadow: inset 0 0 0 2px var(--color-pink-500); }
 /* One hidden field over six boxes that show its digits; the next empty box is ringed. */
 .digits { position: relative; display: grid; grid-template-columns: repeat(3, 1fr) var(--space-16) repeat(3, 1fr); gap: var(--space-8); }
-.digits i { display: grid; place-items: center; height: 64px; border-radius: var(--radius-16); background: var(--color-white-100); color: var(--color-blue-900); font: var(--text-title-large); }
+.digits i { display: grid; place-items: center; height: 64px; border-radius: var(--radius-16); background: var(--color-white-100); color: var(--color-blue-900); font: var(--text-title); }
 .digits i:nth-child(4) { grid-column: 5; }
 .digits input { position: absolute; inset: 0; background: none; font: var(--text-body); letter-spacing: -1ch; -webkit-text-fill-color: transparent; caret-color: transparent; }
 .digits input::selection { background: none; }
 form:not(.failed) .digits:focus-within :is(i:first-child:empty, i:not(:empty) + i:empty, i:nth-child(6):not(:empty)) { box-shadow: inset 0 0 0 2px var(--color-blue-500); }
 .error { display: flex; gap: var(--space-8); font: var(--text-caption); color: var(--color-blue-900); padding-block: var(--space-8); margin-top: -16px; } .digits + .error { margin-top: -12px; }
-.notice { display: grid; justify-items: center; gap: var(--space-12); padding-block: var(--space-8); text-align: center; font: var(--text-body-large); color: var(--color-blue-900); text-wrap: balance; }
+.notice { display: grid; justify-items: center; gap: var(--space-12); padding-block: var(--space-8); text-align: center; font: var(--text-body); color: var(--color-blue-900); text-wrap: balance; }
 /* The number stands beside the first line, so a longer step leaves it in place. */
-.step { display: flex; gap: var(--space-16); font: var(--text-body-large); color: var(--color-blue-900); } .step span { padding-block: 5px; }
+.step { display: flex; gap: var(--space-16); font: var(--text-body); color: var(--color-blue-900); } .step span { padding-block: 6px; }
 .step b { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--color-blue-900); color: var(--color-white-100); font: var(--text-button-small); }
 .pill { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4); border-radius: var(--radius-999); background: var(--color-white-100); }
 .pill code { flex: 1; margin-right: var(--space-8); padding-left: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--text-body); color: var(--color-blue-900); user-select: all; }
@@ -130,11 +130,11 @@ main:has([value=claude]:checked) [data-ai=claude], main:has([value=chatgpt]:chec
 .badge.ok { background: var(--color-blue-500); color: var(--color-white-100); box-shadow: none; }
 .badge.bad { background: var(--color-pink-500); color: var(--color-white-100); box-shadow: none; }
 .texts { flex: 1; display: grid; gap: var(--space-4); font: var(--text-caption); overflow-wrap: anywhere; }
-.texts b { font: var(--text-question); color: var(--color-blue-900); }
+.texts b { font: var(--text-title); color: var(--color-blue-900); }
 .link { position: relative; font: var(--text-button-small); color: var(--color-blue-500); white-space: nowrap; }
 .link::after { content: ""; position: absolute; inset: -13px -8px; }
 .item, .ghost { display: flex; align-items: center; gap: var(--space-12); min-height: 44px; }
-.item label { flex: 1; display: flex; align-items: center; gap: var(--space-12); padding: var(--space-8) 0; font: var(--text-body-large); cursor: pointer; }
+.item label { flex: 1; display: flex; align-items: center; gap: var(--space-12); padding: var(--space-8) 0; font: var(--text-body); cursor: pointer; }
 .item label:has(:checked, :indeterminate) { color: var(--color-blue-900); }
 .check, .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
 .check:focus-visible + .fico { outline: 2px solid var(--color-blue-500); outline-offset: 2px; border-radius: 6px; }
@@ -157,7 +157,7 @@ main:has([value=claude]:checked) [data-ai=claude], main:has([value=chatgpt]:chec
 .ghost { animation: breathe 1.8s ease-in-out infinite; } .ghost + .ghost { animation-delay: .3s; }
 .ghost i { width: 26px; height: 12px; border-radius: var(--radius-999); background: var(--color-blue-700); opacity: .2; } .ghost svg + i { width: 112px; margin-right: auto; } .ghost + .ghost svg + i { width: 76px; }
 @keyframes breathe { 50% { opacity: .35; } }
-@media (max-width: 480px) { :root { --text-question: 600 16px/normal var(--sf-pro); --text-button: 600 16px/20px var(--sf-pro); } .row { gap: var(--space-12); } .pill code { font-size: 14px; padding-left: var(--space-12); margin-right: var(--space-4); } .button.small { padding-inline: var(--space-16); } .switch .button.small { font-size: 14px; } }
+@media (max-width: 480px) { .row { gap: var(--space-12); } .pill code { font-size: 14px; padding-left: var(--space-12); margin-right: var(--space-4); } .button.small { padding-inline: var(--space-16); } .switch .button.small { font-size: 14px; } }
 /* The browser animates page changes: new contents show at once, the box glides to its new size. */
 @view-transition { navigation: auto; }
 header { view-transition-name: title; } .glass { view-transition-name: box; } .content { view-transition-name: content; }
