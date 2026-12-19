@@ -1,4 +1,4 @@
-import { resolve4, resolve6 } from "node:dns/promises";
+import { Resolver } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
 import { BlockList, isIP } from "node:net";
@@ -42,6 +42,8 @@ function publicUrl(raw: string): URL {
 /** Fetches a small public document at the address its host was checked at, so a fetch can't reach the internal network. */
 export const fetchPublic = async (raw: string, limit: number): Promise<Uint8Array> => (await download(raw, limit)).bytes;
 
+// A name server that stays silent gives up in about 5 seconds.
+const names = new Resolver({ timeout: 2000, tries: 2 });
 async function destination(url: URL): Promise<{ address: string; family: 4 | 6 }> {
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const literal = isIP(host);
@@ -50,7 +52,8 @@ async function destination(url: URL): Promise<{ address: string; family: 4 | 6 }
     return { address: host, family: literal as 4 | 6 };
   }
   // Asks the name servers directly: the system's lookup runs one at a time, so a page of links timed out.
-  const addresses = await resolve4(host).catch(() => resolve6(host)).catch(() => []);
+  const [v4, v6] = await Promise.all([names.resolve4(host).catch(() => []), names.resolve6(host).catch(() => [])]);
+  const addresses = v4.length ? v4 : v6;
   const address = addresses[0];
   if (!address) throw new EditRefused("That address's host could not be found.");
   if (!addresses.every(publicAddress)) throw new EditRefused("Private network addresses cannot be fetched.");

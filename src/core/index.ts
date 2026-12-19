@@ -5,7 +5,7 @@ import { TRASH_FOLDER_RECORD_NAME } from "../apple/codec/encodeNoteRecord";
 import { decodeNoteString } from "../apple/codec/noteText";
 import { decodeNoteEmbedSlots, OBJECT_REPLACEMENT_CHARACTER } from "../apple/codec/noteAttachments";
 import { gridFromTableDocument, parseTableDocument, showCellEmbeds, tableEmbedIds } from "../apple/codec/decodeTableRecord";
-import { TABLE_UTI } from "../apple/codec/uti";
+import { kindOf, TABLE_UTI } from "../apple/codec/uti";
 import { folderOrder } from "../apple/codec/folderOrder";
 import { accounts, db, grants, kept, noteIndex, type Grant } from "../store";
 import { lock, lockIdle } from "../crypto";
@@ -26,7 +26,9 @@ export const isTrash = (index: AccountIndex, folder: string) => {
  * Every note's structure comes from the zone walk; title, snippet and body are fetched only in granted folders.
  * `textTag` is the change tag the text was fetched at; text is fresh while it equals `tag`.
  */
-export type NoteMeta = { id: string; title: string; snippet: string; body: string; folderId: string; modified: number; created: number; tag?: string; textTag?: string; /** Attachment types the note holds, for the search type filter. */ types?: string[] };
+export type NoteMeta = { id: string; title: string; snippet: string; body: string; folderId: string; modified: number; created: number; tag?: string; textTag?: string; embeds?: Embed[] };
+/** An embed a note holds. A file keeps its text for search, its name on line one; other text is part of the body. */
+export type Embed = { id: string; uti: string; text: string };
 export type FolderMeta = { id: string; title: string; parentId: string | null };
 /** A note as last read or written, with its files, their preview sizes and its table cells' links. `null` marks one Apple doesn't have. */
 export type Seen = { record: CloudKitRecord; related: Map<string, CloudKitRecord | null> };
@@ -65,6 +67,8 @@ export type AccountIndex = {
 // The walk carries structure only: folders, and which folder each note is in.
 const WALK_KEYS = ["TitleEncrypted", "Folder", "ParentFolder", "ModificationDate", "CreationDate", "Deleted", "StandardizedContentEncrypted", "IsSystemPaper", "Note", "MergeableDataEncrypted"];
 const WALK_TYPES = ["Note", "Folder", "Hashtag", "Note_UserSpecific", "Folder_UserSpecific", "AccountData"];
+// Once built, the walk also tells which notes' embeds changed.
+const EMBED_TYPES = ["Attachment", "InlineAttachment", "Attachment_UserSpecific"];
 // Text is looked up per note, only for notes in granted folders.
 const TEXT_KEYS = ["TitleEncrypted", "SnippetEncrypted", "TextDataEncrypted", "Folder", "ModificationDate", "CreationDate", "Deleted", "ReplicaIDToNotesVersionDataEncrypted", "ReplicaIDToUserIDEncrypted"];
 const EMBED_TEXT_KEYS = ["MergeableDataEncrypted", "AltTextEncrypted", "SummaryEncrypted", "HandwritingSummaryEncrypted", "TitleEncrypted", "URLStringEncrypted"];
@@ -107,8 +111,13 @@ const num = (field: any): number => (typeof field?.value === "number" ? field.va
 export const stamp = (record: CloudKitRecord, which: "created" | "modified"): number =>
   num(record.fields[which === "created" ? "CreationDate" : "ModificationDate"]) || record[which]?.timestamp || 0;
 
-// Searchable text: everything after the title paragraph, embeds blanked.
-const searchable = (text: string): string => text.slice(text.indexOf("\n") + 1).replaceAll(OBJECT_REPLACEMENT_CHARACTER, " ");
+/** Whether an embed is a file or card rather than text of the note. */
+export const isFile = (e: Embed) => !["table", "other"].includes(kindOf(e.uti));
+// Searchable text: everything after the title paragraph, then tables, tags and links. Files keep their own.
+const searchable = (text: string, embeds: Embed[]) => ({
+  body: [text.slice(text.indexOf("\n") + 1).replaceAll(OBJECT_REPLACEMENT_CHARACTER, " "), ...embeds.flatMap((e) => (isFile(e) ? [] : e.text))].filter(Boolean).join("\n"),
+  embeds: embeds.map((e) => (isFile(e) ? e : { ...e, text: "" })),
+});
 // A note's title as the user sees it: its whole first line without embeds. Apple stores it cut to 76 characters.
 export const titleOf = (text: string): string => text.split("\n", 1)[0]!.replaceAll(OBJECT_REPLACEMENT_CHARACTER, "").trim();
 
@@ -119,7 +128,7 @@ function embedIds(name: string, field: any): { id: string; uti: string }[] {
   catch (e: any) { console.warn("[index] unreadable", "embeds", name, e?.name); return []; }
 }
 
-// What search sees of an embed: table cells one row per line with tags and links, a hashtag, text Apple read in an image or drawing, a file name or a link's title.
+// What search sees of an embed: table cells one row per line with tags and links, a hashtag, or a file's name or link's title, then text Apple read in it.
 export function embedText(uti: string, record: CloudKitRecord | null | undefined, cellText: (id: string) => string | undefined = () => undefined): string {
   if (!record) return "";
   const f: any = record.fields;
@@ -128,7 +137,7 @@ export function embedText(uti: string, record: CloudKitRecord | null | undefined
     try { return typeof data === "string" ? showCellEmbeds(gridFromTableDocument(parseTableDocument(Buffer.from(data, "base64"))), cellText).map((row) => row.map((c) => c.text.replaceAll(OBJECT_REPLACEMENT_CHARACTER, " ")).join(" ")).join("\n") : ""; }
     catch (e: any) { console.warn("[index] unreadable", "table", record.recordName, e?.name); return ""; }
   }
-  return [text(f.AltTextEncrypted), text(f.TitleEncrypted), text(f.URLStringEncrypted), text(f.SummaryEncrypted), text(f.HandwritingSummaryEncrypted)].filter(Boolean).join("\n");
+  return [text(f.TitleEncrypted), text(f.AltTextEncrypted), text(f.URLStringEncrypted), text(f.SummaryEncrypted), text(f.HandwritingSummaryEncrypted)].filter(Boolean).join("\n");
 }
 
 // A note's text; an undecodable body reads as empty.
@@ -175,6 +184,10 @@ function apply(accountId: string, index: AccountIndex, record: any) {
     const note = index.notes.get(noteId);
     const folderId = note && (note.folderId === QUICK_NOTES || note.folderId === DEFAULT_FOLDER) ? placement(index, noteId, DEFAULT_FOLDER) : note?.folderId;
     if (note && folderId && note.folderId !== folderId) { note.folderId = folderId; noteIndex.upsertNote(accountId, note); }
+  } else if (EMBED_TYPES.includes(record.recordType)) {
+    // A file changed elsewhere, such as a photo a device has just read: its note's text is fetched again.
+    const note = index.notes.get(ref(f.Note) ?? "");
+    if (note?.textTag && ![...index.seen.values()].some((s) => s.related.get(record.recordName)?.recordChangeTag === record.recordChangeTag)) note.textTag = "";
   } else if (record.recordType === "Note") {
     if (gone) {
       index.notes.delete(record.recordName);
@@ -194,7 +207,7 @@ function apply(accountId: string, index: AccountIndex, record: any) {
       created: stamp(record, "created"),
       tag: record.recordChangeTag,
       textTag: was?.textTag,
-      types: was?.types,
+      embeds: was?.embeds,
     };
     index.notes.set(meta.id, meta);
     noteIndex.upsertNote(accountId, meta);
@@ -236,7 +249,7 @@ function hydrate(client: AppleClient, index: AccountIndex): Promise<void> {
       if (!allowed.has(n.folderId)) { if (n.textTag !== undefined || n.title || n.body || n.snippet) purge.push(n); }
       else if (n.textTag === undefined || n.textTag !== n.tag) want.push(n.id);
     }
-    for (const n of purge) { n.title = ""; n.snippet = ""; n.body = ""; n.textTag = undefined; n.types = undefined; }
+    for (const n of purge) { n.title = ""; n.snippet = ""; n.body = ""; n.textTag = undefined; n.embeds = undefined; }
     if (purge.length) db.transaction(() => { for (const n of purge) noteIndex.upsertNote(client.accountId, n); })();
     if (!want.length) return;
     // Each note comes with its embeds, so table cells, hashtags, image text and file names are searchable.
@@ -254,12 +267,11 @@ function hydrate(client: AppleClient, index: AccountIndex): Promise<void> {
         const f: any = r.fields ?? {};
         if (isGone(r)) { index.notes.delete(r.recordName); noteIndex.deleteNote(client.accountId, r.recordName); continue; }
         if (typeof f.ReplicaIDToNotesVersionDataEncrypted?.value === "string" && typeof f.ReplicaIDToUserIDEncrypted?.value === "string") maps = { notesVersion: f.ReplicaIDToNotesVersionDataEncrypted.value, userId: f.ReplicaIDToUserIDEncrypted.value };
-        const embeds = embedsOf.get(r.recordName) ?? [];
+        const embeds = (embedsOf.get(r.recordName) ?? []).map((e) => ({ ...e, text: embedText(e.uti, embedRecords.get(e.id), (id) => embedText("", embedRecords.get(id)) || undefined) }));
         const body = noteText(r.recordName, f.TextDataEncrypted);
         n.title = titleOf(body) || titleOf(text(f.TitleEncrypted));
         n.snippet = text(f.SnippetEncrypted);
-        n.body = [searchable(body), ...embeds.map((e) => embedText(e.uti, embedRecords.get(e.id), (id) => embedText("", embedRecords.get(id)) || undefined))].filter(Boolean).join("\n");
-        n.types = embeds.map((e) => e.uti);
+        Object.assign(n, searchable(body, embeds));
         n.modified = num(f.ModificationDate) || n.modified;
         n.tag = r.recordChangeTag;
         n.textTag = r.recordChangeTag;
@@ -288,9 +300,9 @@ export function rememberMaps(accountId: string, maps: ReplicaMaps) {
 }
 
 // A note just written: searchable at once, fresh at the tag Apple returned.
-export function rememberNote(accountId: string, index: AccountIndex, note: { id: string; title: string; text: string; types: string[]; folderId: string; modified: number; created: number; tag: string }) {
-  const body = searchable(note.text);
-  const meta: NoteMeta = { id: note.id, title: note.title, snippet: body.split("\n").find((l) => l.trim())?.trim() ?? "", body, folderId: note.folderId, modified: note.modified, created: note.created, tag: note.tag, textTag: note.tag, types: note.types };
+export function rememberNote(accountId: string, index: AccountIndex, note: { id: string; title: string; text: string; embeds: Embed[]; folderId: string; modified: number; created: number; tag: string }) {
+  const { body, embeds } = searchable(note.text, note.embeds);
+  const meta: NoteMeta = { id: note.id, title: note.title, snippet: body.split("\n").find((l) => l.trim())?.trim() ?? "", body, folderId: note.folderId, modified: note.modified, created: note.created, tag: note.tag, textTag: note.tag, embeds };
   index.notes.set(note.id, meta);
   noteIndex.upsertNote(accountId, meta);
 }
@@ -344,7 +356,8 @@ async function walk(client: AppleClient, index: AccountIndex, fromScratch: boole
   const building = !index.ready;
   if (building) index.progress ??= { pages: 0, records: 0, startedAt: Date.now() };
   for (let more = true; more; ) {
-    const page = await client.zoneChanges({ syncToken: index.syncToken, desiredKeys: WALK_KEYS, desiredRecordTypes: WALK_TYPES });
+    const page = await client.zoneChanges({ syncToken: index.syncToken, desiredKeys: WALK_KEYS, desiredRecordTypes: index.ready ? [...WALK_TYPES, ...EMBED_TYPES] : WALK_TYPES });
+    for (const r of page.records) for (const [id, s] of index.seen) if (s.related.has(r.recordName) && s.related.get(r.recordName)?.recordChangeTag !== r.recordChangeTag) index.seen.delete(id);
     more = page.moreComing;
     if (building && !more) index.ready = true;
     db.transaction(() => {

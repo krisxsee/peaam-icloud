@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { descendants, folderPath, type AccountIndex, type NoteMeta } from "./index";
+import { descendants, folderPath, isFile, type AccountIndex, type NoteMeta } from "./index";
 import { EditRefused } from "./edit";
 import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "../apple/codec/noteAttachments";
 import { kindOf } from "../apple/codec/uti";
@@ -54,8 +54,21 @@ function oneEditApart(a: string, b: string): boolean {
   return s.slice(i) === l.slice(i + 1);
 }
 
-type Hit = { note: NoteMeta; /** How the note starts, or the passage that best matches the query. */ excerpt: string };
-type Row = { row: number; title: string; body: string; place: string };
+type Hit = { note: NoteMeta; /** How the note starts, or the passage that best matches the query. */ excerpt: string; /** Files the query matches, by kind, name and the words found. */ files: string[] };
+type Row = { row: number; title: string; body: string; files: string; place: string };
+// Each file on a line of its own, its name apart from the text Apple read in it.
+const fileLines = (n: NoteMeta) => (n.embeds ?? []).filter(isFile).map((e) => e.text.replace("\n", "\t").replace(/\n/g, " ")).join("\n");
+// Marks around the words found.
+const FOUND = "\u0001", END = "\u0002";
+const unmarked = (text: string) => text.replace(/[\u0001\u0002]/g, "");
+function matchedFiles(n: NoteMeta, marked: string): string[] {
+  const files = (n.embeds ?? []).filter(isFile);
+  return marked.split("\n").flatMap((line, i) => {
+    if (!line.includes(FOUND)) return [];
+    const [name = "", read = ""] = line.split("\t"), at = name.includes(FOUND) ? -1 : read.indexOf(FOUND);
+    return [`${kindOf(files[i]!.uti)} ${unmarked(name).slice(0, 80)}${at < 0 ? "" : `: …${unmarked(read.slice(Math.max(0, at - 30), at + 60)).trim()}…`}`];
+  }).slice(0, 3);
+}
 
 // Each account's search table, in memory only, dropped with its index.
 const tables = new WeakMap<AccountIndex, { db: Database; rows: Map<string, Row> }>();
@@ -66,21 +79,21 @@ function tableOf(index: AccountIndex): Database {
   if (!table) {
     const db = new Database(":memory:");
     // "#" stays part of a word, so a tag matches itself; its bare word has its own column.
-    db.run(`CREATE VIRTUAL TABLE notes USING fts5(title, body, tags, place, id UNINDEXED, tokenize = "porter unicode61 remove_diacritics 2 tokenchars '#'")`);
+    db.run(`CREATE VIRTUAL TABLE notes USING fts5(title, body, files, tags, place, id UNINDEXED, tokenize = "porter unicode61 remove_diacritics 2 tokenchars '#'")`);
     db.run("CREATE VIRTUAL TABLE words USING fts5vocab(notes, row)");
     tables.set(index, table = { db, rows: new Map() });
   }
-  const { db, rows } = table, add = db.query("INSERT INTO notes (title, body, tags, place, id) VALUES (?, ?, ?, ?, ?)"), drop = db.query("DELETE FROM notes WHERE rowid = ?");
+  const { db, rows } = table, add = db.query("INSERT INTO notes (title, body, files, tags, place, id) VALUES (?, ?, ?, ?, ?, ?)"), drop = db.query("DELETE FROM notes WHERE rowid = ?");
   db.transaction(() => {
     for (const [id, was] of rows) if (!index.notes.has(id)) { drop.run(was.row); rows.delete(id); }
     for (const n of index.notes.values()) {
-      const was = rows.get(n.id), title = n.title, body = n.body || n.snippet;
-      if (!title && !body) { if (was) { drop.run(was.row); rows.delete(n.id); } continue; }
+      const was = rows.get(n.id), title = n.title, body = n.body || n.snippet, files = fileLines(n);
+      if (!title && !body && !files) { if (was) { drop.run(was.row); rows.delete(n.id); } continue; }
       const place = `${folderPath(index, n.folderId)} ${dateOf(n.modified)}`;
-      if (was && was.title === title && was.body === body && was.place === place) continue;
+      if (was && was.title === title && was.body === body && was.files === files && was.place === place) continue;
       if (was) drop.run(was.row);
       const tags = (`${title}\n${body}`.match(HASHTAG_RE) ?? []).map((t) => t.slice(1)).join(" ");
-      rows.set(n.id, { row: Number(add.run(title, body, tags, place, n.id).lastInsertRowid), title, body, place });
+      rows.set(n.id, { row: Number(add.run(title, body, files, tags, place, n.id).lastInsertRowid), title, body, files, place });
     }
   })();
   return db;
@@ -93,7 +106,7 @@ const quoted = (words: string) => `"${words.replaceAll('"', '""')}"`;
 // Every note holding any word of the query, best first by BM25; newest first with no query.
 export function rank(notes: NoteMeta[], index: AccountIndex, query: string): Hit[] {
   const terms = query.toLowerCase().match(WORD) ?? [];
-  if (!query.trim()) return [...notes].sort((a, b) => b.modified - a.modified).map((note) => ({ note, excerpt: note.snippet.slice(0, 100) }));
+  if (!query.trim()) return [...notes].sort((a, b) => b.modified - a.modified).map((note) => ({ note, excerpt: note.snippet.slice(0, 100), files: [] }));
   if (!terms.length) return [];
   const db = tableOf(index), has = db.query("SELECT 1 FROM notes WHERE notes MATCH ? LIMIT 1");
   // A whole word counts twice, as itself and as a word start; the whole phrase once more.
@@ -106,11 +119,9 @@ export function rank(notes: NoteMeta[], index: AccountIndex, query: string): Hit
       if ((t.length > 2 || UNSPACED.test(t)) && term.includes(t) || (t.length > 4 && Math.abs(term.length - t.length) < 2 && oneEditApart(term, t))) wanted.push(quoted(term));
   }
   const among = new Map(notes.map((n) => [n.id, n]));
-  const found = db.query("SELECT id, snippet(notes, 1, '', '', '…', 16) AS excerpt FROM notes WHERE notes MATCH ? ORDER BY bm25(notes, 10, 1, 1, 1)").all(wanted.join(" OR ")) as { id: string; excerpt: string }[];
-  return found.flatMap(({ id, excerpt }) => { const note = among.get(id); return note ? [{ note, excerpt }] : []; });
+  const found = db.query("SELECT id, snippet(notes, 1, '', '', '…', 16) AS excerpt, highlight(notes, 2, ?, ?) AS files FROM notes WHERE notes MATCH ? ORDER BY bm25(notes, 10, 1, 1, 1, 1)").all(FOUND, END, wanted.join(" OR ")) as { id: string; excerpt: string; files: string }[];
+  return found.flatMap(({ id, excerpt, files }) => { const note = among.get(id); return note ? [{ note, excerpt, files: matchedFiles(note, files) }] : []; });
 }
-
-const FILE_KINDS = ["image", "drawing", "scan", "pdf", "audio", "video", "link", "file"] as const;
 
 /** Tags used on shared notes, title included, most used first, so a new note reuses them. */
 export function sharedTags(index: AccountIndex, allowed: Set<string>): string[] {
@@ -133,7 +144,7 @@ export function skimNote(n: NoteMeta, index: AccountIndex): string {
   const body = n.body || n.snippet;
   const tags = [...new Set(body.match(HASHTAG_RE) ?? [])].slice(0, 6);
   const kinds = new Map<string, number>();
-  for (const t of n.types ?? []) { const k = kindOf(t); if ((FILE_KINDS as readonly string[]).includes(k)) kinds.set(k, (kinds.get(k) ?? 0) + 1); }
+  for (const e of (n.embeds ?? []).filter(isFile)) { const k = kindOf(e.uti); kinds.set(k, (kinds.get(k) ?? 0) + 1); }
   const files = [...kinds].map(([k, c]) => `${c} ${k === "link" ? "card" : k}${c > 1 ? "s" : ""}`);
   const title = n.title.trim();
   const opening = body.split("\n").map((l) => l.trim()).filter((l) => l && l !== title && l !== FFFC).slice(0, 2).join(" · ").replaceAll(FFFC, "").replace(/\s+/g, " ");
@@ -147,7 +158,7 @@ const WORDS = /#?[\p{L}\p{N}][\p{L}\p{M}\p{N}_\-]{2,}/gu;
 const telling = (w: string) => w.startsWith("#") || (w.length >= 4 && !/^\d+$/.test(w));
 function wordsOf(n: NoteMeta): Map<string, number> {
   const words = new Map<string, number>();
-  for (const w of `${n.title}\n${n.body || n.snippet}`.toLowerCase().match(WORDS) ?? []) if (telling(w)) words.set(w, (words.get(w) ?? 0) + 1);
+  for (const w of `${n.title}\n${n.body || n.snippet}\n${fileLines(n)}`.toLowerCase().match(WORDS) ?? []) if (telling(w)) words.set(w, (words.get(w) ?? 0) + 1);
   return words;
 }
 

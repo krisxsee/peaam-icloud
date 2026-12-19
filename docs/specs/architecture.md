@@ -35,6 +35,8 @@ An account and all of this lives until sign out or 30 idle days.
 - Memory holds an open key until the account idles an hour. After a restart, work waits for the account's next request.
 ## Read
 The note decodes into markdown, and each line maps to its place in the note.
+- A note read before comes from memory once the change feed says nothing in it changed, files included.
+- A first read asks for the note and its files together, by the ids the index keeps.
 ## Write
 One path for every change. Create edits an empty note.
 1. Base: the note as last handed out for whole markdown, the note now for edits, else the newest copy that holds the old text.
@@ -45,6 +47,7 @@ One path for every change. Create edits an empty note.
 ## Search
 - The index follows Apple's change feed: folders for all, text for shared ones.
 - Each search syncs first, up to 0.9 s.
+- File names and text in files have their own column, so a reply names the file that matched. A file changed on a device is read again.
 - SQLite full-text search ranks by BM25, in memory only. A word found nowhere falls back to the closest words in the notes.
 ## Drawing
 - `core/drawing.ts` turns svg into strokes and text boxes, `core/preview.ts` renders the pictures, `apple/codec/paperBundle.ts` writes Apple's format.
