@@ -139,7 +139,7 @@ const DRAWING_GUIDE = `Draw as a skilled illustrator: bold, expressive and finis
 - Default look until specified: monochrome line art, clean pencil lines of one weight; objects with volume as 3D or isometric wireframes, each at its own unusual product-showcase angle; flat doodles where they suit the subject better, never to save time.
 - Leave the background empty unless the picture needs one, so the note shows through in light and dark modes.
 - Inside a single-color shape or when needed to preserve transparency, erase details with a <mask> so the background shows through for contrast.
-- Inks: pencil (grainy, the default), pen, fountain, marker, monoline (one even width), crayon, watercolor (see-through washes, drawn as wide strokes). ink="..." and weight="thin|medium|thick" on the svg or any element set the tool and width.
+- Inks: pencil (grainy, the default), pen, fountain, marker (see-through), monoline (one even width), crayon, watercolor (see-through washes, drawn as wide strokes). ink="..." and weight="thin|medium|thick" on the svg or any element set the tool and width.
 - Lines sway like a hand; sway="false" straightens them.
 - A gradient paints as its first color; a <pattern> fill repeats its tile inside the shape; filters, style blocks and images draw nothing.
 - Text at least 14 tall. Notes paints text under all ink, so a filled shape covers the words on it.
