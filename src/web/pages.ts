@@ -212,7 +212,6 @@ export function page(title: string, screens: Screen[], opts: { data?: Record<str
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${esc(title)} · Peaam</title>
-<link rel="icon" href="data:,">
 <style>${CSS}</style>
 ${script("srp.js")}${script("app.js")}${script("logo.js")}${opts.head ?? ""}
 </head>
