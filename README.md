@@ -1,5 +1,13 @@
 # 🌀 Peaam
 Cowork with Apple Notes. Think together with Claude, ChatGPT or any other favorite AI tool. Create, find and synthesize on the go.
+
+---
+
+**Enjoying Peaam?** ⭐
+
+<a href="https://buymeacoffee.com/krisxsee"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" height="48"></a>
+
+
 ## What you get
 - **Work with your voice.** Just talk. Your notes get written, fixed and organized hands-free.
 - **Rich notes.** Reads and writes formatting, attachments, link cards, drawings and math.
@@ -23,9 +31,11 @@ Beta address: `https://peaam.com/mcp`
 
 Sign in with your Apple ID, pick folders, ask.
 
-Needs iCloud data access on the web. It's on unless you turned it off or turned on Advanced Data Protection: iPhone Settings > your name > iCloud > iCloud.com > Allow Data Access (Access iCloud Data on the Web before iOS 26.4).
+> [!IMPORTANT]
+> Peaam needs iCloud web access. To turn it on: iPhone Settings > your name > iCloud > iCloud.com > Allow Data Access.
+
 ## Trust
-Your notes stay in Apple. We keep only what's needed to connect. Don't want to trust us? [Run your own copy](#self-host).
+Your notes stay in Apple. We keep only what's needed to connect.
 - Your Apple password stays in your browser: sign-in uses a zero-knowledge proof (SRP).
 - Your browser makes a separate key from that password and sends it at sign-in. It opens your stored data, can't sign in to Apple, and is never stored.
 - Stored data is locked with your own key. Our key and disk alone open nothing.
@@ -36,9 +46,11 @@ Your notes stay in Apple. We keep only what's needed to connect. Don't want to t
 - Sign out, or 30 idle days, deletes everything we hold.
 - Every push to main deploys the hosted service, so the [deploy runs](https://github.com/krisxsee/peaam-icloud/actions/workflows/deploy.yml) show which commit is live.
 
-Found a way to break one? Report it privately through [GitHub](https://github.com/krisxsee/peaam-icloud/security/advisories/new), without passwords or note text.
+> [!NOTE]
+> Found a way to break one? Report it through [GitHub](https://github.com/krisxsee/peaam-icloud/security/advisories/new)
 
-Apple's API is unofficial and may change. Apple Notes is a trademark of Apple Inc.
+> [!WARNING]
+> Apple's API is unofficial and may change. Apple Notes is a trademark of Apple Inc.
 ## Self-host
 One process, one SQLite file on a persistent disk, behind HTTPS. Generate a key once with `openssl rand -base64 32` and keep it safe, outside the data disk: a new key cannot open stored data.
 
@@ -66,6 +78,6 @@ bun run dev
 
 Claude and ChatGPT need a public HTTPS address: point a [cloudflared](https://github.com/cloudflare/cloudflared) tunnel at port 3000 and set it as `BASE_URL` in `.env.local`. Check types with `bun run typecheck`.
 ## Docs
-[Changelog](CHANGELOG.md), [requirements](docs/requirements.md), [decisions](docs/decisions.md), [architecture](docs/specs/architecture.md), [MCP](docs/specs/mcp.md), [Apple](docs/specs/apple.md), [acceptance](docs/specs/acceptance.md).
+[changelog](CHANGELOG.md), [requirements](docs/requirements.md), [decisions](docs/decisions.md), [architecture](docs/specs/architecture.md), [MCP](docs/specs/mcp.md), [Apple](docs/specs/apple.md), [acceptance](docs/specs/acceptance.md).
 ## License
 AGPL-3.0.
