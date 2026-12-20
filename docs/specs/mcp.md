@@ -14,7 +14,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - When a title fits several notes, the reply lists them to choose from. When a name fits nothing, the reply says create makes that folder.
 - Many items answer one by one. Edits to one note land as one write.
 - A refusal names the fix.
-- Every tool sets `readOnlyHint` and `destructiveHint`, with `openWorldHint` false but for report_problem. search and read only read. edit and delete are destructive.
+- Every tool sets a title, `readOnlyHint` and `destructiveHint`. `openWorldHint` is true for create and edit, which fetch web pages and files, and for report_problem. search and read only read. edit and delete are destructive.
 - Server instructions name what the tools do, the shared folders and the settings link, and ask to delete only what the user asks.
 ## Limits
 Per account:

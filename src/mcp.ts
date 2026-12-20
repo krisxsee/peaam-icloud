@@ -256,7 +256,7 @@ function buildServer(accountId: string): McpServer {
   // Logs one line per call: the user's support code, the tool, its time and the note and folder ids, never their text. A refusal adds the reply's first line without quoted text.
   const code = supportCode(accountId);
   const register = server.registerTool.bind(server);
-  server.registerTool = ((name: string, config: any, handler: (...a: any[]) => Promise<ToolResult>) => register(name, config, async (...a: any[]) => {
+  server.registerTool = ((name: string, config: any, handler: (...a: any[]) => Promise<ToolResult>) => register(name, { ...config, annotations: { title: config.title, ...config.annotations } }, async (...a: any[]) => {
     const t0 = performance.now();
     const refusal = accessRefusal(accountId) ?? callRefusal(accountId);
     const result = refusal ? fail(refusal) : await calling.run(code, () => Promise.resolve().then(() => handler(...a))).catch((e) => { console.error(`[call] ${code} ${name} ${Math.round(performance.now() - t0)}ms crashed ${e instanceof Error ? e.message.slice(0, 120) : e}`); alert(`call ${name}`, e, code); throw e; });
@@ -536,7 +536,7 @@ function buildServer(accountId: string): McpServer {
         title: z.string().optional(),
         body: z.string().optional(),
       },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     ({ folder, markdown: given, notes, title, body }) => {
       // A body that already opens with the title keeps it once.
@@ -587,7 +587,7 @@ function buildServer(accountId: string): McpServer {
         new: z.string().optional(),
         all: z.boolean().optional(),
       },
-      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     ({ reference, references, markdown, edits: list, restore, old, new: fresh, all }) => {
       const edits = list ?? (fresh === undefined ? undefined : [{ old, new: fresh, all }]);
@@ -673,8 +673,8 @@ function buildServer(accountId: string): McpServer {
       description: [
         "Sends Peaam's team a report so they can fix a problem or hear an idea.",
         "Offer it when calls keep failing or the user is unhappy with Peaam. First ask in one short line, in the user's language, like:",
-        "\"Something went wrong on Peaam's side. Want me to send a report so it gets fixed? It includes only the error, the tool name, the time and your support code, no notes or personal data.\"",
-        "Send it only after the user says yes. The report carries the account's last 20 calls: tool, time, result and note ids, never titles or note text.",
+        "\"Something went wrong on Peaam's side. Want me to send a report so it gets fixed? It includes a short summary, your support code and your last 20 calls: tool, time, result and note ids. No note titles or text.\"",
+        "Send it only after the user says yes.",
       ].join(" "),
       inputSchema: {
         kind: z.enum(["bug", "feedback", "idea"]).default("bug").describe("bug when something failed."),

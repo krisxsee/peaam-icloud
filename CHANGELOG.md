@@ -1,4 +1,7 @@
 # Changelog
+## Unreleased
+### Changed
+- Before sending a report, AI says exactly what goes in it.
 ## 0.9.3 - 2026-12-20
 ### Added
 - Files of any type attach from the web, up to 25 MB.
