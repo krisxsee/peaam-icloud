@@ -27,7 +27,9 @@ Cowork with Apple Notes. Think together with Claude, ChatGPT or any other favori
 ## Connect
 Beta address: `https://peaam.com/mcp`
 - **Claude** (any plan, Free allows one connector): on the web, Customize > Connectors > Add > Add custom connector. Then use it on any device.
-- **ChatGPT** (web): [Plugins](https://chatgpt.com/plugins) > + > Add custom MCP server. Editing needs Business, Enterprise or Edu.
+- **ChatGPT** (web): [Plugins](https://chatgpt.com/plugins) > Add > Add custom MCP server, name it Peaam, paste the address > Create as a plugin > Continue to Peaam.
+- **Grok Build, VS Code, LM Studio**: one-click buttons in Settings > Connect.
+- **Any other AI app**: add the address as a remote MCP server.
 
 Sign in with your Apple ID, pick folders, ask.
 

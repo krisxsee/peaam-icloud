@@ -1,7 +1,13 @@
 # Changelog
 ## Unreleased
+### Added
+- One-click buttons add Peaam to Grok Build, VS Code and LM Studio.
 ### Changed
 - Before sending a report, AI says exactly what goes in it.
+### Fixed
+- ChatGPT connection.
+- Settings shows each connected app by its own name, so ChatGPT and Codex read apart.
+- An app that reports its own removal leaves Settings.
 ## 0.9.3 - 2026-12-20
 ### Added
 - Files of any type attach from the web, up to 25 MB.

@@ -6,7 +6,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - Access is always to the shared folders, whatever extra scopes a client asks for.
 - Access tokens last 1 hour. Refresh tokens last 30 days and rotate. Both are stored hashed.
 - A used refresh token works one more minute, for a lost reply. Replayed later, it revokes its chain.
-- Disconnect revokes one app, sign out all.
+- Disconnect revokes one app, sign out all. An app removed on its own side can revoke its access too.
 ## Rules for every tool
 - Each tool states what it does and its defaults, once.
 - Inputs take the forms models send: one item or a list, a title or path as reference.

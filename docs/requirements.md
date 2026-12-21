@@ -19,8 +19,9 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - A newcomer signs in, picks folders, then connects an AI.
 - When an AI opens Peaam first, the user signs in, picks folders, allows access and returns to the chat.
 - When the user is signed in already, the AI asks only for Allow.
+- Desktop AI apps connect too, on whatever port they listen.
 - Consent names the site that gets access.
-- When that site is outside this computer and the main AI apps (Claude, ChatGPT, Gemini, Perplexity, Mistral, Grok, Cursor), consent warns.
+- When that site is outside this computer and the main AI apps (Claude, ChatGPT, Gemini, Perplexity, Mistral, Grok, Grok Build), consent warns.
 - When Apple needs something, such as new terms or an approval, the user learns what, and folder choices stay.
 - When iCloud web access is off, only that user sees how to turn it on, and Try again continues.
 - When the connection to Apple ends, the AI gets the settings link to pass on.

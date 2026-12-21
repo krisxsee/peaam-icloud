@@ -113,12 +113,14 @@ form:not(.failed) .digits:focus-within :is(i:first-child:empty, i:not(:empty) + 
 .switch:has(:nth-child(2) > :checked)::before { translate: calc(100% + var(--space-4)); }
 .switch:has(:nth-child(3) > :checked)::before { translate: calc(200% + var(--space-8)); }
 .switch .button.small { flex: 1; height: 52px; padding-inline: 0; cursor: pointer; font-weight: 400; color: var(--color-blue-700); background: none; transition: font-weight .1s ease-out, color .3s cubic-bezier(.25,.4,.25,1), scale .3s cubic-bezier(.25,.4,.25,1); }
-@media (hover: hover) { .switch .button.small:hover { scale: none; font-weight: 600; } }
+@media (hover: hover) { .switch .button.small:hover { scale: none; font-weight: 600; color: var(--color-blue-900); } }
 .switch .button.small:has(:checked) { font-weight: 600; color: var(--color-blue-900); }
 .switch .button:has(:focus-visible) { outline: 2px solid var(--color-blue-500); outline-offset: 2px; }
 /* The chosen AI's note and steps show at once; only their height animates. */
 [data-ai] { visibility: hidden; }
 main:has([value=claude]:checked) [data-ai=claude], main:has([value=chatgpt]:checked) [data-ai=chatgpt], main:has([value=other]:checked) [data-ai=other] { --open: 1fr; order: -1; overflow: visible; visibility: visible; }
+.apps { display: flex; gap: var(--space-8); } .apps .button.small { flex: 1; padding-inline: 0; }
+.or { margin-block: var(--space-8); font: var(--text-caption); color: var(--color-blue-900); text-align: center; }
 .plans, .panel { display: grid; }
 .panels { display: grid; clip-path: inset(-4px -24px -24px round 0 0 var(--radius-48) var(--radius-48)); }
 .panel { grid-template-rows: var(--open, 0fr); overflow: hidden; transition: grid-template-rows .3s cubic-bezier(.25,.4,.25,1); } .panel > * { min-height: 0; }
@@ -232,6 +234,14 @@ export const expiredPage = () => page("Couldn't connect", [{ title: "Couldn't co
 // Claude's official link: it opens the connector form filled in, and the user confirms it there.
 const CLAUDE_LINK = `https://claude.ai/customize/connectors?${new URLSearchParams({ modal: "add-custom-connector", connectorName: "Peaam", connectorUrl: MCP_URL })}`;
 
+// Links that open an app with Peaam filled in.
+const CONFIG = encodeURIComponent(Buffer.from(JSON.stringify({ url: MCP_URL })).toString("base64"));
+const APP_LINKS = {
+  "Grok Build": `cursor://anysphere.cursor-deeplink/mcp/install?name=peaam&config=${CONFIG}`,
+  "VS Code": `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: "peaam", type: "http", url: MCP_URL }))}`,
+  "LM Studio": `lmstudio://add_mcp?name=peaam&config=${CONFIG}`,
+};
+
 const AI = { claude: "Claude", chatgpt: "ChatGPT", other: "Other" };
 
 /** Where settings adds an AI. `apps` is how many are connected. */
@@ -240,22 +250,23 @@ export function connectPage(ai: string | undefined, apps: number): string {
   const address = `<div class="pill"><code>${esc(MCP_URL)}</code><button type="button" class="button small primary" data-click="copy">Copy</button></div>`;
   return page("Connect", [{
     title: "Connect Peaam",
-    note: `<div class="plans"><div class="panel" data-ai="claude"><p>Free allows one custom connector. On Team and Enterprise, an owner adds it first.</p></div>
-<div class="panel" data-ai="chatgpt"><p>Add it at chatgpt.com. Works with Business, Enterprise and Edu.</p></div></div>`,
+    note: `<div class="plans"><div class="panel" data-ai="claude"><p>Free allows one custom connector.</p></div></div>`,
     content: `<div class="pill switch" role="radiogroup" aria-label="Your AI">${Object.entries(AI).map(([id, name]) => `<label class="button small"><input type="radio" name="ai" value="${id}" ${id === on ? "checked" : ""}>${name}</label>`).join("")}</div>
-<div class="panels"><div class="panel" data-ai="claude"><div class="stack">${step(1, "Open Claude and confirm the new connector")}
-${step(2, "Press Connect, then Allow")}
+<div class="panels"><div class="panel" data-ai="claude"><div class="stack">${step(1, "Open Claude and press <strong>Continue</strong>")}
+${step(2, "Press <strong>Connect</strong>, then <strong>Allow</strong>")}
 <a class="button primary" href="${esc(CLAUDE_LINK)}" target="_blank" rel="noopener noreferrer">Open Claude</a></div></div>
 <div class="panel" data-ai="chatgpt"><div class="stack">${address}
-${step(1, `Open <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">chatgpt.com/plugins</a> and press plus`)}
-${step(2, "Choose Add custom MCP server")}
-${step(3, "Name it, paste the address, choose OAuth")}
-${step(4, "Accept the risk notice, create and install")}
-${step(5, "Press Allow, then type @ in a new chat")}</div></div>
+${step(1, "Press <strong>Add → Add custom MCP server</strong>")}
+${step(2, "Name it <strong>Peaam</strong> and paste the address")}
+${step(3, "Tick <strong>I understand</strong>, press <strong>Create as a plugin</strong>")}
+${step(4, "Press <strong>Continue to Peaam</strong>")}
+<a class="button primary" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">Open ChatGPT</a></div></div>
 <div class="panel" data-ai="other"><div class="stack">${address}
-${step(1, `Add a custom connector in your AI app`)}
-${step(2, "Paste the address and connect")}
-${step(3, "Press Allow, then finish in your AI app")}</div></div></div>`,
+${step(1, "Open <strong>MCP</strong> or <strong>Connectors</strong> in your app's settings")}
+${step(2, "Add a <strong>remote server</strong> and paste the address")}
+${step(3, "Sign in when your browser opens")}
+<p class="or">Or add it in one click</p>
+<div class="apps">${Object.entries(APP_LINKS).map(([name, link]) => `<a class="button small" href="${esc(link)}">${name}</a>`).join("")}</div></div></div></div>`,
   }], { data: { apps: String(apps) } });
 }
 
@@ -396,6 +407,7 @@ export function settingsPage(input: SettingsInput): string {
     needs === "signin" ? row({ ...apple, state: "bad", sub: "Apple sign-in expired", action: `<a class="button small primary" href="/?next=%2Fsettings">Reconnect</a>` })
       : needs === "device" ? row({ ...apple, state: "bad", sub: "Needs approval on your device", id: "pcs", action: `<button type="button" class="button small primary" data-click="armPcs" data-busy="Approve">Approve</button>` })
       : row({ ...apple, state: "ok", sub: account.apple_id, action: `<button type="button" class="link" data-click="show" data-show="sign-out">${bold("Sign out")}</button>` }),
+    ...(access ? [row({ ...access, state: access.bad ? "bad" : "ok", action: accessAction(access) })] : []),
     row({ icon: ICONS.folder, state: needs || input.building ? undefined : revoked ? "bad" : "ok", title: "Shared folders", sub: folders, dim: !!needs, action: needs ? "" : `<a class="link" href="/folders">${bold("Edit")}</a>` }),
     row({
       icon: ICONS.spark, state: !needs && !paused && apps.length && lastCall ? "ok" : undefined, title: "Your AI", dim: !!needs,
@@ -403,7 +415,6 @@ export function settingsPage(input: SettingsInput): string {
       action: needs || paused ? "" : `<a class="${apps.length ? "link" : "button small primary"}" href="/connect">${apps.length ? bold("Connect more") : "Connect"}</a>`,
     }),
     ...apps.map((a) => row({ icon: ICONS.spark, title: a.name, sub: a.name === a.host ? "" : a.host, action: `<form method="post" action="/disconnect"><input type="hidden" name="client" value="${esc(a.id)}"><button type="submit" class="link">${bold("Disconnect")}</button></form>` })),
-    ...(access ? [row({ ...access, state: access.bad ? "bad" : "ok", action: accessAction(access) })] : []),
   ];
 
   // The title changes only when something is broken; each row tells its own state.

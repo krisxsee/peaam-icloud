@@ -295,7 +295,7 @@ export const oauth = {
     return row && row.expires_at > now() && row.revoked === 0 ? row : null;
   },
   revokeFamily(family: string) {
-    db.run("UPDATE oauth_tokens SET revoked = 1 WHERE family = ?", [family]);
+    db.run("UPDATE oauth_tokens SET revoked = 1, rotated_at = NULL WHERE family = ?", [family]);
   },
   rotate(tokenHash: string, family: string) {
     // Revokes the family and stamps the rotated token, so a retry within the grace minute still works.

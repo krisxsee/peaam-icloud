@@ -5,7 +5,7 @@ import { AppleClient, ReconnectError, reasonOf, type ReconnectReason } from "../
 import { allowedFromGrants, foldersIndex, forgetAccount, loadIndex, regrant, resumeIndex, watch } from "../core/index";
 import { folderTree, grantsFromSelection, loadTree, treeMark, type FolderNode } from "../core/scope";
 import { BASE_URL, WEB_COOKIE, WEB_COOKIE_OPTIONS } from "../config";
-import { allowBridge, connectedApp, foreign, issueCode, resolveClient } from "../oauth";
+import { allowBridge, connectedApp, foreign, issueCode, resolveClient, returnsTo } from "../oauth";
 import { addon, addonUser } from "../addon";
 import { accounts, grants, kept, oauth, webSessions, type Account, type Grant } from "../store";
 import { connectPage, consentPage, expiredPage, foldersPage, settingsPage, signInPage, termsPage, webAccessPage } from "./pages";
@@ -47,7 +47,7 @@ webRoutes.get("/", async (c) => {
 webRoutes.get("/oauth/authorize", async (c) => {
   const q = c.req.query();
   const client = q.client_id ? await resolveClient(q.client_id) : null;
-  if (!client || !q.redirect_uri || !client.redirect_uris.includes(q.redirect_uri)) return c.html(expiredPage(), 400);
+  if (!client || !q.redirect_uri || !returnsTo(client, q.redirect_uri)) return c.html(expiredPage(), 400);
 
   const redirect = new URL(q.redirect_uri);
   const fail = (error: string, description: string) => {
@@ -81,7 +81,7 @@ webRoutes.post("/oauth/authorize", async (c) => {
   const { decision: _, folder: __, ...asked } = q;
   const account = webSessions.account(getCookie(c, WEB_COOKIE));
   const client = q.client_id ? await resolveClient(q.client_id) : null;
-  if (!account || !client || !q.redirect_uri || !client.redirect_uris.includes(q.redirect_uri) || !q.code_challenge) {
+  if (!account || !client || !q.redirect_uri || !returnsTo(client, q.redirect_uri) || !q.code_challenge) {
     return c.redirect(`/oauth/authorize?${new URLSearchParams(asked)}`);
   }
   const redirect = new URL(q.redirect_uri);
@@ -220,7 +220,7 @@ webRoutes.get("/settings", async (c) => {
   if (live.length < current.length && complete) grants.replace(account.id, live);
   const revoked = !!kept.get(account.id, "revoked");
   if (!(complete ? live : current).length && !needs && !revoked) return c.redirect("/folders");
-  return c.html(settingsPage({ account: accounts.get(account.id)!, grants: live, tree: nodes, lastCall: kept.get<number>(account.id, "last_call"), apps: oauth.clients(account.id).map(connectedApp), building, needs, revoked, next, mark: treeMark(index), access: addon?.access(addonUser(account)) ?? null }));
+  return c.html(settingsPage({ account: accounts.get(account.id)!, grants: live, tree: nodes, lastCall: kept.get<number>(account.id, "last_call"), apps: await Promise.all(oauth.clients(account.id).map(connectedApp)), building, needs, revoked, next, mark: treeMark(index), access: addon?.access(addonUser(account)) ?? null }));
 });
 
 // Disconnect ends one app: its tokens stop on the next call, the others keep working.

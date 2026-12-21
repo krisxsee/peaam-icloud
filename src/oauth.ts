@@ -28,6 +28,8 @@ export function serverMetadata() {
     authorization_endpoint: `${BASE_URL}/oauth/authorize`,
     token_endpoint: `${BASE_URL}/oauth/token`,
     registration_endpoint: `${BASE_URL}/oauth/register`,
+    revocation_endpoint: `${BASE_URL}/oauth/revoke`,
+    revocation_endpoint_auth_methods_supported: ["none"],
     response_types_supported: ["code"],
     grant_types_supported: ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
@@ -67,6 +69,15 @@ function isRedirectAllowed(uri: string): boolean {
   }
 }
 
+// A desktop app listens on a new port each time, so on this computer any port matches (RFC 8252).
+const anyPort = (uri: string) => {
+  const u = URL.parse(uri);
+  if (u?.protocol !== "http:" || !LOCAL.includes(u.hostname)) return uri;
+  u.port = "";
+  return u.href;
+};
+export const returnsTo = (client: OAuthClient, uri: string) => client.redirect_uris.some((r) => anyPort(r) === anyPort(uri));
+
 // A registered client's id is its own signed registration, so nothing is stored.
 function registeredClient(clientId: string): OAuthClient | null {
   const at = clientId.lastIndexOf(".");
@@ -92,11 +103,14 @@ async function documentClient(clientId: string): Promise<OAuthClient | null> {
   return { client_id: clientId, client_name: String(doc.client_name ?? url.hostname), redirect_uris: doc.redirect_uris };
 }
 
-// A connected app as settings lists it: its name and the site its access goes to, read from the id.
-export function connectedApp(clientId: string): { id: string; name: string; host: string } {
+// A connected app as settings lists it: the name it gives itself and the site its access goes to. A document is fetched once, its site as the name when that fails.
+const names = new Map<string, string>();
+export async function connectedApp(clientId: string): Promise<{ id: string; name: string; host: string }> {
   const client = registeredClient(clientId);
   const hosts = client ? [...new Set(client.redirect_uris.map((u) => new URL(u).hostname))].join(", ") : URL.parse(clientId)?.hostname ?? clientId;
-  return { id: clientId, name: client?.client_name ?? hosts, host: hosts };
+  const name = client?.client_name ?? names.get(clientId) ?? (await documentClient(clientId))?.client_name ?? hosts;
+  if (!client) names.set(clientId, name);
+  return { id: clientId, name, host: hosts };
 }
 
 export const resolveClient = async (clientId: string): Promise<OAuthClient | null> => registeredClient(clientId) ?? (await documentClient(clientId));
@@ -179,4 +193,12 @@ oauthRoutes.post("/token", async (c) => {
   }
 
   return oauthError(c, "unsupported_grant_type", "Use authorization_code or refresh_token");
+});
+
+// An app the user removed gives its access back (RFC 7009). An unknown token gets the same answer.
+oauthRoutes.post("/revoke", async (c) => {
+  const { token: presented, client_id } = await c.req.parseBody();
+  const row = typeof presented === "string" ? oauth.tokenRow(sha256(presented)) : null;
+  if (row && row.client_id === client_id) oauth.revokeFamily(row.family);
+  return c.body(null, 200);
 });
