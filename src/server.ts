@@ -5,7 +5,7 @@ import { etag } from "hono/etag";
 import { authRoutes, clientIp } from "./apple/auth";
 import { BASE_URL, PORT } from "./config";
 import { handleMcp, take } from "./mcp";
-import { bearerAccountId, oauthRoutes, resourceMetadata, serverMetadata, unauthorized } from "./oauth";
+import { bearerAccountId, endsInReply, oauthRoutes, resourceMetadata, serverMetadata, unauthorized } from "./oauth";
 import { accounts, calls, kept, oauth, signinFails } from "./store";
 import { sameOrigin, webRoutes } from "./web/routes";
 import { refreshWebVersion } from "./apple/client";
@@ -56,6 +56,7 @@ app.use("/oauth/authorize", async (c, next) => {
 app.all("/mcp", async (c) => {
   // Tokens go with their account, so a valid token always names a live one.
   const accountId = bearerAccountId(c.req.raw);
+  if (!accountId && endsInReply(c.req.raw)) return handleMcp(c.req.raw, null);
   if (!accountId) return unauthorized(c.req.header("Authorization") ? "invalid_token" : undefined);
   return handleMcp(c.req.raw, accountId);
 });

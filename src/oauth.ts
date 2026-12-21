@@ -39,22 +39,35 @@ export function serverMetadata() {
   };
 }
 
+const challenge = (error?: string) => `Bearer ${[...(error ? [`error="${error}"`] : []), `resource_metadata="${BASE_URL}/.well-known/oauth-protected-resource/mcp"`, `scope="${SCOPE}"`].join(", ")}`;
 export function unauthorized(error?: string): Response {
-  const params = [`resource_metadata="${BASE_URL}/.well-known/oauth-protected-resource/mcp"`, `scope="${SCOPE}"`];
-  if (error) params.unshift(`error="${error}"`);
   return new Response(JSON.stringify({ error: error ?? "unauthorized" }), {
     status: 401,
-    headers: { "WWW-Authenticate": `Bearer ${params.join(", ")}`, "Content-Type": "application/json" },
+    headers: { "WWW-Authenticate": challenge(error), "Content-Type": "application/json" },
   });
 }
 
+const bearer = (req: Request) => /^Bearer (.+)$/.exec(req.headers.get("Authorization") ?? "")?.[1]!.trim() ?? "";
+
 // The token names its account and opens its key for this request.
 export function bearerAccountId(req: Request): string | null {
-  const header = req.headers.get("Authorization") ?? "";
-  if (!header.startsWith("Bearer ")) return null;
-  const presented = header.slice(7).trim();
+  const presented = bearer(req);
   const row = oauth.token(sha256(presented));
   return row && row.kind === "access" && unlockWith(row.account_id, presented, row.key) ? row.account_id : null;
+}
+
+// Every app offers sign-in again once its access ends. The standard sign is a 401; OpenAI's shared client takes it only from a tool's reply.
+export const SECURITY = [{ type: "oauth2", scopes: [SCOPE] }];
+export const signInAgain = () => ({
+  content: [{ type: "text" as const, text: "Peaam is disconnected. Sign in again to use it." }],
+  isError: true,
+  _meta: { "mcp/www_authenticate": [`${challenge("invalid_token")}, error_description="Sign in to Peaam again"`] },
+});
+/** Whether ended access is told in the tool's reply. A token that only expired gets the 401, so it refreshes. */
+export function endsInReply(req: Request): boolean {
+  if (!bearer(req) || !/^openai-mcp\/(?!.*\(codex\))/i.test(req.headers.get("User-Agent") ?? "")) return false;
+  const row = oauth.tokenRow(sha256(bearer(req)));
+  return !row || !oauth.alive(row.family);
 }
 
 // This computer: where desktop clients listen for the redirect.

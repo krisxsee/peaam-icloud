@@ -294,6 +294,9 @@ export const oauth = {
     const row = oauth.tokenRow(tokenHash);
     return row && row.expires_at > now() && row.revoked === 0 ? row : null;
   },
+  alive(family: string): boolean {
+    return !!db.query("SELECT 1 FROM oauth_tokens WHERE family = ? AND revoked = 0 AND expires_at > ?").get(family, now());
+  },
   revokeFamily(family: string) {
     db.run("UPDATE oauth_tokens SET revoked = 1, rotated_at = NULL WHERE family = ?", [family]);
   },

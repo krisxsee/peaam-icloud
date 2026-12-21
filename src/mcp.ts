@@ -7,6 +7,7 @@ import { z } from "zod";
 import { AppleClient, CloudKitError, ReconnectError, reasonText } from "./apple/client";
 import { BASE_URL } from "./config";
 import { supportCode } from "./crypto";
+import { SECURITY, signInAgain } from "./oauth";
 import { isImage, kindOf, mimeOf } from "./apple/codec/uti";
 import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit";
 import { CANVAS } from "./core/drawing";
@@ -223,7 +224,9 @@ function refusalKind(reply: string): string {
 const REPORTS = 50;
 const reports = new Map<string, number[]>();
 
-function buildServer(accountId: string): McpServer {
+/** Without an account the tools are listed and each asks to sign in. */
+function buildServer(account: string | null): McpServer {
+  const accountId = account ?? "";
   // Reads use the stored folders. Writes sync first, so folders and notes just made on a device resolve.
   const withAccount = (fn: (ctx: Ctx) => Promise<ToolResult>, fresh = false) => async (): Promise<ToolResult> => {
     let ctx: Ctx | undefined;
@@ -242,9 +245,9 @@ function buildServer(accountId: string): McpServer {
   };
 
   // Server instructions state what the agent can reach; each tool says the rest once.
-  const stored = loadIndex(accountId);
-  const sharedIds = allowedFolders(accountId, stored);
-  const shared = [...stored.folders.values()].filter((f) => sharedIds.has(f.id) && !(f.parentId && sharedIds.has(f.parentId))).map((f) => folderPath(stored, f.id)).join(", ");
+  const stored = account ? loadIndex(accountId) : null;
+  const sharedIds = stored ? allowedFolders(accountId, stored) : new Set<string>();
+  const shared = !stored ? "" : [...stored.folders.values()].filter((f) => sharedIds.has(f.id) && !(f.parentId && sharedIds.has(f.parentId))).map((f) => folderPath(stored, f.id)).join(", ");
   const server = new McpServer({ name: "peaam", version }, {
     instructions: [
       `Search, read, write, draw, move and delete in the user's Apple Notes through iCloud${shared ? `, limited to the shared folders: ${shared}.\nThe user changes sharing, reconnects Apple or signs out at ${BASE_URL}/settings.` : ` once they share folders at ${MANAGE}; none are shared yet.`}`,
@@ -256,7 +259,8 @@ function buildServer(accountId: string): McpServer {
   // Logs one line per call: the user's support code, the tool, its time and the note and folder ids, never their text. A refusal adds the reply's first line without quoted text.
   const code = supportCode(accountId);
   const register = server.registerTool.bind(server);
-  server.registerTool = ((name: string, config: any, handler: (...a: any[]) => Promise<ToolResult>) => register(name, { ...config, annotations: { title: config.title, ...config.annotations } }, async (...a: any[]) => {
+  server.registerTool = ((name: string, config: any, handler: (...a: any[]) => Promise<ToolResult>) => register(name, { ...config, annotations: { title: config.title, ...config.annotations }, _meta: { ...config._meta, securitySchemes: SECURITY } }, async (...a: any[]) => {
+    if (!account) return signInAgain();
     const t0 = performance.now();
     const refusal = accessRefusal(accountId) ?? callRefusal(accountId);
     const result = refusal ? fail(refusal) : await calling.run(code, () => Promise.resolve().then(() => handler(...a))).catch((e) => { console.error(`[call] ${code} ${name} ${Math.round(performance.now() - t0)}ms crashed ${e instanceof Error ? e.message.slice(0, 120) : e}`); alert(`call ${name}`, e, code); throw e; });
@@ -746,8 +750,8 @@ async function attachmentContent(att: { name: string; type: string; bytes: Uint8
   return [{ type: "text", text: label }, { type: "text", text: new TextDecoder().decode(att.bytes) }];
 }
 
-// Stateless: one server per request, bound to the bearer's account.
-export async function handleMcp(req: Request, accountId: string): Promise<Response> {
+// Stateless: one server per request, bound to the bearer's account, or to none once access has ended.
+export async function handleMcp(req: Request, accountId: string | null): Promise<Response> {
   const server = buildServer(accountId);
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
