@@ -103,7 +103,7 @@ input { width: 100%; border: 0; outline: 0; background: var(--color-white-100); 
 form:not(.failed) .digits:focus-within :is(i:first-child:empty, i:not(:empty) + i:empty, i:nth-child(6):not(:empty)) { box-shadow: inset 0 0 0 2px var(--color-blue-500); }
 .error { display: flex; gap: var(--space-8); font: var(--text-caption); color: var(--color-blue-900); padding-block: var(--space-8); margin-top: -16px; } .digits + .error { margin-top: -12px; }
 .notice { display: grid; justify-items: center; gap: var(--space-12); padding-block: var(--space-8); text-align: center; font: var(--text-body); color: var(--color-blue-900); text-wrap: balance; } .notice.error { margin-top: 0; } .failed .notice:has(+ .notice.error) { display: none; }
-.step { display: flex; align-items: center; gap: var(--space-16); font: var(--text-body); color: var(--color-blue-900); } .step span { padding-block: 6px; }
+.step { display: flex; align-items: center; gap: var(--space-16); font: var(--text-body); color: var(--color-blue-900); }
 .step b { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--color-blue-900); color: var(--color-white-100); font: var(--text-button-small); }
 .pill { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4); border-radius: var(--radius-999); background: var(--color-white-100); }
 .pill code { flex: 1; margin-right: var(--space-8); padding-left: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--text-body); color: var(--color-blue-900); user-select: all; }

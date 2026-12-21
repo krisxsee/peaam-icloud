@@ -9,6 +9,7 @@
 - Settings shows each connected app by its own name, so ChatGPT and Codex read apart.
 - An app that reports its own removal leaves Settings.
 - After Disconnect or sign out, AI apps are asked to sign in again.
+- Bug fixes and improvements.
 ## 0.9.3 - 2026-12-20
 ### Added
 - Files of any type attach from the web, up to 25 MB.
