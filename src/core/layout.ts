@@ -124,6 +124,7 @@ function weave(base: string[], now: string[], ai: string[], rows = false): { out
   const landed: Change[] = [];
   const clashed = new Set<Change>();
   const kept: Kept[] = [];
+  const keptBy = new Map<Change, Kept>();
   const user: Report[] = [];
   for (const m of changes(base, ai)) {
     const hit = users.filter((u) => m.start < u.end && u.start < m.end);
@@ -136,7 +137,12 @@ function weave(base: string[], now: string[], ai: string[], rows = false): { out
       u.to = [sub.out.join("\n")];
       kept.push(...sub.kept);
       user.push(...sub.user);
-    } else kept.push({ user: flat(hit.flatMap((c) => c.to)), ai: flat(m.to) });
+    } else {
+      // Every AI change that hits the same user change joins one entry, so the user's lines show once.
+      const k = keptBy.get(u);
+      if (k) k.ai.push(...flat(m.to));
+      else { const entry = { user: flat(hit.flatMap((c) => c.to)), ai: flat(m.to) }; keptBy.set(u, entry); kept.push(entry); }
+    }
   }
   for (const u of users) {
     if (clashed.has(u)) continue;
