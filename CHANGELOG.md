@@ -11,6 +11,7 @@
 - AI reads Word, Excel, PowerPoint and EPUB files.
 - AI tells drawings in one note apart.
 - A slow file no longer keeps AI from reading the note.
+- AI can no longer rewrite a long note it has read only in part.
 - AI misses no note in a big folder that changes while it reads.
 - ChatGPT connection.
 - Settings shows each connected app by its own name, so ChatGPT and Codex read apart.

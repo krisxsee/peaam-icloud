@@ -55,7 +55,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - A resent create makes one note.
 ### edit
 `{reference | references, markdown? | edits? | restore?}`
-- `markdown` is the whole note.
+- `markdown` is the whole note. It is refused until every part of the note was shown.
 - `edits` are `{old, new}` pairs, applied in order to the note as it is now. `all` changes every match, `new` alone appends.
 - Every reply gives the edit's time and the time that undoes it.
 - `restore` with a time returns the whole note to how it was then, files included. The reply lists the lines taken out and the lines back, up to 20 of each, cut to 100 characters.

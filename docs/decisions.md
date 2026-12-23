@@ -20,7 +20,7 @@ The choice, then why.
 - Markdown in and out: every model knows it.
 - Write only what changed: markdown holds less than Apple.
 - Merge instead of refuse, the user wins shared lines: a refusal costs a round trip.
-- A whole rewrite starts from the note as last handed out, and wins over another chat's change: text sent back restores the note.
+- A whole rewrite starts from the note as last shown whole, and wins over another chat's change: text sent back restores the note.
 - Merge first, then parse the whole note: parsed in pieces, tables turn into text.
 - Read markdown line by line: in standard markdown one stray line changes its neighbors.
 - Match attachments by identity: repeated text lands in the wrong place.
@@ -42,6 +42,7 @@ The choice, then why.
 - A read brings the files with the note, and only as many notes as fit with theirs: told to ask for them, agents answered without looking.
 - Files follow the text instead of sitting inside it: a whole rewrite would write their words into the note.
 - Reading one section is its own input: weaker models never tried a heading as the cursor.
+- A whole rewrite needs every part of the note shown first: from one part, it would delete the rest.
 - A whole rewrite lists what it took out: the agent can't see what it dropped by accident.
 - SQLite's full-text engine ranks search: homemade ranking hides the right notes.
 - Folder actions live in move and delete: one verb per action.

@@ -335,6 +335,17 @@ function keepVersion(accountId: string, noteId: string, markdown: string, made: 
   kept.put(accountId, versionKey(noteId) + at, { note, made }, VERSION_DAYS * DAY);
   return at;
 }
+// The markdown an agent has seen whole, kept a day: only that much may be replaced whole. A note read in parts counts once
+// every part of the same text was shown from the top.
+const wholeKey = (noteId: string) => `whole:${noteId}`, partKey = (noteId: string) => `part:${noteId}`;
+export function noteShown(accountId: string, note: ReadNote, start: number, end: number) {
+  const of = String(Bun.hash(note.markdown)), part = kept.get<{ of: string; to: number }>(accountId, partKey(note.id));
+  const from = start ? (part?.of === of ? part.to : 0) : end;
+  // A part starts after the line break the last one ended at.
+  if (start > from + 1) return;
+  if (Math.max(from, end) >= note.markdown.length) kept.put(accountId, wholeKey(note.id), note.markdown, DAY);
+  else kept.put(accountId, partKey(note.id), { of, to: Math.max(from, end) }, DAY);
+}
 // A device that saves within a minute of this service's write had edits it had not sent yet, and they merged in.
 function mergedAfter(accountId: string, noteId: string, markdown: string, modified: number): string {
   const at = versionTimes(accountId, noteId).at(-1), last = at && versionAt(accountId, noteId, at), now = toMarkdown(markdown);
@@ -1129,6 +1140,7 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   drawn ||= /<svg\b|\]\(drawing:/i.test(JSON.stringify(input));
   const d = await decode(client, index, record, related, drawn);
   const copies = handedOut(accountId, noteId), alike = (c: string) => (drawn ? withDrawings(c, [...copies, d.markdown]) : toMarkdown(c)), copied = copies.map(alike);
+  const whole = kept.get<string>(accountId, wholeKey(noteId));
   const unchanged = (summary = "No change: the note already reads that way.") => { handOut(accountId, noteId, d.markdown); return { id: noteId, changed: false, summary, title: d.classified.titleLine }; };
   if (d.readOnly || !d.layout) throw new EditRefused(`This note is read-only here: ${d.readOnly ?? "its content has no markdown form"}. Edit it in Apple Notes.`);
   if (fresh && sent.after === d.markdown) return sent.finish!(d.classified.titleLine);
@@ -1139,8 +1151,9 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
     // The version replaces the whole note. Its markers carry file sizes, and name removed files, which come back as themselves.
     ai = back.note;
   } else if (input.markdown !== undefined) {
-    // The agent's markdown is based on the copy last handed out, so later device changes merge instead of being undone.
-    base = copied[0] ?? d.markdown;
+    // The agent's markdown is based on the text it last saw whole, so later device changes merge instead of being undone.
+    if (whole === null) throw new EditRefused("markdown replaces the whole note, and you have not read all of it. Read every part first, or change it with edits.");
+    base = alike(whole);
     ai = fromMarkdown(withSvgs(bySource(accountId, noteId, toMarkdown(d.markdown))(input.markdown), base), base);
   } else if (input.title !== undefined) {
     const [first = "", ...rest] = base.split("\n");
@@ -1212,6 +1225,8 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
     const before = keepVersion(accountId, noteId, d.markdown, OUTSIDE);
     const at = keepVersion(accountId, noteId, plan.after, back ? `went back to ${isoTime(back.at)}` : "edited here");
     handOut(accountId, noteId, plan.after);
+    // An older version came back unseen; any other edit leaves the agent knowing the note as well as before.
+    if (back) kept.delete(accountId, wholeKey(noteId)); else if (whole !== null) kept.put(accountId, wholeKey(noteId), plan.after, DAY);
     rememberSources(accountId, noteId, plan.sources);
     return { id: noteId, changed: true, summary, title, at, before, pictures: plan.pictures, drew: plan.drew, unlinked: [...ctx.unlinked] };
   };
@@ -1269,6 +1284,7 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
     return new Map([[recordName, landed.recordChangeTag ?? ""]]);
   });
   handOut(client.accountId, recordName, plan.after);
+  kept.put(client.accountId, wholeKey(recordName), plan.after, DAY);
   keepVersion(client.accountId, recordName, plan.after, "created here");
   rememberSources(client.accountId, recordName, plan.sources);
   const title = rememberWrite(client, index, recordName, undefined, ops, tags, plan, input.folderId, now);

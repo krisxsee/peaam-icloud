@@ -12,7 +12,7 @@ import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit"
 import { CANVAS } from "./core/drawing";
 import { changed, descendants, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, type AccountIndex } from "./core/index";
 import { dateOf as date, findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote } from "./core/search";
-import { brief, Conflict, createNote, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteVersion, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, readFiles, readNote } from "./core/notes";
+import { brief, Conflict, createNote, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersion, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, readFiles, readNote } from "./core/notes";
 import { PICTURE } from "./core/files";
 import { previewImages } from "./core/preview";
 import { allowedFolders, defaultFolder, folderTree, type FolderNode } from "./core/scope";
@@ -469,6 +469,7 @@ function buildServer(account: string | null): McpServer {
             const cut = start + NOTE_PART >= body.length ? body.length : Math.max(body.lastIndexOf("\n", start + NOTE_PART), start + 1);
             const more = cut < body.length ? `\n\nMore: read ${noteRef(note.id)} with cursor "${cut + 1}".` : "", shown = body.slice(start, cut);
             room -= need;
+            if (!svg && !section) noteShown(client.accountId, note, start, cut);
             const files = filesIn(shown);
             if (files.length && attachments === false) head.push(`files: ${files.length}, contents left out.`);
             block.push({ type: "text", text: `${head.join("\n")}${start ? `\nfrom character ${start}` : ""}\n\n${shown}${more}` });
