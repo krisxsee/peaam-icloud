@@ -11,52 +11,52 @@ The choice, then why.
 - Deploys only from GitHub: anyone can check that the public code is what runs.
 - Files open on separate servers that start and stop with demand: opening files takes the most memory, and a malicious file can't reach accounts.
 - Sign-in pauses for 15 minutes after three wrong passwords, and for 24 hours after three more: a user has room for typos, and an attacker gets few guesses.
-- AI calls and changed notes are limited per account, never per address: a looping agent can't flood Apple or rewrite thousands of notes, and AI apps share servers, so an address limit would lock out everyone behind them.
+- AI calls and changed notes are limited per account, never per address: an AI stuck in a loop can't flood Apple or rewrite thousands of notes, and AI apps share servers, so an address limit would lock out everyone behind them.
 - 80 notes at once, then 10 a minute: in a stress test, Apple throttled requests for 17 minutes after 186 changes, and this stays under that.
 - Each account has its own key, opened by what the user holds: a stolen disk opens nothing.
 - A new Apple password starts the account fresh: the old key can't be opened.
 - In development, signing in at localhost lets the test bridge in: tests need no consent. A server with its own `DATA_KEY` has no such way in.
 ## Editing
-- Markdown in and out: every model knows it.
+- Markdown in and out: every AI knows it.
 - Write only what changed: markdown can't hold everything a note has, so saving the whole note would lose the rest.
 - When the user and the AI change one note, both changes are merged, and the user's wins on the same line: refusing would make the AI read and send again.
 - A full rewrite replaces the whole note, so a line another chat just added can disappear. Undo restores it.
 - Merge first, then parse the whole note: parsed in pieces, tables turn into text.
 - Each markdown line is read alone: in standard markdown, one line can change how the next one looks.
 - Files are matched by id: matched by the text around them, a file could land beside the wrong copy of that text.
-- A `[[Title]]` means a note made in the same call before an older one of that name: a new wiki links to itself.
+- A `[[Title]]` links to a note made in the same call before an older one with that name: a new wiki's links stay inside it.
 - The AI moves a file by its id: the file itself doesn't pass through the AI, which saves time and tokens.
 - Files attach from the web only, for now: Claude doesn't yet pass chat files to custom connectors. ChatGPT does, so it can come first.
 - A file that can't be downloaded stays a link, and the reply says so: otherwise the user thinks it's attached.
 - From a page, only the photo it declares for link previews attaches: every site names it the same way, and other files on a page would be a guess.
-- Empty lines are the agent's to place: Notes shows a paragraph gap as an empty row.
+- The AI places empty lines itself: Notes shows each one as an empty row, so adding them automatically would leave extra gaps.
 - Undo brings back a whole version: people know version history, and reversing single edits among later ones needs many rules.
 - A version is named by its time: users think in times, and "the last edit" may be another chat's.
 - Versions stay 7 days and thin by the hour after the first: damage is often noticed days later, small steps matter only while fresh, and a count limit would drop a busy note's original early.
 ## Tools
 - Consent shows the receiving site: a connector can claim any name.
-- An AI app is trusted only by an address it alone receives at: Microsoft Copilot and VS Code share theirs with other developers, so they get the warning.
+- An AI app is trusted only when nobody else can receive at its address: Microsoft Copilot and VS Code share theirs with other developers, so they get the warning.
 - Tool descriptions hold facts, no examples: AIs act on examples nobody asked for.
-- A read brings the files with the note, and only as many notes as fit with theirs: told to ask for them, agents answered without looking.
+- A read brings the files with the note, and only as many notes as fit with theirs: when AIs have to ask for files, they answer without looking.
 - Files follow the text instead of sitting inside it: a whole rewrite would write their words into the note.
-- Reading one section is its own input: weaker models never tried a heading as the cursor.
-- A whole rewrite needs every part of the note shown first and lists what it took out: from one part it would delete the rest, and the agent can't see what it dropped by accident.
+- Reading one section has its own input: weaker AIs miss it when it hides in another.
+- A whole rewrite needs every part of the note shown first and lists what it took out: from one part it would delete the rest, and the AI can't see what it dropped by accident.
 - SQLite's built-in search orders the results: our own ranking would hide the right notes.
-- Folder actions live in move and delete: one verb per action.
+- Folders and notes share move and delete: one tool per action.
 - Tool names, descriptions and inputs freeze once accepted: new wording makes users approve again.
 - Edit and delete count as destructive: both can remove a whole note, so clients ask first.
 ## Drawing
-- SVG inside the markdown: models write it well, with no extra tool.
-- The guide loads on request: most sessions never draw.
-- The guide holds what models can't know, one default look and one quality line: more slows agents with no gain.
-- The agent draws once, with no review: rounds multiply the time.
-- The agent names ink and weight, the service sets widths and dark colors: agents miscalculate both.
+- SVG inside the markdown: AIs write it well, with no extra tool.
+- The drawing guide loads on request: most sessions never draw.
+- The drawing guide holds what AIs can't know, one default look and one quality line: more text slows them with no gain.
+- The AI draws once, with no review: every extra round multiplies the time.
+- The AI names ink and weight, Peaam sets widths and dark colors: AIs miscalculate both.
 - A shape without a fill is an outline, unlike SVG: a forgotten `fill="none"` paints black.
-- A heavy drawing lands coarser, and the tool text stays silent about it: told about cost, models draw plainer.
+- A heavy drawing lands coarser, and the tool text stays silent about it: AIs that know the cost draw plainer.
 - Drawn lines are slightly uneven, and fills follow them: drawings look hand made.
 - Labels are native text boxes in Bradley Hand, pictured by the server in Pangolin: the user edits them in any language, and Pangolin is a free font near it, with Cyrillic.
 - A drawing reads as a file or picture, as code only when asked: code costs tokens.
-- The agent's shapes read back as it wrote them: rebuilt from strokes, one shape becomes dozens.
+- The AI's shapes read back as it wrote them: rebuilt from strokes, one shape becomes dozens.
 - An edit lands as a new drawing in the same spot: Mac and iPad save their old copy over an edit in place.
 ## Project
 - Contributions come under a CLA: the hosted version and any future license stay open without asking each contributor.

@@ -42,7 +42,7 @@ The note decodes into markdown, and each line maps to its place in the note.
 ## Write
 One path for every change. Create edits an empty note.
 1. Base: the note as last handed out for whole markdown, the note now for edits, else the newest copy that holds the old text.
-2. Target: the agent's markdown, or the base with edits applied.
+2. Target: the AI's markdown, or the base with edits applied.
 3. Merge base, target and the note now. A table counts as one block, or merges by rows when both changed it.
 4. Parse the merged note whole. Unchanged blocks keep what Apple stored.
 5. Verify the round trip, record the intent, commit one atomic batch, update the index.
@@ -58,9 +58,6 @@ One path for every change. Create edits an empty note.
 - Models get up to 2576 px and 3.75 megapixels. Tall pictures come in overlapping slices.
 ## Always true
 - The account comes only from the login.
-- Every tool checks the folder against what is shared.
-- Unchanged content stays byte for byte.
-- A write is one atomic batch and lands once.
 - A call writing many notes saves 6 at a time.
 - Quick Notes and Recently Deleted are never renamed, moved, deleted or emptied.
 - Forms and sign-in steps accept this site's pages only.

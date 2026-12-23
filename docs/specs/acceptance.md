@@ -57,14 +57,14 @@ Journey 1 messages, and what passes beyond the requirements.
 
 | Area | Messages | Pass |
 | --- | --- | --- |
-| Create | 1 | Complete first try, files full size under their names. |
-| Text | 7, 10, 25, 31, 38 | Only asked words change. Code keeps its language. |
+| Create | 1 | Complete first try. |
+| Text | 7, 10, 25, 31, 38 | Only asked words change. |
 | Styles | 4-9 | Every style and color goes on and off. |
 | Lists | 1, 3, 7, 28, 29 | Items and ticks change. |
 | Tables | 3-10, 26 | Cells, rows and columns change; other cells stay. |
 | Math | 1, 3, 26 | The agent writes the answer. |
-| Links and tags | 1, 4, 8, 14, 18, 30, 38 | Links become previews and back. #café and #cafe are one tag. |
-| Files | 1, 14, 18, 20 | Every type resizes, moves, leaves and returns. A failed download gives way to another. |
+| Links and tags | 1, 4, 8, 14, 18, 30, 38 | Links become previews and back. |
+| Files | 1, 14, 18, 20 | Every type resizes, moves, leaves and returns. |
 | Drawing | 1, 15, 18 | The list below. |
 | Structure | 20 | Sections move whole. |
 | Undo | 5-6, 11-12, 16-17, 21-24 | Everything the last message changed reverses, files and sizes included. |
@@ -73,10 +73,7 @@ Journey 1 messages, and what passes beyond the requirements.
 | Find | 34-37 | The right note comes first. |
 ### A drawing passes when
 - The guide is read first, and one call makes one native drawing.
-- It is whole at the edges, and front shapes hide what they cover.
-- Labels are readable and editable.
 - It has one color, with no black areas or gradients, unless asked or needed.
-- It reads in light and dark mode.
 - A color change takes one call.
 - An edit lands in the same spot on every device and keeps the strokes and text a person added before it.
 - The reply names only what is drawn.

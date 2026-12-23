@@ -42,7 +42,7 @@ Your notes stay in Apple. We keep only what's needed to work with your notes.
 - Works with Advanced Data Protection, approved on your device.
 - Your AI reaches only the folders you share. Password-locked notes stay read-only.
 - One account never sees another's data.
-- For 7 days, any earlier version of a note can come back, exactly as it was. Deleted notes go to Recently Deleted.
+- For 7 days, an earlier version of a note can come back, exactly as it was. Deleted notes go to Recently Deleted.
 - Sign out, or 30 idle days, deletes everything we hold.
 
 > [!NOTE]
@@ -81,4 +81,6 @@ Claude and ChatGPT need a public HTTPS address: point a [cloudflared](https://gi
 ## Docs
 [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [requirements](docs/requirements.md), [decisions](docs/decisions.md), [architecture](docs/specs/architecture.md), [MCP](docs/specs/mcp.md), [Apple](docs/specs/apple.md), [acceptance](docs/specs/acceptance.md).
 ## License
-AGPL-3.0. Contributions come under the [CLA](CLA.md).
+AGPL-3.0. Use, change, self-host. A modified version offered as a service must publish its source. Contributions come under the [CLA](CLA.md).
+
+Built on discoveries from [apple_cloud_notes_parser](https://github.com/threeplanetssoftware/apple_cloud_notes_parser), [icloud-md](https://github.com/coddingtonbear/icloud-md) and [Notes-Of-Fruit](https://github.com/ericmigi/Notes-Of-Fruit).

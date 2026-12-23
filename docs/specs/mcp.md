@@ -3,6 +3,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 ## Authorization
 - OAuth with discovery, PKCE, dynamic registration and client ID metadata documents.
 - Redirects use https, or http on this computer, on any port.
+- Known AI apps are Claude, ChatGPT, Gemini, Perplexity, Mistral, Grok and Grok Build. Consent warns about any other site outside this computer.
 - Access is always to the shared folders, whatever extra scopes a client asks for.
 - Access tokens last 1 hour. Refresh tokens last 30 days and rotate. Both are stored hashed.
 - A used refresh token works one more minute, for a lost reply. Replayed later, it revokes its chain.
@@ -10,7 +11,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - After disconnect or sign out, the next call asks every app to sign in again: a 401, or the challenge in the tool's reply for OpenAI's shared client, which ignores the 401.
 ## Rules for every tool
 - Each tool states what it does and its defaults, once.
-- Inputs take the forms models send: one item or a list, a title or path as reference.
+- Inputs take the forms AIs send: one item or a list, a title or path as reference.
 - References: `note:<id>`, `folder:<id>`, a note title, a folder path or its end.
 - When a title fits several notes, the reply lists them to choose from. When a name fits nothing, the reply says create makes that folder.
 - Many items answer one by one. Edits to one note land as one write.
@@ -37,13 +38,13 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - `section` with a heading returns that part alone, under its parent headings.
 - The note's files follow its text, each with its number, name and id: drawings, pictures, scanned pages and pages of few words as pictures, PDFs, Word, Excel, PowerPoint, EPUB and text files as text. A part or section brings its own files.
 - One read brings every file. The more there are, the smaller the photos; drawings keep full quality. Documents share about 40,000 characters, each from its first page, and name the page to read on from.
-- A read waits up to 45 seconds for files, 35 where file servers open them, 8 at a time on each server that opens them. A file that comes later is named, and the note still arrives.
+- A read waits up to 45 seconds for files. A file that comes later is named, and the note still arrives.
 - `attachments` with ids returns those files alone. With one id, `cursor` is the page to go on from. `false` leaves files out.
 - `svg` returns drawings as code.
 - `history: true` lists the note's versions, with time and change. `history` with a time returns that version whole.
 - When a device changed a note since the AI's last write, the read lists those lines, so the AI keeps them and parts texts that ran together.
 - A long note comes in parts of about 40,000 characters, each with the cursor for the next.
-- Several notes share one part, each file counting as 6,000 characters. Notes that don't fit whole with their files are named to read next.
+- Several notes share one part with their files. Notes that don't fit whole with their files are named to read next.
 - A folder lists its notes, 100 per page, newest made first, so none is skipped while notes change. A note of files alone opens with the words Apple read in them.
 - `guide:drawing` returns the drawing guide, with no sign-in.
 ### create
@@ -62,7 +63,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - Going back makes a version too, so the one left can come back.
 - A resent edit that already landed answers so and changes nothing.
 - The reply counts the lines changed and lists files attached with their ids, lines others changed and lines that differ from those sent.
-- After `markdown` it also lists the lines taken out, up to 20, cut to 100 characters.
+- After `markdown` it also lists the lines taken out, as `restore` does.
 ### move
 `{reference | references, folder?, name?}`
 - Moves notes and folders, and brings back a deleted note.
@@ -97,14 +98,14 @@ A note is one markdown document, and each line break is a paragraph. Beyond stan
 - A `[[Title]]` with no matching note stays text.
 - Where markdown would misread a style, it reads as `<b>`, `<i>`, `<s>` or `<code>`.
 ## Drawing
-The guide in `src/mcp.ts` teaches the agent to draw. This is the contract:
+The guide in `src/mcp.ts` teaches the AI to draw. This is the contract:
 - An svg becomes a native drawing: one unit a point, 768 wide, growing down to fit.
 - `ink`, `weight`, `stroke-width` and `sway` work on the svg or any element.
 - `mode="dark"` means colors as seen on dark.
 - Text becomes editable text boxes.
 - Shapes, gradients as their first color, patterns, clip paths and masks draw. Filters, style blocks and images draw nothing.
 - Over 100,000 points, a drawing lands coarser.
-- It reads as a file, with its picture, as code with `svg`. The agent's own shapes read as written, a person's strokes as paths.
+- It reads as a file, with its picture, as code with `svg`. The AI's own shapes read as written, a person's strokes as paths.
 - An edit lands in the same spot under a new id, and unchanged elements keep their strokes.
 - A drawing with strokes the service can't place reads as a file and stays untouched.
 - Create and edit reply with a picture of each new drawing, under its id.
