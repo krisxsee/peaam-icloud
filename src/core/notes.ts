@@ -1199,7 +1199,7 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   const doc = parseNoteDocument(raw);
   if (doc.text !== d.classified.bodyText) throw new Fault("Decoder disagreement on the note's current text.");
   const keys = embedKeys(d.classified.bodyText, d.classified.embedSlots, plan.text, plan.slots);
-  const textChanged = applyTextEdit(doc, plan.text, { replicaId: replica, diffAs: keys });
+  const textChanged = applyTextEdit(doc, plan.text, { replicaId: replica, diffAs: keys, whole: !!back });
   const edited = changedLines(keys, plan.paragraphs);
   const reconciled = reconcileNoteFormat(doc, plan.paragraphs, replica, edited.fresh, edited.touched);
   if (!reconciled.ok) throw new Fault(`Formatting change: ${reconciled.reason}`);

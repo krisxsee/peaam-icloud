@@ -118,6 +118,8 @@ interface ApplyTextEditOptions {
   replicaId: Uint8Array;
   /** Stand-ins of the same length for the diff to read: one character per embed tells embeds apart. */
   diffAs?: { old: string; new: string };
+  /** Replaces each changed line whole, so no piece of its old text stays: going back to a version. */
+  whole?: boolean;
 }
 
 /**
@@ -133,7 +135,7 @@ export function applyTextEdit(doc: NoteDocument, newText: string, options: Apply
   }
   validateDocumentInvariants(doc);
 
-  const splices = computeSplices(options.diffAs?.old ?? oldText, options.diffAs?.new ?? newText);
+  const splices = computeSplices(options.diffAs?.old ?? oldText, options.diffAs?.new ?? newText, options.whole);
   const replicaIndex = ensureReplica(doc, options.replicaId);
   // One style-clock floor for the whole pass, as Apple does.
   const styleClockFloor = styleClockSeed(doc, replicaIndex);
@@ -391,8 +393,8 @@ export function computeSplice(oldText: string, newText: string): Splice {
   };
 }
 
-/** Line diff to find each changed hunk, tightened to characters; ascending, non-overlapping old-text offsets. */
-export function computeSplices(oldText: string, newText: string): Splice[] {
+/** Line diff to find each changed hunk, tightened to characters unless `whole`; ascending, non-overlapping old-text offsets. */
+export function computeSplices(oldText: string, newText: string, whole = false): Splice[] {
   if (oldText === newText) {
     return [];
   }
@@ -405,7 +407,9 @@ export function computeSplices(oldText: string, newText: string): Splice[] {
     const oldStart = oldOffsets[hunk.buffer1[0]]!;
     const oldHunk = hunk.buffer1Content.join("");
     const newHunk = hunk.buffer2Content.join("");
-    const inner = computeSplice(oldHunk, newHunk);
+    // A whole hunk keeps only its shared last line break, which holds the paragraph's place.
+    const end = whole && oldHunk.endsWith("\n") && newHunk.endsWith("\n") ? 1 : 0;
+    const inner = whole ? { start: 0, deleteLength: oldHunk.length - end, insertText: newHunk.slice(0, newHunk.length - end) } : computeSplice(oldHunk, newHunk);
     if (inner.deleteLength === 0 && inner.insertText.length === 0) {
       continue;
     }
