@@ -22,7 +22,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 Per account:
 - 120 calls at once, refilling at 60 a minute, at most 1,000 an hour.
 - The same call failing the same way 5 times in a row pauses calls 5 minutes.
-- Writes change at most 80 notes at once, refilling at 10 a minute, at most 500 a day. Moving or renaming a folder counts as one, deleting it as every note inside. Linking notes made together counts each linked note once more.
+- Writes change at most 80 notes at once, refilling at 10 a minute, at most 500 a day. Moving or renaming a folder counts as one, deleting it as every note inside.
 
 Per address, the connect page takes 30 requests a minute. A refusal says how long to wait.
 ## Tools

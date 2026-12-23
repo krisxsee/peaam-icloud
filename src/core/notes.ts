@@ -41,7 +41,7 @@ export class Partly extends Error { constructor(done: string, cause: unknown) { 
 const PARALLEL_FETCHES = 6;
 const DAY = 24 * 60 * 60 * 1000;
 
-type AttachmentInfo = { id: string; name: string; type: string; url: string; size?: number };
+type AttachmentInfo = { id: string; name: string; type: string };
 type ReadNote = {
   id: string; title: string; folderId: string; folder: string; modified: number; created: number; markdown: string;
   editable: boolean; reason?: string; attachments: AttachmentInfo[]; files: Map<string, CloudKitRecord>;
@@ -52,7 +52,7 @@ type ReadNote = {
 type Picture = { id: string; png: Uint8Array };
 export type WriteResult = { id: string; changed: boolean; summary: string; title: string; pictures?: Picture[]; drew?: boolean; /** The version this edit made, and the one before it. */ at?: number; before?: number; /** [[Titles]] that name no shared note and stay plain text. */ unlinked?: string[] };
 /** A note made in the same call. A [[Title]] means it before any older note of that name, and waits as text until it has an id. */
-type Peer = { title: string; id?: string };
+type Peer = { title: string; id: string };
 /** The whole note as it should read, edits on it, a time to bring it back to, or a new title. */
 type EditInput = { noteId: string; markdown?: string; edits?: Edit[]; /** The requests these edits come from, when several were joined. */ asks?: string[]; restore?: string; title?: string };
 type CreateInput = { folderId: string; markdown: string; requestId: string; peers?: Peer[] };
@@ -315,8 +315,7 @@ async function decode(client: AppleClient, index: AccountIndex, record: CloudKit
       return formatEmbedMarker(typeUti, id);
     }
     const name = decodeAttachmentFilename(att?.fields.TitleEncrypted, id, typeUti);
-    const bytes = (att?.fields.FileSize?.value as number | undefined) ?? (parseAssetField(att?.fields.FallbackImage) ?? parseAssetField(att?.fields.FallbackPDF))?.size;
-    if (!attachments.some((a) => a.id === id)) attachments.push({ id, name, type: typeUti, url: "", ...(bytes ? { size: bytes } : {}) });
+    if (!attachments.some((a) => a.id === id)) attachments.push({ id, name, type: typeUti });
     const svg = alone.has(i) && svgs.get(id);
     return svg ? drawingLine(svg) : fileDisplay(name, id, shownSize(typeUti, att, storedSize));
   });
@@ -359,12 +358,16 @@ export function noteShown(accountId: string, note: ReadNote, start: number, end:
   if (Math.max(from, end) >= note.markdown.length) kept.put(accountId, wholeKey(note.id), note.markdown, DAY);
   else kept.put(accountId, partKey(note.id), { of, to: Math.max(from, end) }, DAY);
 }
+// A link shows its note's id only while that note is there and shared, so texts are compared without it.
+const plainLinks = (markdown: string) => markdown.replace(/\|note:[^\]|\s]+\]\]/g, "]]");
 // What devices changed since this service's last write. A device types on an old copy until it syncs, which takes minutes
 // with Notes in the background, and Apple then joins both texts into one line.
 function changedSince(accountId: string, noteId: string, markdown: string): string {
-  const at = versionTimes(accountId, noteId).at(-1), last = at && versionAt(accountId, noteId, at), now = toMarkdown(markdown);
-  if (!at || !last || last.made === OUTSIDE || last.note === now) return "";
-  const lines = [...solid(linesLost(now, last.note)).map((l) => `+ ${brief(l)}`), ...solid(linesLost(last.note, now)).map((l) => `- ${brief(l)}`)];
+  const at = versionTimes(accountId, noteId).at(-1), last = at && versionAt(accountId, noteId, at);
+  if (!at || !last || last.made === OUTSIDE) return "";
+  const was = plainLinks(last.note), now = plainLinks(toMarkdown(markdown));
+  if (was === now) return "";
+  const lines = [...solid(linesLost(now, was)).map((l) => `+ ${brief(l)}`), ...solid(linesLost(was, now)).map((l) => `- ${brief(l)}`)];
   return lines.length ? `${listed(`The user changed these lines since your write at ${isoTime(at)}, and they stay:`, lines).trim()}\nIf two texts ran together in a line, fix that line here with edit.` : "";
 }
 /** A version's time as the agent reads and passes it. */
@@ -557,7 +560,7 @@ function draftContext(client: AppleClient, index: AccountIndex, allowed: Set<str
       const near = id ? [] : peers.filter((p) => p.id !== self?.id && titleKey(p.title) === titleKey(title));
       let target: { id: string; title: string } | undefined;
       if (id) target = visible(noteById(index, id));
-      else if (near.length) target = near.find((p): p is Required<Peer> => !!p.id);
+      else if (near.length) target = near[0];
       else {
         const build = () => {
           byTitle = new Map();
@@ -1088,10 +1091,10 @@ async function misread(client: AppleClient, index: AccountIndex, noteId: string,
   const { record, related } = index.seen.get(noteId)!;
   const wrong = (what: string, lines: string[] = []) => { alert("wrong edit", new Error(what)); return `Saved, but ${what}. Put it right with another edit or undo it, and tell the user if it stays wrong.${listed("These lines are off:", lines)}`; };
   try {
-    const now = (await decode(client, index, record, related)).markdown.split("\n"), want = meant.split("\n");
+    const now = (await decode(client, index, record, related)).markdown, want = plainLinks(meant).split("\n");
     // A drawing reads as its picture here and as svg there.
-    const off = now.filter((l, i) => l !== want[i] && !want[i]?.startsWith("![Drawing](drawing:"));
-    return off.length || now.length !== want.length ? wrong("the note differs from what was meant", off) : "";
+    const lines = plainLinks(now).split("\n"), off = lines.filter((l, i) => l !== want[i] && !want[i]?.startsWith("![Drawing](drawing:"));
+    return off.length || lines.length !== want.length ? wrong("the note differs from what was meant", off) : "";
   } catch (e) {
     // Apple too busy for the check says nothing about the note.
     return e instanceof EditRefused || e instanceof Gone ? wrong("the note can't be read back") : "";
@@ -1348,17 +1351,33 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
 
 // ---- create -----------------------------------------------------------------
 
+const pendingKey = (requestId: string) => `pending:${requestId}`, reservedKey = (title: string) => `reserved:${titleKey(title)}`;
+const firstLine = (markdown: string) => markdown.trim().split("\n", 1)[0]!.replace(/^#+\s*/, "");
+/** Gives notes made in one call their ids ahead: the ones a resend already has, new ones for the rest. */
+export async function reserveNotes(client: AppleClient, notes: { requestId: string; markdown: string }[]): Promise<Peer[]> {
+  const known = notes.map((n) => kept.get<string>(client.accountId, pendingKey(n.requestId)));
+  const sent = known.filter((id): id is string => !!id);
+  const gone = new Set((sent.length ? await client.lookup(sent) : []).filter(isGone).map((r) => r.recordName));
+  return notes.map((n, i) => {
+    const id = known[i] && !gone.has(known[i]!) ? known[i]! : newId(), title = firstLine(n.markdown);
+    kept.put(client.accountId, pendingKey(n.requestId), id, RETRY_MS);
+    kept.put(client.accountId, reservedKey(title), id, RETRY_MS);
+    return { id, title };
+  });
+}
+
 export const createNote = (client: AppleClient, index: AccountIndex, input: CreateInput, allowed: Set<string>) => withLock(`${client.accountId}:create:${input.requestId}`, () => create(client, index, input, allowed));
 
 async function create(client: AppleClient, index: AccountIndex, input: CreateInput, allowed: Set<string>): Promise<WriteResult> {
   // The record name is set before the call to Apple, so a retry after a crash finds the note. Past the retry window the same input is a new note.
-  const key = `pending:${input.requestId}`;
-  const pending = kept.get<string>(client.accountId, key);
+  const key = pendingKey(input.requestId), sent = kept.get<string>(client.accountId, key);
+  // A note that failed among others and comes back corrected takes the id their links point to.
+  const pending = sent ?? kept.get<string>(client.accountId, reservedKey(firstLine(input.markdown)));
   // A resend finds the live note it made; after a delete it makes a new one.
   const [existing] = pending ? await client.lookup([pending]) : [];
-  if (existing && !isGone(existing)) return { id: existing.recordName, changed: false, summary: "Already created.", title: titleOf(decodeField(existing.fields.TitleEncrypted?.value)) };
+  if (sent && existing && !isGone(existing)) return { id: existing.recordName, changed: false, summary: "Already created.", title: titleOf(decodeField(existing.fields.TitleEncrypted?.value)) };
   const recordName = pending && !existing ? pending : newId();
-  if (recordName !== pending) kept.put(client.accountId, key, recordName, RETRY_MS);
+  if (recordName !== sent) kept.put(client.accountId, key, recordName, RETRY_MS);
 
   // A new note is an edit of an empty one: every line is new.
   const markdown = normalize(titleFirst("", fromMarkdown(input.markdown)));
@@ -1611,12 +1630,13 @@ export async function trashNotes(client: AppleClient, index: AccountIndex, ids: 
   const known = new Map(ids.map((id) => [id, index.notes.get(id)]));
   const moved = await relocate(client, index, ids, (r) => {
     if (isGone(r) || refName(r.fields.Folder) === TRASH_FOLDER_RECORD_NAME) return null;
-    visibleFolder(client, index, r);
+    // Kept before the note goes, so whatever happens after, it can come back.
+    kept.put(client.accountId, deletedKey(r.recordName), visibleFolder(client, index, r), 30 * DAY);
     return { fields: buildNoteMoveFields(r, TRASH_FOLDER_RECORD_NAME, Date.now()), parentRecordName: TRASH_FOLDER_RECORD_NAME };
   });
   return new Map([...moved].map(([id, m]): [string, WriteResult | Error] => {
-    if (m instanceof Error) return [id, m];
-    if (m.changed) { rememberPlacement(client.accountId, index, id, TRASH_FOLDER_RECORD_NAME, m.tag); kept.put(client.accountId, deletedKey(id), placement(index, id, refName(m.record.fields.Folder)), 30 * DAY); }
+    if (m instanceof Error) { if (!(m instanceof Unsure || m instanceof Gone)) kept.delete(client.accountId, deletedKey(id)); return [id, m]; }
+    if (m.changed) rememberPlacement(client.accountId, index, id, TRASH_FOLDER_RECORD_NAME, m.tag);
     // Already there: its title says nothing unless the note was known as shared.
     const was = known.get(id);
     return [id, m.changed ? { id, changed: true, summary: "Moved to Recently Deleted.", title: titleOf(decodeField(m.record.fields.TitleEncrypted?.value)) } : { id, changed: false, summary: "Already in Recently Deleted.", title: was && allowed.has(was.folderId) ? was.title : "" }];

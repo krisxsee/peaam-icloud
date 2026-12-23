@@ -12,7 +12,7 @@ import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit"
 import { CANVAS } from "./core/drawing";
 import { changed, descendants, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, type AccountIndex } from "./core/index";
 import { dateOf as date, findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote } from "./core/search";
-import { brief, Conflict, createNote, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersion, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, Partly, readFiles, readNote } from "./core/notes";
+import { brief, Conflict, createNote, reserveNotes, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersion, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, Partly, readFiles, readNote } from "./core/notes";
 import { PICTURE } from "./core/files";
 import { previewImages } from "./core/preview";
 import { allowedFolders, defaultFolder, folderTree, type FolderNode } from "./core/scope";
@@ -227,20 +227,17 @@ function accessRefusal(accountId: string): string | null {
 const WRITES = 80, WRITES_PER_MINUTE = 10, DAILY_WRITES = 500, DAY_MS = 86_400_000;
 type Writes = { tokens: number; at: number; day: number; inDay: number };
 const writes = new Map<string, Writes>();
-/** Spends n note changes, or refuses saying when they fit. Changes a running call can't leave out are `owed`: never refused, they delay the next call. */
-function spendWrites(accountId: string, n: number, owed = false) {
+/** Spends n note changes, or refuses saying when they fit. */
+function spendWrites(accountId: string, n: number) {
   const now = Date.now(), day = Math.floor(now / DAY_MS);
   // Kept, so a restart starts no new day.
   const w = writes.get(accountId) ?? kept.get<Writes>(accountId, "writes") ?? { tokens: WRITES, at: now, day, inDay: 0 };
   writes.set(accountId, w);
   if (w.day !== day) Object.assign(w, { day, inDay: 0 });
-  if (owed) w.tokens -= n;
-  else {
-    if (n > WRITES) throw new EditRefused(`This call changes ${n} notes. Send at most ${WRITES} per call; a folder holding more goes once its notes are deleted in parts.`);
-    if (w.inDay + n > DAILY_WRITES) throw new EditRefused(`Writes change at most ${DAILY_WRITES} notes a day, and ${Math.max(0, DAILY_WRITES - w.inDay)} are left today. The count restarts in ${Math.ceil(((day + 1) * DAY_MS - now) / 3_600_000)} hours.`);
-    const wait = take(w, n, WRITES, WRITES_PER_MINUTE / 60_000);
-    if (wait) throw new EditRefused(`Writes change at most ${WRITES} notes at once, then ${WRITES_PER_MINUTE} a minute. Try again in ${seconds(wait)}.`);
-  }
+  if (n > WRITES) throw new EditRefused(`This call changes ${n} notes. Send at most ${WRITES} per call; a folder holding more goes once its notes are deleted in parts.`);
+  if (w.inDay + n > DAILY_WRITES) throw new EditRefused(`Writes change at most ${DAILY_WRITES} notes a day, and ${Math.max(0, DAILY_WRITES - w.inDay)} are left today. The count restarts in ${Math.ceil(((day + 1) * DAY_MS - now) / 3_600_000)} hours.`);
+  const wait = take(w, n, WRITES, WRITES_PER_MINUTE / 60_000);
+  if (wait) throw new EditRefused(`Writes change at most ${WRITES} notes at once, then ${WRITES_PER_MINUTE} a minute. Try again in ${seconds(wait)}.`);
   w.inDay += n;
   kept.put(accountId, "writes", w, DAY_MS);
 }
@@ -635,20 +632,11 @@ function buildServer(account: string | null): McpServer {
         }
         const folderId = folder ? (await resolveOrCreateFolder(client, index, folder, allowed)).id : defaultFolder(index, allowed);
         if (!folderId) return fail(`Pass a shared folder:\n${treeText(index, allowed)}`);
-        const named = docs.map((md) => ({ title: md.trim().split("\n", 1)[0]!.replace(/^#+\s*/, "") }));
-        const make = (md: string) => createNote(client, index, { folderId, markdown: md, requestId: requestIdOf(md), peers: docs.length > 1 ? named : [] }, allowed);
-        if (docs.length === 1) { const made = await make(docs[0]!); return reply(line(made, "note", { client, index, allowed }), [made]); }
-        const first = await writeEach(docs, make);
-        // Notes made together link to each other once all exist, with one more write for each that names another. One already
-        // made by the same call before may still miss its links.
-        const made = first.filter((r): r is WriteResult => !(r instanceof Error));
-        const links = first.map((r, i) => (r instanceof Error ? [] : (r.unlinked ?? [...docs[i]!.matchAll(/\[\[([^\]\n|]+)\]\]/g)].map((m) => m[1]!)).flatMap((name) => {
-          const peer = made.find((p) => p.id !== r.id && titleKey(p.title) === titleKey(name));
-          return peer ? [{ name, edit: { old: `[[${name}]]`, new: `[[${peer.title}|${noteRef(peer.id)}]]`, all: true } }] : [];
-        })));
-        spendWrites(accountId, first.filter((r, i) => !(r instanceof Error) && r.changed && links[i]!.length).length, true);
-        const results = await writeEach(first, async (r, i) => (r instanceof Error || !links[i]!.length ? r
-          : editNote(client, index, { noteId: r.id, edits: links[i]!.map((l) => l.edit) }, allowed).then(() => ({ ...r, unlinked: r.unlinked?.filter((t) => !links[i]!.some((l) => l.name === t)) }), () => r)));
+        const requests = docs.map((md) => ({ requestId: requestIdOf(md), markdown: md }));
+        // Notes made together know each other's ids before any is written, so their links land in the first write.
+        const peers = docs.length > 1 ? await reserveNotes(client, requests) : [];
+        const results = await writeEach(requests, (r) => createNote(client, index, { ...r, folderId, peers }, allowed));
+        if (docs.length === 1) { if (results[0] instanceof Error) throw results[0]; return reply(line(results[0]!, "note", { client, index, allowed }), results); }
         return batch("created", results, (i) => `note ${i + 1}`, undefined, { client, index, allowed });
       })();
     },
