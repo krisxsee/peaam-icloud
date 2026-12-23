@@ -23,8 +23,8 @@ import { INVISIBLE_RE, layoutNote, merge, tableRuns, type Kept, type Layout } fr
 import { QUICK_NOTES, descendants, fixedFolder, isTrash, titleKey, titleOf, placement, stamp, embedText, folderPath, noteById, refreshIndex, rememberFolder, sharedTitle, rememberMaps, rememberNote, rememberPlacement, rememberTag, replicaMaps, syncIndex, type AccountIndex, type Embed, type NoteMeta, type ReplicaMaps, type Seen } from "./index";
 import { allowedFolders, defaultFolder } from "./scope";
 import { findFolder } from "./search";
-import { drawingSvg, newDrawing, redraw, type KeptDrawing } from "./drawing";
-import { readPaper } from "../apple/codec/paperBundle";
+import type { DrawJob, DrawReply, KeptDrawing } from "./drawing";
+import { inWorker, Late } from "./worker";
 import { type Block, download, type FileJob, notLoaded, openFile } from "./files";
 import { alert } from "../alert";
 import { drawingPng } from "./preview";
@@ -115,10 +115,10 @@ async function readDrawing(client: AppleClient, id: string, att: CloudKitRecord 
   // A missing, failed or unreadable file reads as a file this time; a later read tries again.
   const bytes = await strokeFile(client, att);
   if (!bytes) { console.warn(`[paper] ${id} stroke file missing or not downloaded`); return [id, null]; }
-  const read = readPaper(bytes);
-  if (!read) return [id, null];
-  return [id, drawingSvg(id, read, kept.get<KeptDrawing>(client.accountId, partsKey(id))).svg];
+  const reply = await drawn({ id, bytes, kept: kept.get<KeptDrawing>(client.accountId, partsKey(id)) }).catch((e): DrawReply => { console.warn(`[paper] ${id} not read:`, e instanceof Error ? e.message : e); return { svg: null }; });
+  return [id, "svg" in reply ? reply.svg : null];
 }
+const drawn = inWorker<DrawJob, DrawReply>("./draw.ts", 10_000);
 // An address whose path ends like a file other than a web page is fetched even when the note already links it. A site's
 // own name doesn't count: obsidian.md serves a page.
 const fileNamed = (url: string) => { const uti = utiOfName(url.replace(/^https?:\/\/[^/?#]*|[?#].*/g, "")); return !!uti && mimeOf(uti) !== "text/html"; };
@@ -842,9 +842,11 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
         if (att && !bytes) throw new Conflict("A drawing in this note did not load. Read the note again.");
         // The old drawing goes to the note's trash once its successor holds the spot.
         if (own !== undefined) claimed.delete(own);
-        const made = att ? redraw(bytes!, id, u.svg, kept.get<KeptDrawing>(client.accountId, partsKey(att.recordName)), replica) : newDrawing(u.svg, id);
-        const { paper } = made, written = readPaper(paper.bytes)!, parts = made.kept;
-        const svg = drawingSvg(id, written, parts).svg;
+        const reply = await drawn({ id, svg: u.svg, bytes, replica, kept: att ? kept.get<KeptDrawing>(client.accountId, partsKey(att.recordName)) : null }).catch((e) => { throw e instanceof Late ? new EditRefused("The drawing takes too long to draw. Use fewer or simpler shapes.") : e; });
+        if ("refused" in reply) throw new EditRefused(reply.refused);
+        if (!("made" in reply)) throw new Fault("The drawing did not draw.");
+        const { paper, kept: parts, svg, left } = reply.made;
+        if (left.length) warnings.push(`The drawing leaves out what ink can't draw: ${left.join(", ")}.`);
         uploads.push(paperRecord(client, id, paper, drawingPng(paper.picture), noteId, now, versionMap).then((record) => {
           const file = fileKey(record.fields);
           keep.push([partsKey(id), parts], ...(file ? [[file, Buffer.from(paper.bytes).toString("base64")] as [string, string]] : []));

@@ -27,13 +27,16 @@
 - AI names what you changed on your devices before its edit, also when it edits without reading again.
 - Code blocks with long fences, inside lists or on one line keep their shape.
 - Emoji made of several, such as families, stay whole.
+- Drawings take arrowheads, repeated shapes, percent sizes and offsets, and the reply names what ink can't draw.
+- Your own strokes stay whole when AI draws a shape over them.
+- AI sees a drawn shape you moved, recolored or relabeled as it is now.
 - A file from the web lands also from a slow site, and an address that turns AI away is named in the reply.
 - One broken page no longer hides the rest of a PDF, and AI says when a file is locked with a password.
 - A file AI copies back from Recently Deleted shows again.
 - Table cells keep their text color and alignment when AI edits them, and moved rows stay as they were.
 - Bug fixes and improvements.
 ### Security
-- A web page or file built to stall Peaam no longer slows it down.
+- A web page, file or drawing built to stall Peaam no longer slows it down.
 - A folder you unticked stays closed to AI wherever its parent moves, and links to notes in it never show their new titles.
 - Signing out erases your notes' text from the disk at once.
 ## 0.9.3 - 2026-12-20

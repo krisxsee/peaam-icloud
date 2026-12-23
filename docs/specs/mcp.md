@@ -103,9 +103,9 @@ The guide in `src/mcp.ts` teaches the AI to draw. This is the contract:
 - `ink`, `weight`, `stroke-width` and `sway` work on the svg or any element.
 - `mode="dark"` means colors as seen on dark.
 - Text becomes editable text boxes.
-- Shapes, gradients as their first color, patterns, clip paths and masks draw. Filters, style blocks and images draw nothing.
+- Shapes, gradients as their first color, patterns, clip paths, masks, markers and `<use>` copies draw. Filters, style blocks and images draw nothing, and the reply names them.
 - Over 100,000 points, a drawing lands coarser.
-- It reads as a file, with its picture, as code with `svg`. The AI's own shapes read as written, a person's strokes as paths.
-- An edit lands in the same spot under a new id, and unchanged elements keep their strokes.
+- It reads as a file, with its picture, as code with `svg`. The AI's own shapes read as written until a device changes them, a person's strokes as paths.
+- An edit lands in the same spot under a new id, and unchanged elements keep their strokes. A person's stroke stays whole under a shape drawn over it.
 - A drawing with strokes the service can't place reads as a file and stays untouched.
 - Create and edit reply with a picture of each new drawing, under its id.
