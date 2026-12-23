@@ -22,7 +22,7 @@ Everything is sealed with the account's key or hashed.
 | Shared folders | Until changed |
 | Index: all folders, tags, shared text | Text drops on untick |
 | Drawing strokes and the shapes the AI drew, folder order, replica maps, last call | Account |
-| Last 50 AI edits of each note, the note before and after | 7 days |
+| Versions of each note, kept as Undo in [requirements.md](../requirements.md) says | 7 days |
 | Last 10 copies of each note handed out, web file addresses | 1 day |
 | Create retry keys | 10 minutes |
 | OAuth tokens, browser sign-in | Until they expire |
@@ -64,7 +64,9 @@ One path for every change. Create edits an empty note.
 - A call writing many notes saves 6 at a time.
 - Quick Notes and Recently Deleted are never renamed, moved, deleted or emptied.
 - Forms and sign-in steps accept this site's pages only.
+- Server log lines name an account by its support code of 8 characters.
 ## When things fail
+- A fault in the service reaches the host as it happens: where, the error without quoted text or addresses, and the support code.
 - Dead Apple session: renew from the trust token, else send the user to settings.
 - Apple busy: resend up to three times, after the wait it names.
 - Writes to one account go to Apple one request at a time, waiting ones together. When Apple refuses a joined request, each goes alone.

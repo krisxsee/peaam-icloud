@@ -2,7 +2,7 @@
 What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, stateless, requests up to 4 MB.
 ## Authorization
 - OAuth with discovery, PKCE, dynamic registration and client ID metadata documents.
-- Redirects use https, or http on this computer.
+- Redirects use https, or http on this computer, on any port.
 - Access is always to the shared folders, whatever extra scopes a client asks for.
 - Access tokens last 1 hour. Refresh tokens last 30 days and rotate. Both are stored hashed.
 - A used refresh token works one more minute, for a lost reply. Replayed later, it revokes its chain.
@@ -60,7 +60,6 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - Every reply gives the edit's time and the time that undoes it.
 - `restore` with a time returns the whole note to how it was then, files included. The reply lists the lines taken out and the lines back, up to 20 of each, cut to 100 characters.
 - Going back makes a version too, so the one left can come back.
-- A note keeps every version for a day, then the last of each hour and the oldest, for 7 days.
 - A resent edit that already landed answers so and changes nothing.
 - The reply counts the lines changed and lists files attached with their ids, lines others changed and lines that differ from those sent.
 - After `markdown` it also lists the lines taken out, up to 20, cut to 100 characters.

@@ -1,12 +1,11 @@
 # Requirements
 Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Each line is one behavior to check.
 ## Privacy
-- Notes stay in Apple. Peaam keeps the Apple session and the text of shared folders, encrypted with the user's own key.
+- Notes stay in Apple. Peaam keeps the Apple ID, name and session, the names of all folders, and the text, tags and drawings of shared ones, encrypted with the user's own key.
+- Earlier versions of a note stay 7 days. The time, tool, duration and outcome of each call, with the reason when it failed, stay 90 days.
 - The service's key and disk alone open nothing.
 - The Apple password stays in the browser.
 - One account never sees another's data.
-- Server log lines name an account by its support code of 8 characters.
-- A fault in the service reaches the host as it happens: where, the error without quoted text or addresses, and the support code.
 - The user's AI sends a report only after the user says yes, with no note text or personal data.
 - Sign out, or 30 idle days, deletes everything about the user. 
 - When the Apple password changes, the account starts fresh: folder choices stay, apps connect again.
@@ -19,7 +18,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - A newcomer signs in, picks folders, then connects an AI.
 - When an AI opens Peaam first, the user signs in, picks folders, allows access and returns to the chat.
 - When the user is signed in already, the AI asks only for Allow.
-- Desktop AI apps connect too, on whatever port they listen.
+- Settings adds Peaam to Grok Build, VS Code and LM Studio in one click.
 - Consent names the site that gets access.
 - When that site is outside this computer and the main AI apps (Claude, ChatGPT, Gemini, Perplexity, Mistral, Grok, Grok Build), consent warns.
 - When Apple needs something, such as new terms or an approval, the user learns what, and folder choices stay.
@@ -42,7 +41,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - A change lands whole or not at all, and once, even when resent.
 - When a note changed since the AI read it, both changes land.
 - When both changed the same line, the user's wins and the reply shows both.
-- When two chats edit one note, the same rules hold.
+- When two chats edit one note, the same rules hold, but a rewrite of the whole note wins over the other chat's change.
 - Locked notes, and huge ones Apple stores as a file, stay read-only.
 ## Undo
 - For 7 days, the user can bring back any earlier version of a note exactly as it was, files included.
@@ -74,31 +73,7 @@ Read and write what Apple Notes has:
 - Inks: pencil, pen, fountain, marker, monoline, crayon, watercolor, each thin, medium or thick.
 - Drawings read in light and dark mode.
 - One pass, within a minute, and the reply shows the result.
-
-Looks a user can ask for:
-
-![palettes](draw/palettes.svg)
-
-![layout](draw/layout.svg)
-
-![lines](draw/lines.svg)
-
-![depth](draw/depth.svg)
-
-![form](draw/form.svg)
-
-![face](draw/face.svg)
-
-![feel](draw/feel.svg)
-
-![extras](draw/extras.svg)
-
-![pose](draw/pose.svg)
-
-![fill](draw/fill.svg)
-
-![text](draw/text.svg)
-
+- [Looks](draw/looks.md) a user can ask for.
 ## Sign-in limits
 - A browser stays signed in 30 days from the last visit.
 - Five sign-in starts per address in 10 minutes.
