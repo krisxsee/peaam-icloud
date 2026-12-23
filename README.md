@@ -1,5 +1,5 @@
 # 🌀 Peaam
-Cowork with Apple Notes. Think together with Claude, ChatGPT or any other favorite AI tool. Create, find and synthesize on the go.
+Cowork with Apple Notes. Think together with Claude, ChatGPT or any other favorite AI tool. Create, find and synthesize on the go. Open source and running at [peaam.com](https://peaam.com).
 
 ---
 
