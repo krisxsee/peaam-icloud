@@ -29,7 +29,7 @@ import { type Block, download, type FileJob, notLoaded, openFile } from "./files
 import { alert } from "../alert";
 import { drawingPng } from "./preview";
 import { cardMetadataSize, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, linkTargetId, newId, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
-import { fetchAddress } from "./web";
+import { fetchAddress, type Fetched } from "./web";
 
 export class NotFound extends Error {}
 /** The note or folder named is gone or outside the shared folders. */
@@ -643,29 +643,22 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
     else foreignIds.add(u.id);
   }
   // Everything that needs a round trip starts at once: file lookups, their sources, web addresses.
-  const fetched = new Map<Use & { kind: "address" }, Awaited<ReturnType<typeof fetchAddress>>>();
+  const fetched = new Map<Use & { kind: "address" }, Fetched<Upload>>();
   // Every address is fetched, even one the note already links, so a dead one stays a plain link and the reply says so.
-  const addresses = uses.filter((u): u is Use & { kind: "address" } => u.kind === "address");
-  // A few downloads at a time keep memory bounded; an address used twice downloads once.
-  const downloads = new Map<string, ReturnType<typeof fetchAddress>>();
-  const uploaded = new Map<Use & { kind: "address" }, Upload>();
-  // Each file goes to Apple as soon as it is here. One too slow stays a link, so the rest of the note lands.
-  const store = (u: Use & { kind: "address" }, bytes: Uint8Array) => uploadFile(client, bytes).then((up) => { uploaded.set(u, up); }, (e) => {
-    if (!(e instanceof Error && e.name === "TimeoutError")) throw e;
-    fetched.set(u, { kind: "page", title: "", unreachable: `Apple took too long to save this ${(bytes.length / 1024 / 1024).toFixed(1)} MB file; a smaller one attaches` });
-  });
+  // One used twice downloads once.
+  const addresses = [...Map.groupBy(uses.filter((u): u is Use & { kind: "address" } => u.kind === "address"), (u) => `${u.url}\n${u.alt.trim()}\n${u.photo}`).values()];
   const probes = (async () => {
-    const stores: Promise<void>[] = [];
     for (let i = 0; i < addresses.length; i += PARALLEL_FETCHES) {
-      await Promise.all(addresses.slice(i, i + PARALLEL_FETCHES).map(async (u) => {
-        const key = `${u.url}\n${u.alt.trim()}\n${u.photo}`;
-        if (!downloads.has(key)) downloads.set(key, fetchAddress(u.url, u.alt.trim() || undefined, u.photo));
-        const got = await downloads.get(key)!;
-        fetched.set(u, got);
-        if (got.kind === "file") { const saving = store(u, got.bytes); saving.catch(() => {}); stores.push(saving); }
+      await Promise.all(addresses.slice(i, i + PARALLEL_FETCHES).map(async (same) => {
+        // Each file goes to Apple as soon as it is here, once for each place it takes.
+        const got = await fetchAddress<Upload[]>(same[0]!.url, same[0]!.alt.trim() || undefined, !!same[0]!.photo, (file) => Promise.all(same.map(() => uploadFile(client, file)))).catch((e): Fetched<Upload[]> => {
+          // One too slow stays a link, so the rest of the note lands.
+          if (!(e instanceof Error && e.name === "TimeoutError")) throw e;
+          return { kind: "page", title: "", unreachable: "Apple took too long to save this file; a smaller one attaches" };
+        });
+        same.forEach((u, n) => fetched.set(u, got.kind === "file" ? { ...got, saved: got.saved[n]! } : got));
       }));
     }
-    await Promise.all(stores);
   })();
   probes.catch(() => {}); // awaited below; this only keeps an early failure from counting as unhandled
   const foreign = await lookupMap(client, [...foreignIds]);
@@ -682,7 +675,7 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
   await probes;
   // An address becomes what it serves: a page a card, a file an attachment. One that fails, or serves a page at a file's
   // address, stays a plain link, and the reply gives the reason.
-  const missed = [...fetched].flatMap(([u, got]) => (got.kind === "page" && (got.unreachable || fileNamed(u.url)) ? [[u, got.unreachable ?? "it serves a web page, not a file"] as const] : []));
+  const missed = [...fetched].flatMap(([u, got]) => (got.kind === "page" && (got.unreachable || fileNamed(u.url)) ? [[u, got.unreachable ?? got.note ?? "it serves a web page, not a file"] as const] : []));
   for (const d of drafts) for (const u of d.uses.toReversed()) if (missed.some(([m]) => m === u)) asLink(d, u as Use & { kind: "address" });
   if (missed.length) uses = drafts.flatMap((d) => d.uses);
   const pictures: Promise<Picture>[] = [];
@@ -690,7 +683,7 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
   const attached: string[] = [];
   const keep: [string, unknown][] = [];
   const warnings: string[] = missed.length ? [`Kept as plain links, not attached: ${missed.map(([u, why]) => `${u.url} (${why})`).join("; ")}. Real addresses, looked up on the web, attach them; for a photo, a page showing it does too, as ![name](url "photo").`] : [];
-  for (const [u, got] of fetched) if (got.kind === "page" && got.noPhoto && !missed.some(([m]) => m === u)) warnings.push(`Shown as a preview card: ${u.url} (${got.noPhoto}).`);
+  for (const [u, got] of fetched) if (got.kind === "page" && got.note && !missed.some(([m]) => m === u)) warnings.push(`Shown as a preview card: ${u.url} (${got.note}).`);
 
   const now = Date.now();
   const versionMap = (await learnMaps(client, index)).attachments;
@@ -874,9 +867,8 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
           slots.push(attachmentSlot(id, URL_PREVIEW_UTI));
           displays.push(cardDisplay(title, u.url, size));
         } else {
-          const name = got.name.trim().replace(/[\\/]/g, "-");
-          const uti = utiOfName(name) ?? "public.data";
-          uploads.push(fileRecords(client, id, { name, uti, bytes: got.bytes, upload: uploaded.get(u)! }, noteId, now, versionMap));
+          const { name, uti } = got;
+          uploads.push(fileRecords(client, id, { name, uti, upload: got.saved }, noteId, now, versionMap));
           slots.push(attachmentSlot(id, uti));
           displays.push(fileDisplay(name, id, newFileSize(id, name, uti, u.size)));
           downloaded.push([u.url, id]);

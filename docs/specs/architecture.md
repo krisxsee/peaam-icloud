@@ -38,7 +38,7 @@ An account and all of this lives until sign out or 30 idle days.
 The note decodes into markdown, and each line maps to its place in the note.
 - A note read before comes from memory once the change feed says nothing in it changed, files included.
 - A first read asks for the note and its files together, by the ids the index keeps.
-- With `FILES_URL` set, files open on servers running `src/files.ts`, sent only Apple's short-lived link. Fly starts and stops them with demand, per `fly.files.toml`. Without it they open here.
+- With `FILES_URL` set, files open on servers running `src/files.ts`, sent only Apple's short-lived link. Fly starts and stops them with demand, per `fly.files.toml`. Without it they open here. Either way in a worker, ended with the file after 20 seconds.
 ## Write
 One path for every change. Create edits an empty note.
 1. Base: the note as last handed out for whole markdown, the note now for edits, else the newest copy that holds the old text.

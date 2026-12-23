@@ -1,17 +1,17 @@
-import sharp from "sharp";
 import type { AppleClient, RecordCreate } from "../apple/client";
 import { recordRef, type CloudKitRecord } from "../apple/codec/cloudkit";
 import { b64 } from "../apple/codec/encodeNoteRecord";
 import type { ViewSize } from "../apple/codec/attachmentViewSize";
-import { HASHTAG_UTI, isImage, LINK_UTI, PAPER_UTI, TABLE_UTI, URL_PREVIEW_UTI } from "../apple/codec/uti";
+import { HASHTAG_UTI, LINK_UTI, PAPER_UTI, TABLE_UTI, URL_PREVIEW_UTI } from "../apple/codec/uti";
 import type { Paper } from "./drawing";
+import type { WebFile } from "./web";
 
 // Field shapes Apple's own client writes, copied from captured records.
 
 /** A new file's bytes saved at Apple, waiting for their records. */
-export type Upload = { mediaId: string; asset: Record<string, unknown> };
-/** A file to attach: new bytes, or a copy of another note's attachment. */
-type NewFile = { name: string; uti: string; bytes: Uint8Array; upload: Upload } | { source: AttachmentSource };
+export type Upload = { mediaId: string; asset: Record<string, unknown>; fields: Record<string, { value: number }> };
+/** A file to attach: one just uploaded, or a copy of another note's attachment. */
+type NewFile = { name: string; uti: string; upload: Upload } | { source: AttachmentSource };
 /** An attachment of a shared note, with its Media record when it has a file. */
 export type AttachmentSource = { attachment: CloudKitRecord; media?: CloudKitRecord };
 export type LinkTarget = { id: string; title: string; owner: string };
@@ -99,19 +99,6 @@ export function urlPreviewRecord(id: string, noteId: string, url: string, title:
   }, versionMap);
 }
 
-// An image carries its pixel size; without it a device draws it in the wrong shape.
-async function imageSize(bytes: Uint8Array, uti: string): Promise<Record<string, { value: number }>> {
-  if (!isImage(uti)) return {};
-  try {
-    const m = await sharp(bytes).metadata();
-    if (!m.width || !m.height) return {};
-    const turned = (m.orientation ?? 1) >= 5;
-    return { Width: { value: turned ? m.height : m.width }, Height: { value: turned ? m.width : m.height } };
-  } catch {
-    return {};
-  }
-}
-
 // A drawing keeps its stroke file and picture on the Attachment itself, with no Media record. Reads see the picture until a device opens the note and renders its own.
 export async function paperRecord(client: AppleClient, id: string, paper: Paper, png: Promise<Uint8Array>, noteId: string, now: number, versionMap: VersionMap): Promise<RecordCreate> {
   // Its new inks need Notes 10, the version a device writes for them.
@@ -126,18 +113,20 @@ async function paperFields(client: AppleClient, id: string, paper: Paper, png: P
   return { PaperDatabase: { value: database }, FallbackImage: { value: fallback }, Width: { value: paper.width }, Height: { value: paper.height }, MetadataData: { value: b64(JSON.stringify(metadata)) } };
 }
 
-export async function uploadFile(client: AppleClient, bytes: Uint8Array): Promise<Upload> {
+export async function uploadFile(client: AppleClient, { bytes, width, height }: WebFile): Promise<Upload> {
   const mediaId = newId();
-  return { mediaId, asset: await client.uploadAsset({ recordName: mediaId, recordType: "Media", fieldName: "Asset", bytes }) };
+  // An image carries its pixel size; without it a device draws it in the wrong shape.
+  const fields = { FileSize: { value: bytes.length }, ...(width && height ? { Width: { value: width }, Height: { value: height } } : {}) };
+  return { mediaId, asset: await client.uploadAsset({ recordName: mediaId, recordType: "Media", fieldName: "Asset", bytes }), fields };
 }
 
 // A file: its uploaded bytes on a Media record, plus the Attachment the note points at.
 export async function fileRecords(client: AppleClient, id: string, file: NewFile, noteId: string, now: number, versionMap: VersionMap): Promise<RecordCreate[]> {
   if ("source" in file) return copyAttachmentRecords(client, id, file.source, noteId, now);
-  const { mediaId, asset } = file.upload;
+  const { mediaId, asset, fields } = file.upload;
   return [
     { recordName: mediaId, recordType: "Media", parentRecordName: noteId, fields: { MinimumSupportedNotesVersion: { value: 14 }, Deleted: { value: 0 }, FilenameEncrypted: { value: b64(file.name) }, Asset: { value: asset } } },
-    attachment(id, noteId, file.uti, now, { TitleEncrypted: { value: b64(file.name) }, FileSize: { value: file.bytes.length }, Media: { value: recordRef(mediaId) }, ...(await imageSize(file.bytes, file.uti)) }, versionMap),
+    attachment(id, noteId, file.uti, now, { TitleEncrypted: { value: b64(file.name) }, Media: { value: recordRef(mediaId) }, ...fields }, versionMap),
   ];
 }
 
@@ -148,7 +137,7 @@ async function copyAttachmentRecords(client: AppleClient, id: string, source: At
     type === "ASSETID" ? [{ recordName: record.recordName, fieldName }]
     : type === "ASSETID_LIST" ? (value as unknown[]).map((_, listIndex) => ({ recordName: record.recordName, fieldName, listIndex })) : []));
   const reused = stored.length ? await client.reuseAssets(stored) : [];
-  const set: Record<string, unknown> = { Note: recordRef(noteId), ...(source.media ? { Media: recordRef(copies[0]!.recordName) } : {}), CreationDate: now, LastModificationDate: now };
+  const set: Record<string, unknown> = { Note: recordRef(noteId), ...(source.media ? { Media: recordRef(copies[0]!.recordName) } : {}), CreationDate: now, LastModificationDate: now, Deleted: 0 };
   return copies.map(({ record, recordName }) => ({
     recordName, recordType: record.recordType, parentRecordName: noteId,
     fields: Object.fromEntries(Object.entries(record.fields).map(([key, field]) => {

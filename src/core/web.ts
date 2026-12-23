@@ -5,13 +5,16 @@ import { BlockList, isIP } from "node:net";
 import sharp from "sharp";
 import { BASE_URL } from "../config";
 import { version } from "../../package.json";
-import { extOfMime } from "../apple/codec/uti";
+import { extOfMime, isImage, utiOfName } from "../apple/codec/uti";
 import { EditRefused } from "./edit";
+import { holding } from "./files";
 
 const FILE_LIMIT = 25 * 1024 * 1024;
 const PAGE_LIMIT = 2 * 1024 * 1024;
 const tooBig = () => new EditRefused(`The file is over ${FILE_LIMIT / 1024 / 1024} MB. Use a smaller file.`);
 const MAX_REDIRECTS = 3;
+// How long a site has to answer, and then to send all of it.
+const ANSWER_MS = 12_000, BODY_MS = 30_000;
 const blocked = new BlockList();
 for (const [ip, bits] of [
   ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
@@ -40,7 +43,7 @@ function publicUrl(raw: string): URL {
 }
 
 /** Fetches a small public document at the address its host was checked at, so a fetch can't reach the internal network. */
-export const fetchPublic = async (raw: string, limit: number): Promise<Uint8Array> => (await download(raw, limit)).bytes;
+export const fetchPublic = async (raw: string, limit: number): Promise<Uint8Array> => (await answer(raw)).read(limit);
 
 // A name server that stays silent gives up in about 5 seconds.
 const names = new Resolver({ timeout: 2000, tries: 2 });
@@ -64,16 +67,17 @@ async function destination(url: URL): Promise<{ address: string; family: 4 | 6 }
 class Answered extends EditRefused {
   constructor(readonly status: number) { super(`That address answered ${status}.`); }
 }
-type Download = { url: URL; status: number; location?: string; contentType: string; sentName: string; bytes: Uint8Array };
+/** What a site answered, with its body still on the way: `read` takes it whole or, for a page, up to the limit. */
+type Answer = { status: number; location?: string; contentType: string; sentName: string; read: (limit: number, cut?: boolean) => Promise<Uint8Array>; drop: () => void };
 
-function requestOnce(url: URL, pinned: { address: string; family: 4 | 6 }, limit: number): Promise<Omit<Download, "url">> {
-  // A page is read only for its title, up to the page limit; a file past its limit refuses.
-  let truncate = false;
+function requestOnce(url: URL, pinned: { address: string; family: 4 | 6 }): Promise<Answer> {
   return new Promise((resolve, reject) => {
+    const ending = new AbortController(), end = () => ending.abort();
+    let timer = setTimeout(end, ANSWER_MS);
     const request = url.protocol === "https:" ? https.request : http.request;
     const req = request(url, {
       agent: false,
-      signal: AbortSignal.timeout(12_000),
+      signal: ending.signal,
       lookup: (_host, options, callback) => options.all
         ? callback(null, [{ address: pinned.address, family: pinned.family }])
         : callback(null, pinned.address, pinned.family),
@@ -84,59 +88,55 @@ function requestOnce(url: URL, pinned: { address: string; family: 4 | 6 }, limit
         "User-Agent": `Peaam/${version} (+${BASE_URL})`,
       },
     }, (res) => {
-      const status = res.statusCode ?? 0;
-      const location = typeof res.headers.location === "string" ? res.headers.location : undefined;
-      const contentType = String(res.headers["content-type"] ?? "");
-      const sentName = /filename\*?\s*=\s*"?([^";]+)/i.exec(String(res.headers["content-disposition"] ?? ""))?.[1]?.trim() ?? "";
-      // A page only needs its head for the title; the rest never downloads.
-      if (isHtml(contentType)) { truncate = true; limit = Math.min(limit, PAGE_LIMIT); }
-      if (status < 200 || status > 299) {
-        res.resume();
-        resolve({ status, location, contentType, sentName, bytes: new Uint8Array() });
-        return;
-      }
-      if (!truncate && Number(res.headers["content-length"] ?? 0) > limit) {
-        res.destroy();
-        reject(tooBig());
-        return;
-      }
-      const chunks: Buffer[] = [];
-      let size = 0;
-      res.on("data", (chunk: Buffer) => {
-        const available = limit - size;
-        if (chunk.length > available) {
-          if (!truncate) {
-            res.destroy();
-            reject(tooBig());
-            return;
+      clearTimeout(timer);
+      // A body cut off before it is read shows as an error once read.
+      res.on("error", () => {});
+      const read = async (limit: number, cut = false): Promise<Uint8Array> => {
+        const length = Number(res.headers["content-length"] ?? NaN);
+        if (!cut && length > limit) { end(); throw tooBig(); }
+        timer = setTimeout(end, BODY_MS);
+        try {
+          const chunks: Buffer[] = [];
+          let room = limit;
+          for await (const chunk of res as AsyncIterable<Buffer>) {
+            if (chunk.length > room && !cut) throw tooBig();
+            chunks.push(chunk.subarray(0, room));
+            room -= chunk.length;
+            if (room <= 0 && cut) break;
           }
-          if (available > 0) chunks.push(chunk.subarray(0, available));
-          size = limit;
-          resolve({ status, location, contentType, sentName, bytes: Buffer.concat(chunks, size) });
-          res.destroy();
-          return;
+          if (ending.signal.aborted || (!cut && length > limit - room)) throw new Error("Cut off");
+          return Buffer.concat(chunks);
+        } catch (e) {
+          throw e instanceof EditRefused ? e : unloaded();
+        } finally {
+          clearTimeout(timer);
+          end();
         }
-        chunks.push(chunk);
-        size += chunk.length;
+      };
+      resolve({
+        status: res.statusCode ?? 0,
+        location: typeof res.headers.location === "string" ? res.headers.location : undefined,
+        contentType: String(res.headers["content-type"] ?? ""),
+        sentName: /filename\*?\s*=\s*"?([^";]+)/i.exec(String(res.headers["content-disposition"] ?? ""))?.[1]?.trim() ?? "",
+        read,
+        drop: end,
       });
-      res.on("end", () => resolve({ status, location, contentType, sentName, bytes: Buffer.concat(chunks, size) }));
-      res.on("error", reject);
     });
-    req.on("error", reject);
+    req.on("error", (e) => { clearTimeout(timer); reject(e); });
     req.end();
   });
 }
+const unloaded = () => new EditRefused("That address could not be downloaded. Check it, or use another address.");
 
-async function download(raw: string, limit: number): Promise<Download> {
+async function answer(raw: string): Promise<Answer & { url: URL }> {
   let url = publicUrl(raw);
   const visited = new Set<string>();
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     if (visited.has(url.href)) throw new EditRefused("That address redirects in a loop.");
     visited.add(url.href);
-    const result = await requestOnce(url, await destination(url), limit).catch((e) => {
-      if (e instanceof EditRefused) throw e;
-      throw new EditRefused("That address could not be downloaded. Check it, or use another address.");
-    });
+    const at = await destination(url);
+    const result = await requestOnce(url, at).catch(() => { throw unloaded(); });
+    if (result.status !== 200) result.drop();
     if (result.status >= 300 && result.status < 400 && result.location) {
       try { url = publicUrl(new URL(result.location, url).href); }
       catch { throw new EditRefused("That address redirects somewhere invalid."); }
@@ -159,16 +159,19 @@ export const decodeEntities = (s: string): string => s.replace(/&(#x[\da-f]+|#\d
   return ({ amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " } as Record<string, string>)[key]!;
 });
 
-// What a page's head declares under a name, as for link previews.
-function declared(head: string, name: string): string | undefined {
-  const tag = new RegExp(`<meta\\b[^>]*(?:property|name)\\s*=\\s*["']${name}["'][^>]*>`, "i").exec(head)?.[0];
-  const content = tag && /content\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
-  return content ? decodeEntities(content[1] ?? content[2] ?? "").trim() : undefined;
+// What a page's head says of itself: its <title>, and what it declares for link previews under each name.
+function readHead(html: string): { title: string; declared: Map<string, string> } {
+  let raw = "", titles = 0;
+  const declared = new Map<string, string>();
+  new HTMLRewriter()
+    .on("title", { element() { titles++; }, text(t) { if (titles === 1) raw += t.text; } })
+    .on("meta", { element(e) {
+      const name = (e.getAttribute("property") ?? e.getAttribute("name"))?.toLowerCase(), content = e.getAttribute("content");
+      if (name && content && !declared.has(name)) declared.set(name, decodeEntities(content).trim());
+    } })
+    .transform(html.split(/<\/head>/i, 1)[0]!);
+  return { title: (declared.get("og:title") ?? decodeEntities(raw)).replace(/\s+/g, " ").trim(), declared };
 }
-
-// A page's own name for itself: og:title, else <title>.
-const pageTitle = (head: string): string =>
-  (declared(head, "og:title") ?? decodeEntities(/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(head)?.[1] ?? "")).replace(/\s+/g, " ").trim();
 
 function imageFormat(bytes: Uint8Array): "jpg" | "png" | "gif" | "webp" | null {
   const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -192,55 +195,64 @@ function fileName(url: URL, name: string | undefined, format: string): string {
 
 const isHtml = (contentType: string) => /^text\/html|^application\/xhtml\+xml/i.test(contentType);
 
-// What an address serves, a page or a file, in one fetch; a failure says why and the write decides.
-// A page asked for its photo that has none says why in noPhoto.
-type Fetched = { kind: "page"; title: string; unreachable?: string; noPhoto?: string } | { kind: "file"; name: string; bytes: Uint8Array; pixels?: string };
+/** A file from the web, named and typed, with its size in pixels when it is a picture. */
+export type WebFile = { name: string; uti: string; bytes: Uint8Array; width?: number; height?: number };
+/** A page, or a file as `save` left it. `unreachable` says why nothing usable is there, `note` what a card lacks. */
+export type Fetched<T> = { kind: "page"; title: string; unreachable?: string; note?: string } | { kind: "file"; name: string; uti: string; pixels?: string; saved: T };
 
-/** With `photo`, a page gives the picture it declares for link previews. */
-export async function fetchAddress(url: string, name?: string, photo = false): Promise<Fetched> {
-  let file: Awaited<ReturnType<typeof download>>;
+/** What an address serves, in one fetch. With `photo`, a page gives the picture it declares for link previews. A file stays in memory only until `save` is done. */
+export async function fetchAddress<T>(url: string, name: string | undefined, photo: boolean, save: (file: WebFile) => Promise<T>): Promise<Fetched<T>> {
+  const page = (title: string, more: { unreachable?: string; note?: string } = {}) => ({ kind: "page" as const, title, ...more });
   try {
-    file = await download(url, FILE_LIMIT);
-  } catch (e) {
-    // A site that blocks robots still has the page, so it becomes a card.
-    if (e instanceof Answered && e.status !== 404 && e.status !== 410) return { kind: "page", title: "", ...(photo ? { noPhoto: "that site turns the service away" } : {}) };
-    if (e instanceof EditRefused) return { kind: "page", title: "", unreachable: e.message };
-    throw e;
-  }
-  if (isHtml(file.contentType) || file.bytes.length === 0) {
-    // The head is enough; the download already stops at the page limit.
-    const head = new TextDecoder().decode(file.bytes.subarray(0, PAGE_LIMIT)).split(/<\/head>/i)[0]!;
-    const title = pageTitle(head);
+    const got = await answer(url);
+    if (!isHtml(got.contentType)) return await holding(async () => take(got, name, save, false));
+    const { title, declared } = readHead(new TextDecoder().decode(await got.read(PAGE_LIMIT, true)));
+    // Text in an encoding this can't read says nothing about the page.
+    if (title.includes("\ufffd")) return page("");
     // A deep page naming only its site is a missing page, like a removed video. A home page may be one level down, as /en/.
     const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-    const home = /^\/[^/]*\/?$/.test(file.url.pathname) && !file.url.search;
-    if (!home && (!bare(title) || file.url.hostname.split(".").some((label) => bare(label) === bare(title)))) {
-      return { kind: "page", title, unreachable: "The page there is empty: it names only its site." };
-    }
-    if (!photo) return { kind: "page", title };
-    const picture = declared(head, "og:image") || declared(head, "twitter:image");
-    const got = picture && URL.canParse(picture, file.url.href) ? await fetchAddress(new URL(picture, file.url).href, name || title || undefined) : undefined;
-    return got?.kind === "file" && got.pixels ? got : { kind: "page", title, noPhoto: "that page names no photo that loads" };
-  }
-  const image = imageFormat(file.bytes);
-  if (image) {
-    let pixels: string;
+    const home = /^\/[^/]*\/?$/.test(got.url.pathname) && !got.url.search;
+    if (!home && (!bare(title) || got.url.hostname.split(".").some((label) => bare(label) === bare(title)))) return page(title, { unreachable: "The page there is empty: it names only its site." });
+    if (!photo) return page(title);
+    const picture = declared.get("og:image") || declared.get("twitter:image");
+    const none = page(title, { note: "that page names no photo that loads" });
+    if (!picture || !URL.canParse(picture, got.url.href)) return none;
     try {
-      const meta = await sharp(file.bytes).metadata();
-      if (!meta.width || !meta.height) throw new Error("Missing dimensions");
-      // A tracking pixel or blank placeholder, as shops serve for a missing cover, counts as no picture.
-      if (meta.width < 16 && meta.height < 16) return { kind: "page", title: "", unreachable: "The image there is a blank placeholder." };
-      pixels = `${meta.width}x${meta.height}`;
-    } catch {
-      return { kind: "page", title: "", unreachable: "The image there is damaged." };
+      const file = await answer(new URL(picture, got.url).href);
+      return await holding(async () => take(file, name || title || undefined, save, true));
+    } catch (e) {
+      if (e instanceof EditRefused) return none;
+      throw e;
     }
-    return { kind: "file", name: fileName(file.url, name, image), bytes: file.bytes, pixels };
+  } catch (e) {
+    // A site that turns programs away still has the page, so it becomes a card.
+    if (e instanceof Answered && e.status !== 404 && e.status !== 410) return page("", { note: `that site answered ${e.status}` });
+    if (e instanceof EditRefused) return page("", { unreachable: e.message });
+    throw e;
   }
+}
+
+// A file the site sent, saved under its name. Only a picture will do for a page's photo.
+async function take<T>(file: Answer & { url: URL }, name: string | undefined, save: (file: WebFile) => Promise<T>, picture: boolean): Promise<Fetched<T>> {
+  if (picture && isHtml(file.contentType)) { file.drop(); throw new EditRefused("That picture is a page."); }
+  const bytes = await file.read(FILE_LIMIT);
+  if (!bytes.length) throw new EditRefused("The file there is empty.");
   const type = file.contentType.split(";")[0]!.trim().toLowerCase();
   // The name the site sends with a download counts before the address, which may be just an id.
   const fromName = [file.sentName, file.url.pathname].map((s) => /\.([a-z0-9]{1,8})$/i.exec(s)?.[1]?.toLowerCase()).find(Boolean);
   // A specific type names the file; a generic one leaves it to the name, so README.md served as plain text stays .md. An unknown type attaches as a plain binary file.
-  const named = type === "text/plain" ? undefined : extOfMime(type);
-  const ext = named ?? fromName ?? extOfMime(type) ?? "bin";
-  return { kind: "file", name: fileName(file.url, name, ext), bytes: file.bytes };
+  const named = type === "text/plain" ? undefined : extOfMime(type), image = imageFormat(bytes);
+  const full = fileName(file.url, name, image ?? named ?? fromName ?? extOfMime(type) ?? "bin"), uti = utiOfName(full) ?? "public.data";
+  const size = isImage(uti) ? await pictureSize(bytes) : undefined;
+  if (picture && !size) throw new EditRefused("That picture is damaged.");
+  if (image && !size) throw new EditRefused("The image there is damaged.");
+  // A tracking pixel or blank placeholder, as shops serve for a missing cover, counts as no picture.
+  if (size && size.width < 16 && size.height < 16) throw new EditRefused("The image there is a blank placeholder.");
+  return { kind: "file", name: full, uti, ...(size ? { pixels: `${size.width}x${size.height}` } : {}), saved: await save({ name: full, uti, bytes, ...size }) };
+}
+
+// A picture's size as shown, turned the way its camera noted.
+async function pictureSize(bytes: Uint8Array): Promise<{ width: number; height: number } | undefined> {
+  const { width, height, orientation = 1 } = await sharp(bytes).metadata().catch(() => ({ width: 0, height: 0, orientation: 1 }));
+  return !width || !height ? undefined : orientation >= 5 ? { width: height, height: width } : { width, height };
 }

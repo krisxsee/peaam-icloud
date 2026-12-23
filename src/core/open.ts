@@ -1,0 +1,77 @@
+import * as mupdf from "mupdf";
+import { isImage, isPlainText, mimeOf } from "../apple/codec/uti";
+import { PICTURE, text, type Block, type Opening } from "./files";
+import { OVERLAP, previewImages } from "./preview";
+
+// Runs as a worker of files.ts, which ends it when a file takes too long.
+declare const self: Worker;
+self.onmessage = async ({ data }: MessageEvent<Opening>) => postMessage(await content(data));
+
+// A document page with fewer characters than this is mostly picture, and reads as one.
+const WORDS = 200;
+// A page drawn as a picture, in pixels: this wide, and at most this tall.
+const PAGE_WIDTH = 1400, PAGE_HEIGHT = 5600;
+
+// A page's text, one line per printed line: a PDF can store a word in pieces, so pieces that stand side by side join.
+function pageText(page: mupdf.Page): string {
+  type Line = { text: string; bbox: { x: number; y: number; w: number; h: number } };
+  const blocks = JSON.parse(page.toStructuredText("preserve-whitespace").asJSON()).blocks as { lines?: Line[] }[];
+  let out = "", last: Line["bbox"] | undefined;
+  for (const { text, bbox: b } of blocks.flatMap((x) => x.lines ?? [])) {
+    if (!text.trim()) continue;
+    const level = last && Math.abs(b.y + b.h / 2 - last.y - last.h / 2) < Math.min(b.h, last.h) / 2, gap = level ? b.x - last!.x - last!.w : -Infinity;
+    out += (gap < -b.h / 2 ? "\n" : gap > b.h / 4 ? " " : "") + text;
+    last = b;
+  }
+  return out.replace(/[ \t]+/g, " ").replace(/ ?\n ?/g, "\n").trim();
+}
+
+// A page as text, or as a picture when it holds few words.
+function pageOf(doc: mupdf.Document, i: number): { text: string } | { jpeg: Uint8Array } {
+  const page = doc.loadPage(i);
+  try {
+    const t = pageText(page);
+    if (t.length >= WORDS) return { text: t };
+    const [x0, y0, x1, y1] = page.getBounds(), zoom = Math.min(PAGE_WIDTH / (x1 - x0), PAGE_HEIGHT / (y1 - y0));
+    const map = page.toPixmap(mupdf.Matrix.scale(zoom, zoom), mupdf.ColorSpace.DeviceRGB);
+    try { return { jpeg: map.asJPEG(80) }; } finally { map.destroy(); }
+  } finally {
+    // MuPDF frees nothing by itself, and keeps every picture it decoded.
+    page.destroy();
+    mupdf.emptyStore();
+  }
+}
+
+// A file's content under its name: pictures as images, documents page by page.
+async function content({ bytes, type, name, id, side, room, from }: Opening): Promise<Block[]> {
+  if (isImage(type)) {
+    const parts = await previewImages(bytes, type, side);
+    if (!parts.length) return [text(`${name}: image could not be decoded.`)];
+    // A tall picture comes in slices top to bottom, each at full resolution.
+    return parts.flatMap((p, i): Block[] => [
+      text(`${name}${parts.length > 1 ? `, part ${i + 1} of ${parts.length} from the top${i ? `, its top ${OVERLAP} px repeat the end of part ${i}` : ""}` : p.original ? "" : `, a ${p.width}x${p.height} copy`}`),
+      { type: "image", data: Buffer.from(p.bytes).toString("base64"), mimeType: p.mime },
+    ]);
+  }
+  // A plain text file has no pages of its own, so it is cut into some.
+  const plain = isPlainText(type) ? new TextDecoder().decode(bytes) : undefined, cuts = plain?.match(/[^]{1,5000}/gu) ?? (plain === undefined ? undefined : [""]);
+  let doc: mupdf.Document | undefined, total: number;
+  try {
+    doc = cuts ? undefined : mupdf.Document.openDocument(bytes, mimeOf(type) ?? "");
+    if (doc?.needsPassword()) return [text(`${name}: the file is locked with a password.`)];
+    total = cuts?.length ?? doc!.countPages();
+  } catch (e) { console.error("[file]", type, e instanceof Error ? e.message : e); return [text(`${name}: the file could not be opened.`)]; }
+  const parts: Block[] = [text(`${name}, ${total} page${total > 1 ? "s" : ""}${plain?.includes("\ufffd") ? ", some characters unreadable" : ""}`)];
+  for (let i = from - 1; i < total; i++) {
+    let page: ReturnType<typeof pageOf>;
+    try { page = cuts ? { text: cuts[i]! } : pageOf(doc!, i); }
+    catch (e) { console.error("[page]", type, e instanceof Error ? e.message : e); page = { text: "This page could not be read." }; }
+    room -= "text" in page ? page.text.length : PICTURE;
+    // The first page always shows.
+    if (room < 0 && i >= from) { parts.push(text(`The rest, from page ${i + 1} of ${total}, is not shown yet: read the note with attachments ["${id}"] and cursor "${i + 1}".`)); break; }
+    if ("text" in page) parts.push(text(`Page ${i + 1}\n${page.text}`));
+    else parts.push(text(`Page ${i + 1}, a picture:`), { type: "image", data: Buffer.from(page.jpeg).toString("base64"), mimeType: "image/jpeg" });
+  }
+  doc?.destroy();
+  return parts;
+}
