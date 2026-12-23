@@ -13,6 +13,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - Read, edit, search, move and delete take under 1 second on a huge note, without Apple's save and downloads.
 - Pages open at once from what Peaam knows, while Apple is asked.
 - One call covers everything a request needs, in as few tokens as possible.
+- One person's page, file or drawing never slows down others.
 ## Connect
 - Anyone with an Apple ID signs in with 2FA. Advanced Data Protection can stay on.
 - A newcomer signs in, picks folders, then connects an AI.
@@ -23,9 +24,11 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - When that site is outside this computer and isn't a known AI app, consent warns.
 - When Apple needs something, such as new terms or an approval, the user learns what, and folder choices stay.
 - When iCloud web access is off, only that user sees how to turn it on, and Try again continues.
+- Only a clear refusal from Apple signs the user out, never an outage.
 - When the connection to Apple ends, the AI gets the settings link to pass on.
 ## Sharing
 - An AI reaches only shared folders. Everything else reads as not found.
+- Nothing an AI does opens a folder or note the user hasn't shared.
 - One choice covers every connected AI. Notes starts ticked.
 - Ticking a folder ticks what is inside, and any of it can be unticked.
 - A folder ticked whole also shares folders added to it later.
@@ -39,6 +42,8 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 ## Write
 - Only what was asked changes. Writing a note back as read changes nothing.
 - A change lands whole or not at all, and once, even when resent.
+- Every reply says done, not done or not sure, and sending the same change again is safe.
+- When a change removes something the user wrote, the reply names it.
 - When a note changed since the AI read it, both changes land.
 - When both changed the same line, the user's wins and the reply shows both.
 - When two chats edit one note, the same rules hold, but a rewrite of the whole note wins over the other chat's change.
@@ -54,7 +59,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - Merge and split into new notes. Originals stay until the user asks.
 - Deleted notes go to Recently Deleted and can come back. An AI deletes nothing for good.
 ## Format
-Read and write what Apple Notes has:
+What Peaam can't handle stays untouched, or the reply names it. Read and write what Apple Notes has:
 - **Text:** headings H1 to H3, **bold**, *italic*, ~~strikethrough~~, <u>underline</u>, quote, divider (iOS 27+).
 - **Lists:** bullet, dashed, numbered, checklist with done state.
 - **Color and code:** five highlight colors, orange by default, code block that keeps its language, inline code.

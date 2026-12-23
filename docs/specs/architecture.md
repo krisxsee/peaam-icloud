@@ -45,7 +45,7 @@ One path for every change. Create edits an empty note.
 2. Target: the AI's markdown, or the base with edits applied.
 3. Merge base, target and the note now. A table counts as one block, or merges by rows when both changed it.
 4. Parse the merged note whole. Unchanged blocks keep what Apple stored.
-5. Verify the round trip, record the intent, commit one atomic batch, update the index.
+5. Verify the round trip, keep the version before and what the request is about to do, commit one atomic batch, update the index. The same request sent again within 10 minutes finds its change already in.
 6. Read the note back from Apple's answer to the save. A difference from what was meant goes to the AI to fix, and to the host as a fault.
 ## Search
 - The index follows Apple's change feed: folders for all, text for shared ones.
@@ -64,8 +64,9 @@ One path for every change. Create edits an empty note.
 - Server log lines name an account by its support code of 8 characters.
 ## When things fail
 - A fault in the service reaches the host as it happens: where, the error without quoted text or addresses, and the support code.
-- Dead Apple session: renew from the trust token, else send the user to settings.
-- Apple busy: resend up to three times, after the wait it names.
+- Dead Apple session: renew from the trust token. Only Apple's clear refusal sends the user to settings; an outage keeps the session.
+- Apple busy: resend up to three times, after the wait it names. Past 10 seconds the AI is told to try later.
+- Apple doesn't confirm a write: read the record again, then answer done, or not sure when that fails too.
 - Writes to one account go to Apple one request at a time, waiting ones together. When Apple refuses a joined request, each goes alone.
 - The note changed meanwhile: refetch once, then refuse.
 - A file doesn't load or its server fails: the read names it, and the note still arrives. A failed server also reaches the host as a fault.
