@@ -27,7 +27,7 @@ const INERT = new RegExp(
       String.raw`(?<=[\p{L}\p{N}])_+(?=[\p{L}\p{N}])`, // snake_case
       String.raw`(?<=[ \t])(?:\*+|_+)(?=\s)`, // nights * rate
       String.raw`(?!(?<=\n)\[[ xX]\])\[(?=\[?[^[\]\n]*\]{1,2}(?![(\[:\]]))`, // [text] and [[Note]], never a checkbox or a link
-      String.raw`(?<=\[[^[\]\n]*\]?)\](?!\]?[(\[:])`,
+      String.raw`\](?<=\[[^[\]\n]*\]?\])(?!\]?[(\[:])`,
       String.raw`#+(?=[^\s#])|(?<=[^\s#])#+`, // #tag, C#
       String.raw`=+(?=[ \t]*[^\s=])`,
       String.raw`-+(?=[^\s|:-])`,

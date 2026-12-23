@@ -30,6 +30,7 @@
 - Search finds words with one or two letters wrong, words split in two, and other word endings.
 - Reading a long note part by part shows every character, also in one very long paragraph.
 - AI reads the section you name, and hears when no heading fits.
+- A note with a very long paragraph opens and saves in seconds.
 - Notes made together keep their links when the request is sent twice.
 - A change by title finds a note just renamed on a device.
 - Drawings take arrowheads, repeated shapes, percent sizes and offsets, and the reply names what ink can't draw.

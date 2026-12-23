@@ -163,23 +163,33 @@ export function merge(base: readonly string[], now: readonly string[], ai: reado
   return { markdown: out.join("\n"), user, kept };
 }
 
+// Characters past which two texts compare word by word.
+const BY_WORD = 1_000;
 /** Equal stretches between two strings: old offset, new offset, length. */
 export type Same = { a: number; b: number; length: number };
 export function sameRuns(a: string, b: string): Same[] {
-  const out: Same[] = [];
-  let i = 0;
-  let j = 0;
-  for (const part of diffComm([...a], [...b])) {
+  const x = [...a], y = [...b], most = Math.min(x.length, y.length);
+  let head = 0, tail = 0;
+  while (head < most && x[head] === y[head]) head++;
+  while (tail < most - head && x[x.length - 1 - tail] === y[y.length - 1 - tail]) tail++;
+  const size = (chars: string[]) => chars.join("").length, start = size(x.slice(0, head)), end = size(x.slice(x.length - tail));
+  // Both sides split the same way, so a long rewrite compares words instead of every pair of letters.
+  const long = Math.max(x.length, y.length) - head - tail > BY_WORD;
+  const pieces = (whole: string) => { const text = whole.slice(start, whole.length - end); return long ? text.match(/\S+\s*|\s+/g) ?? [] : [...text]; };
+  const out: Same[] = start ? [{ a: 0, b: 0, length: start }] : [];
+  let i = start, j = start;
+  for (const part of diffComm(pieces(a), pieces(b))) {
     if (part.common) {
-      const length = part.common.join("").length;
+      const length = size(part.common);
       out.push({ a: i, b: j, length });
       i += length;
       j += length;
     } else {
-      i += part.buffer1.join("").length;
-      j += part.buffer2.join("").length;
+      i += size(part.buffer1);
+      j += size(part.buffer2);
     }
   }
+  if (end) out.push({ a: i, b: j, length: end });
   return out;
 }
 
