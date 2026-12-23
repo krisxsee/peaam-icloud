@@ -2,6 +2,10 @@ import convert from "heic-convert";
 import sharp, { type Metadata } from "sharp";
 import { mimeOf } from "../apple/codec/uti";
 
+// Pictures are opened once each, so none stays in memory after, and one thread needs the least of it.
+sharp.cache(false);
+sharp.concurrency(1);
+
 // What current models see at full size: up to 2576 px on the long side and 3.75 megapixels, as JPEG or PNG up to 5 MB.
 const MAX_SIDE = 2576;
 const MAX_PIXELS = 3_750_000;

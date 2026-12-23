@@ -95,8 +95,13 @@ async function content(bytes: Uint8Array, type: string, name: string, { id, side
     else {
       const [x0, , x1] = page.getBounds(), zoom = 1400 / (x1 - x0), map = page.toPixmap(mupdf.Matrix.scale(zoom, zoom), mupdf.ColorSpace.DeviceRGB);
       parts.push(text(`Page ${i + 1}, a picture:`), { type: "image", data: Buffer.from(map.asJPEG(80)).toString("base64"), mimeType: "image/jpeg" });
+      map.destroy();
     }
+    // MuPDF frees nothing by itself, and keeps every picture it decoded.
+    page?.destroy();
+    mupdf.emptyStore();
     if (full) break;
   }
+  doc?.destroy();
   return parts;
 }
