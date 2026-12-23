@@ -440,6 +440,7 @@ function buildServer(account: string | null): McpServer {
             `folder: ${note.folder}`,
             `modified: ${date(note.modified)}`,
             ...(note.editable ? [] : [`editable: no (${note.reason ?? "read-only"})`]),
+            ...(note.merged ? [note.merged] : []),
           ];
           // Says that file contents aren't loaded, so an agent never answers as if it saw them.
           if (note.attachments.length && !attachments && !svg) head.push(`files: ${note.attachments.length}, contents not loaded; pass attachments to see them.`);

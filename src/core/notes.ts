@@ -41,6 +41,8 @@ type AttachmentInfo = { id: string; name: string; type: string; url: string; siz
 type ReadNote = {
   id: string; title: string; folderId: string; folder: string; modified: number; created: number; markdown: string;
   editable: boolean; reason?: string; attachments: AttachmentInfo[]; files: Map<string, CloudKitRecord>;
+  /** Lines a device changed right after this service's last write. */
+  merged?: string;
 };
 export type WriteResult = { id: string; changed: boolean; summary: string; title: string; pictures?: Uint8Array[]; drew?: boolean; /** The version this edit made, and the one before it. */ at?: number; before?: number; /** [[Titles]] that name no shared note and stay plain text. */ unlinked?: string[] };
 /** A note made in the same call. A [[Title]] means it before any older note of that name, and waits as text until it has an id. */
@@ -322,7 +324,8 @@ const handedOut = (accountId: string, noteId: string) => kept.get<string[]>(acco
 const handOut = (accountId: string, noteId: string, markdown: string) => kept.put(accountId, copiesKey(noteId), [markdown, ...handedOut(accountId, noteId).filter((m) => m !== markdown)].slice(0, COPIES), DAY);
 // A note's versions, each the whole note under its time to the second: after every edit, and before one when the note had changed elsewhere.
 type Version = { note: string; made: string };
-const VERSION_DAYS = 7, SECOND = 1000, HOUR = 3_600_000;
+const OUTSIDE = "changed outside this service";
+const VERSION_DAYS = 7, SECOND = 1000, MINUTE = 60_000, HOUR = 3_600_000;
 const versionKey = (noteId: string) => `version:${noteId}:`;
 const versionTimes = (accountId: string, noteId: string) => kept.keys(accountId, versionKey(noteId)).map((k) => Number(k.slice(versionKey(noteId).length)));
 const versionAt = (accountId: string, noteId: string, at: number) => kept.get<Version>(accountId, versionKey(noteId) + at);
@@ -335,6 +338,13 @@ function keepVersion(accountId: string, noteId: string, markdown: string, made: 
   const at = Math.max(Math.floor(Date.now() / SECOND) * SECOND, last + SECOND);
   kept.put(accountId, versionKey(noteId) + at, { note, made }, VERSION_DAYS * DAY);
   return at;
+}
+// A device that saves within a minute of this service's write had edits it had not sent yet, and they merged in.
+function mergedAfter(accountId: string, noteId: string, markdown: string, modified: number): string {
+  const at = versionTimes(accountId, noteId).at(-1), last = at && versionAt(accountId, noteId, at), now = toMarkdown(markdown);
+  if (!at || !last || last.made === OUTSIDE || last.note === now || modified - at > MINUTE) return "";
+  const lines = [...solid(linesLost(now, last.note)).map((l) => `+ ${brief(l)}`), ...solid(linesLost(last.note, now)).map((l) => `- ${brief(l)}`)];
+  return `A device changed these lines right after your write at ${isoTime(at)}:\n${lines.join("\n")}\nIf the user didn't mean them, edit with restore "${isoTime(at)}".`;
 }
 /** A version's time as the agent reads and passes it. */
 export const isoTime = (at: number) => new Date(at).toISOString().replace(".000", "");
@@ -388,7 +398,9 @@ export async function readNote(client: AppleClient, index: AccountIndex, noteId:
   const { record, folderId, related } = await visibleNote(client, index, noteId, allowed);
   const d = await decode(client, index, record, related, drawn);
   handOut(client.accountId, record.recordName, d.markdown);
+  const merged = mergedAfter(client.accountId, record.recordName, d.markdown, stamp(record, "modified"));
   return {
+    ...(merged ? { merged } : {}),
     id: record.recordName,
     title: d.classified.titleLine,
     folderId,
@@ -1213,7 +1225,7 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   const was = toMarkdown(d.markdown), will = toMarkdown(plan.after);
   const summary = editSummary(d.markdown, plan.after, merged.user, plan.warnings, clashes, (back ? "" : differing(plan.after, target, plan.sources)) + (back || input.markdown !== undefined ? takenOut(was, will) : "") + (back ? takenOut(will, was, "Back in the note:") : ""));
   const finish = (title: string) => {
-    const before = keepVersion(accountId, noteId, d.markdown, "changed outside this service");
+    const before = keepVersion(accountId, noteId, d.markdown, OUTSIDE);
     const at = keepVersion(accountId, noteId, plan.after, back ? `went back to ${isoTime(back.at)}` : "edited here");
     handOut(accountId, noteId, plan.after);
     rememberSources(accountId, noteId, plan.sources);

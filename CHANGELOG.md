@@ -3,6 +3,7 @@
 ### Added
 - One-click buttons add Peaam to Grok Build, VS Code and LM Studio.
 ### Changed
+- AI sees lines a device changed right after its edit or undo, and can bring its version back in the same note.
 - Before sending a report, AI says exactly what goes in it.
 ### Fixed
 - ChatGPT connection.
