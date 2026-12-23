@@ -58,6 +58,9 @@ export type AccountIndex = {
   /** What Apple needs from the user before the walk can continue; the picker and settings show it. */
   blocked: ReconnectReason | null;
   hydrating: Promise<void> | null;
+  hydrateAgain: boolean;
+  /** The last calls as logged, for a report the user agrees to send. */
+  recent: string[];
   progress: Progress | null;
   /** Notes recently read or written, newest last, so the next call on one needs no lookup. */
   seen: Map<string, Seen>;
@@ -194,7 +197,7 @@ function apply(accountId: string, index: AccountIndex, record: any) {
   } else if (EMBED_TYPES.includes(record.recordType)) {
     // A file changed elsewhere, such as a photo a device has just read: its note's text is fetched again.
     const note = index.notes.get(ref(f.Note) ?? "");
-    if (note?.textTag && ![...index.seen.values()].some((s) => s.related.get(record.recordName)?.recordChangeTag === record.recordChangeTag)) note.textTag = "";
+    if (note?.textTag && ![...index.seen.values()].some((s) => s.related.get(record.recordName)?.recordChangeTag === record.recordChangeTag)) { note.textTag = ""; noteIndex.upsertNote(accountId, note); }
   } else if (record.recordType === "Note") {
     if (gone) {
       index.notes.delete(record.recordName);
@@ -226,14 +229,16 @@ export const placement = (index: AccountIndex, noteId: string, folder: string | 
 
 // How a title matches: case and outer spaces aside.
 export const titleKey = (title: string) => title.trim().toLowerCase();
+/** The current title of a shared note, for links to it; an unshared note's stays with Apple's stored text. */
+export const sharedTitle = (note: NoteMeta | undefined): string => (note?.textTag === undefined ? "" : note.title);
 /** A note by id in any case: Apple names notes in upper case, note links in lower. */
 export const noteById = (index: AccountIndex, id: string): NoteMeta | undefined =>
   index.notes.get(id) ?? index.notes.get(id.toUpperCase()) ?? [...index.notes.values()].find((n) => n.id.toLowerCase() === id.toLowerCase());
 
-// Folder ids the AI may see, by stable record id; children follow only when the grant says so.
+// Folder ids the AI may see, by stable record id. A folder with its own grant follows it wherever it moves; any other follows the nearest one above.
 export function allowedFromGrants(list: Grant[], index: AccountIndex): Set<string> {
   const out = new Set<string>();
-  const children = childrenOf(index);
+  const children = childrenOf(index, new Set(list.map((g) => g.folder_id)));
   for (const g of list) {
     if (!index.folders.has(g.folder_id)) continue;
     if (g.include_children) for (const id of descendants(index, g.folder_id, children)) out.add(id);
@@ -245,16 +250,17 @@ export function allowedFromGrants(list: Grant[], index: AccountIndex): Set<strin
 /** True while a granted note has no text yet, so search waits or says so. A changed note searches by its old text until the next hydrate. */
 export const textPending = (index: AccountIndex, scope: Set<string>) => [...index.notes.values()].some((n) => scope.has(n.folderId) && n.textTag === undefined);
 
-// Fetches missing or stale text of granted notes and drops text of notes no longer granted. One pass at a time per account.
+// Fetches missing or stale text of granted notes and drops text of notes no longer granted. One pass at a time per account; one asked for meanwhile follows it.
 function hydrate(client: AppleClient, index: AccountIndex): Promise<void> {
-  if (index.hydrating) return index.hydrating;
+  if (index.hydrating) { index.hydrateAgain = true; return index.hydrating; }
   const run = calling.run(supportCode(client.accountId), async () => {
     const allowed = allowedFromGrants(grants.list(client.accountId), index);
     const purge: NoteMeta[] = [];
     const want: string[] = [];
+    const tags = new Map<string, string | undefined>();
     for (const n of index.notes.values()) {
       if (!allowed.has(n.folderId)) { if (n.textTag !== undefined || n.title || n.body || n.snippet) purge.push(n); }
-      else if (n.textTag === undefined || n.textTag !== n.tag) want.push(n.id);
+      else if (n.textTag === undefined || n.textTag !== n.tag) { want.push(n.id); tags.set(n.id, n.tag); }
     }
     for (const n of purge) { n.title = ""; n.snippet = ""; n.body = ""; n.textTag = undefined; n.embeds = undefined; }
     if (purge.length) db.transaction(() => { for (const n of purge) noteIndex.upsertNote(client.accountId, n); })();
@@ -267,10 +273,12 @@ function hydrate(client: AppleClient, index: AccountIndex): Promise<void> {
     const cellIds = [...embedsOf.values()].flat().flatMap((e) => { const data = (embedRecords.get(e.id)?.fields as any)?.MergeableDataEncrypted?.value; try { return e.uti === TABLE_UTI && typeof data === "string" ? tableEmbedIds(Buffer.from(data, "base64")) : []; } catch { return []; } });
     for (const t of cellIds.length ? await client.lookup(cellIds, EMBED_TEXT_KEYS) : []) embedRecords.set(t.recordName, t);
     let maps: ReplicaMaps | undefined;
+    const still = allowedFromGrants(grants.list(client.accountId), index);
     db.transaction(() => {
       for (const r of records) {
         const n = index.notes.get(r.recordName);
-        if (!n) continue;
+        // A note unshared or changed since this pass began waits for the next one.
+        if (!n || !still.has(n.folderId) || n.tag !== tags.get(n.id)) { index.hydrateAgain = true; continue; }
         const f: any = r.fields ?? {};
         if (isGone(r)) { index.notes.delete(r.recordName); noteIndex.deleteNote(client.accountId, r.recordName); continue; }
         if (typeof f.ReplicaIDToNotesVersionDataEncrypted?.value === "string" && typeof f.ReplicaIDToUserIDEncrypted?.value === "string") maps = { notesVersion: f.ReplicaIDToNotesVersionDataEncrypted.value, userId: f.ReplicaIDToUserIDEncrypted.value };
@@ -288,7 +296,12 @@ function hydrate(client: AppleClient, index: AccountIndex): Promise<void> {
     if (maps) rememberMaps(client.accountId, maps);
   });
   index.hydrating = run;
-  run.catch(() => {}).finally(() => { if (index.hydrating === run) index.hydrating = null; });
+  run.catch(() => {}).finally(() => {
+    if (index.hydrating === run) index.hydrating = null;
+    if (!index.hydrateAgain) return;
+    index.hydrateAgain = false;
+    if (cache.get(client.accountId) === index) hydrate(client, index).catch((e) => failed(client.accountId, "note texts", e));
+  });
   return run;
 }
 
@@ -384,7 +397,7 @@ async function walk(client: AppleClient, index: AccountIndex, fromScratch: boole
     }
   }
   if (building) {
-    console.log(`[index] built for ${accountId}: ${index.notes.size} notes, ${index.folders.size} folders, ${index.progress?.pages} pages, ${Date.now() - (index.progress?.startedAt ?? 0)}ms`);
+    console.log(`[index] built for ${supportCode(accountId)}: ${index.notes.size} notes, ${index.folders.size} folders, ${index.progress?.pages} pages, ${Date.now() - (index.progress?.startedAt ?? 0)}ms`);
     saveTags(accountId, index);
     index.progress = null;
   }
@@ -394,7 +407,7 @@ async function walk(client: AppleClient, index: AccountIndex, fromScratch: boole
 export function loadIndex(accountId: string): AccountIndex {
   let index = cache.get(accountId);
   if (!index) {
-    index = { folders: new Map(), notes: new Map(), syncToken: undefined, ready: false, syncedAt: 0, retryAt: 0, usedAt: 0, inflight: null, tags: new Map(Object.entries(kept.get<Record<string, string>>(accountId, "tags") ?? {})), paper: new Set(kept.get<string[]>(accountId, "paper") ?? []), order: new Map(Object.entries(kept.get<Record<string, string[]>>(accountId, "order") ?? {})), blocked: null, hydrating: null, progress: null, seen: new Map() };
+    index = { folders: new Map(), notes: new Map(), syncToken: undefined, ready: false, syncedAt: 0, retryAt: 0, usedAt: 0, inflight: null, tags: new Map(Object.entries(kept.get<Record<string, string>>(accountId, "tags") ?? {})), paper: new Set(kept.get<string[]>(accountId, "paper") ?? []), order: new Map(Object.entries(kept.get<Record<string, string[]>>(accountId, "order") ?? {})), blocked: null, hydrating: null, hydrateAgain: false, recent: [], progress: null, seen: new Map() };
     cache.set(accountId, index);
     const stored = noteIndex.syncState(accountId);
     if (stored) {
@@ -413,20 +426,19 @@ function sync(client: AppleClient, index: AccountIndex): Promise<void> {
   const run = calling.run(supportCode(client.accountId), async () => {
     try {
       // Keys are asked for only when needed: a closed private database answers 403, and the client then fetches them or asks for a reconnect.
-      await walk(client, index, !index.ready && !index.syncToken);
-    } catch (e) {
-      if (e instanceof CloudKitError && e.code === "BAD_REQUEST" && index.ready) {
-        // Apple dropped the sync token: rebuild.
+      await walk(client, index, !index.ready && !index.syncToken).catch(async (e) => {
+        if (!(e instanceof CloudKitError && e.code === "BAD_REQUEST" && index.syncToken)) throw e;
+        // Apple dropped the sync token: rebuild. One cut short starts over, so folders gone at Apple are found.
         index.ready = false;
         index.progress = null;
-        await walk(client, index, true);
-      } else {
-        if (index.progress) index.progress.error = e instanceof Error ? e.message : String(e);
-        index.blocked = e instanceof ReconnectError ? e.reason : null;
-        index.retryAt = Date.now() + BACKOFF_MS;
-        changed(client.accountId);
-        throw e;
-      }
+        await walk(client, index, true).catch((e) => { index.syncToken = undefined; throw e; });
+      });
+    } catch (e) {
+      if (index.progress) index.progress.error = e instanceof Error ? e.message : String(e);
+      index.blocked = e instanceof ReconnectError ? e.reason : null;
+      index.retryAt = Date.now() + BACKOFF_MS;
+      changed(client.accountId);
+      throw e;
     }
     index.syncedAt = Date.now();
     index.blocked = null;
@@ -506,9 +518,9 @@ export function folderPath(index: AccountIndex, folderId: string): string {
   return parts.join("/") || (folderId === DEFAULT_FOLDER ? "Notes" : "Unknown");
 }
 
-const childrenOf = (index: AccountIndex) => {
+const childrenOf = (index: AccountIndex, except?: Set<string>) => {
   const children = new Map<string, string[]>();
-  for (const f of index.folders.values()) if (f.parentId) (children.get(f.parentId) ?? children.set(f.parentId, []).get(f.parentId)!).push(f.id);
+  for (const f of index.folders.values()) if (f.parentId && !except?.has(f.id)) (children.get(f.parentId) ?? children.set(f.parentId, []).get(f.parentId)!).push(f.id);
   return children;
 };
 

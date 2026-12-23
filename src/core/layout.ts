@@ -1,10 +1,11 @@
 import { diffComm, diffPatch } from "node-diff3";
 import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "../apple/codec/noteAttachments";
 import type { FormatParagraph } from "../apple/codec/noteFormat";
-import { FENCE, ROW, SEPARATOR } from "./edit";
+import { codeScanner } from "../apple/codec/parseNoteMarkdown";
+import { ROW, SEPARATOR } from "./edit";
 
-// What the reader never sees: control characters, zero-width marks, direction marks and odd spaces.
-const INVISIBLE = "\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u200b-\\u200f\\u2000-\\u200a\\u202a-\\u202f\\u2060-\\u2064\\ufeff";
+// What the reader never sees: control characters, zero-width and direction marks. Joiners shape emoji and letters, so they stay.
+const INVISIBLE = "\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u200b\\u200e\\u200f\\u202a-\\u202e\\u2060-\\u2064\\ufeff";
 export const INVISIBLE_RE = new RegExp(`[${INVISIBLE}]`, "g");
 const INVISIBLE_CHAR = new RegExp(`^[${INVISIBLE}]$`);
 
@@ -88,13 +89,12 @@ export function blocks(lines: readonly string[], tables: readonly Line[][]): str
   const out: string[] = [];
   const known = (at: number) => tables.find((t) => t.every((l, k) => lines[at + k] === l.text));
   const rows = (from: number) => { let end = from; while (end < lines.length && ROW.test(lines[end]!) && !known(end)) end++; return end; };
-  let fenced = false;
+  const scan = codeScanner();
   for (let i = 0; i < lines.length; ) {
     const table = known(i);
     let end = i;
     if (table) end = rows(i + table.length);
-    else if (FENCE.test(lines[i]!)) fenced = !fenced;
-    else if (!fenced && ROW.test(lines[i]!) && SEPARATOR.test(lines[i + 1] ?? "")) end = rows(i + 2);
+    else if (!scan(lines[i]!) && ROW.test(lines[i]!) && SEPARATOR.test(lines[i + 1] ?? "")) end = rows(i + 2);
     if (end > i) { out.push(lines.slice(i, end).join("\n")); i = end; } else out.push(lines[i++]!);
   }
   return out;

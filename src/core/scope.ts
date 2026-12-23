@@ -7,7 +7,8 @@ export function allowedFolders(accountId: string, index: AccountIndex): Set<stri
   return allowedFromGrants(grants.list(accountId), index);
 }
 
-export type FolderNode = FolderMeta & { path: string; noteCount: number; children: FolderNode[] };
+/** `closed` marks an unshared folder shown only as the parent of shared ones. */
+export type FolderNode = FolderMeta & { path: string; noteCount: number; children: FolderNode[]; closed?: true };
 
 // The default folder for a note or folder: Notes when shared, else the user's first shared folder in tree order.
 export function defaultFolder(index: AccountIndex, allowed: Set<string>): string | null {
@@ -18,10 +19,13 @@ export function defaultFolder(index: AccountIndex, allowed: Set<string>): string
 }
 
 // Ticked folders as the fewest equal grants: a fully ticked subtree is one grant with children, so folders added inside
-// follow; a partial one is listed folder by folder.
-export function grantsFromSelection(tree: FolderNode[], ticked: Set<string>): Grant[] {
-  const out: Grant[] = [];
-  const allTicked = (n: FolderNode): boolean => ticked.has(n.id) && n.children.every(allTicked);
+// follow; a partial one is listed folder by folder. While folders still load, one shared in part before stays so, and
+// choices for folders not shown yet are kept.
+export function grantsFromSelection(accountId: string, index: AccountIndex, tree: FolderNode[], ticked: Set<string>): Grant[] {
+  const was = index.ready || !ticked.size ? [] : grants.list(accountId);
+  const partial = new Set(was.filter((g) => !g.include_children).map((g) => g.folder_id));
+  const out = was.filter((g) => !index.folders.has(g.folder_id));
+  const allTicked = (n: FolderNode): boolean => ticked.has(n.id) && !partial.has(n.id) && n.children.every(allTicked);
   const walk = (nodes: FolderNode[]) => {
     for (const n of nodes) {
       if (ticked.has(n.id) && allTicked(n)) out.push({ folder_id: n.id, include_children: true });
@@ -57,7 +61,7 @@ export function folderTree(index: AccountIndex, allowed?: Set<string>): FolderNo
   const prune = (list: FolderNode[]): FolderNode[] =>
     list.flatMap((n) => {
       const children = prune(n.children);
-      return allowed.has(n.id) || children.length ? [{ ...n, children }] : [];
+      return allowed.has(n.id) ? [{ ...n, children }] : children.length ? [{ ...n, children, closed: true as const }] : [];
     });
   return prune(roots);
 }

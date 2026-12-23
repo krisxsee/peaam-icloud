@@ -99,8 +99,8 @@ webRoutes.post("/oauth/authorize", async (c) => {
   const ticked = tickedFolders(form);
   // Allow with nothing ticked would connect an AI that sees nothing: back to the picker instead.
   if (!ticked.size) return c.redirect(`/oauth/authorize?${new URLSearchParams(asked)}`);
-  const { client: apple, tree } = await loadTree(account.id);
-  grants.replace(account.id, grantsFromSelection(tree, ticked));
+  const { client: apple, index, tree } = await loadTree(account.id);
+  grants.replace(account.id, grantsFromSelection(account.id, index, tree, ticked));
   kept.delete(account.id, "revoked");
   regrant(apple);
   redirect.searchParams.set("code", issueCode({ client_id: client.client_id, account_id: account.id, redirect_uri: q.redirect_uri, code_challenge: q.code_challenge }));
@@ -118,6 +118,7 @@ webRoutes.use("*", async (c, next) => {
   }
   // Each visit renews the 30-day sign-in from now.
   webSessions.renew(sid!);
+  accounts.touch(account.id);
   setCookie(c, WEB_COOKIE, sid!, WEB_COOKIE_OPTIONS);
   // The test bridge works only with the generated dev key, never on a server with its own DATA_KEY.
   if (!process.env.DATA_KEY) allowBridge(account.id);
@@ -169,7 +170,7 @@ webRoutes.post("/folders", async (c) => {
   const ticked = tickedFolders(form);
   try {
     const { client, index, tree } = await loadTree(account.id);
-    const next: Grant[] = grantsFromSelection(tree, ticked);
+    const next: Grant[] = grantsFromSelection(account.id, index, tree, ticked);
     // Only folders gone since the page opened: pick again. Nothing ticked revokes all access.
     if (ticked.size && !allowedFromGrants(next, index).size) return c.redirect("/folders");
     grants.replace(account.id, next);
@@ -199,7 +200,6 @@ webRoutes.get("/settings", async (c) => {
     } catch (e) {
       if (!(e instanceof ReconnectError)) throw e;
       needs = e.reason;
-      if (e.reason === "signin") accounts.markReconnect(account.id);
     }
   }
   const next = safeNext(c.req.query("next"));
@@ -212,15 +212,12 @@ webRoutes.get("/settings", async (c) => {
     complete = index.ready;
   }
   const current = grants.list(account.id);
-  const folderIds = new Set<string>();
-  const walkIds = (ns: FolderNode[]) => ns.forEach((n) => { folderIds.add(n.id); walkIds(n.children); });
-  walkIds(nodes);
-  const live = current.filter((g) => folderIds.has(g.folder_id));
+  const live = current.filter((g) => index.folders.has(g.folder_id));
   // A grant whose folder is gone is dropped only once the walk is complete, since the folder may still arrive.
   if (live.length < current.length && complete) grants.replace(account.id, live);
   const revoked = !!kept.get(account.id, "revoked");
   if (!(complete ? live : current).length && !needs && !revoked) return c.redirect("/folders");
-  return c.html(settingsPage({ account: accounts.get(account.id)!, grants: live, tree: nodes, lastCall: kept.get<number>(account.id, "last_call"), apps: await Promise.all(oauth.clients(account.id).map(connectedApp)), building, needs, revoked, next, mark: treeMark(index), access: addon?.access(addonUser(account)) ?? null }));
+  return c.html(settingsPage({ account: accounts.get(account.id)!, grants: live, shared: allowedFromGrants(live, index), tree: nodes, lastCall: kept.get<number>(account.id, "last_call"), apps: await Promise.all(oauth.clients(account.id).map(connectedApp)), building, needs, revoked, next, mark: treeMark(index), access: addon?.access(addonUser(account)) ?? null }));
 });
 
 // Disconnect ends one app: its tokens stop on the next call, the others keep working.

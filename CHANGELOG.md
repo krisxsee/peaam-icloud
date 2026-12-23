@@ -20,7 +20,18 @@
 - After Disconnect or sign out, AI apps are asked to sign in again.
 - The notes list shows the line under the title for notes AI writes, links and tags included.
 - Undo brings back each paragraph exactly as saved, even when a device deletes text in it at the same moment.
+- An outage at Apple no longer signs you out.
+- When Apple doesn't confirm a change, AI says so, and sending it again never makes it twice.
+- When only part of a change lands, AI says which part.
+- Undo brings back removed preview cards, and every edit keeps a version to return to.
+- AI names what you changed on your devices before its edit, also when it edits without reading again.
+- Code blocks with long fences, inside lists or on one line keep their shape.
+- Emoji made of several, such as families, stay whole.
+- Table cells keep their text color and alignment when AI edits them, and moved rows stay as they were.
 - Bug fixes and improvements.
+### Security
+- A folder you unticked stays closed to AI wherever its parent moves, and links to notes in it never show their new titles.
+- Signing out erases your notes' text from the disk at once.
 ## 0.9.3 - 2026-12-20
 ### Added
 - Files of any type attach from the web, up to 25 MB.

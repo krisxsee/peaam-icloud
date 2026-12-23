@@ -7,7 +7,7 @@ import { keyOf, lockKey, lookupHash, newAccountKey, openFor, openKey, sealFor, s
 
 mkdirSync(DATA_DIR, { recursive: true });
 export const db = new Database(join(DATA_DIR, "app.db"), { create: true });
-db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON;");
 db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
 const metaGet = (key: string): string | null => db.query<{ value: string }, [string]>("SELECT value FROM meta WHERE key = ?").get(key)?.value ?? null;
 const metaPut = (key: string, value: string) => db.run("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", [key, value]);
@@ -159,6 +159,7 @@ export const accounts = {
     const id = existing?.id ?? crypto.randomUUID();
     const opened = existing && openKey(input.vault, existing.key_slot);
     const fresh = !!existing && !opened;
+    const revoked = fresh && kept.has(id, "revoked");
     if (fresh) db.transaction(() => ["web_sessions", "oauth_codes", "oauth_tokens", "idx_folders", "idx_notes", "idx_sync", "kept"].forEach((t) => db.run(`DELETE FROM ${t} WHERE account_id = ?`, [id])))();
     const key = opened || newAccountKey();
     unlock(id, key);
@@ -170,6 +171,8 @@ export const accounts = {
          apple_state = excluded.apple_state, apple_status = 'ok', updated_at = excluded.updated_at`,
       [id, appleKey, profile, lockKey(input.vault, key), sealFor(id, JSON.stringify(input.state)), now(), now()],
     );
+    // Everything unticked is a folder choice too, so it stays.
+    if (revoked) kept.put(id, "revoked", true);
     return { account: accounts.get(id)!, fresh };
   },
   // Everything the account owns goes with it: grants, sessions, tokens, index rows, kept values.
@@ -196,7 +199,7 @@ export const accounts = {
   markConnected(id: string) {
     db.run("UPDATE accounts SET apple_status = 'ok', updated_at = ? WHERE id = ?", [now(), id]);
   },
-  // A working call is activity: the 30-day idle purge counts from the last one.
+  // A working call or a visit is activity: the 30-day idle purge counts from the last one.
   touch(id: string) {
     db.run("UPDATE accounts SET updated_at = ? WHERE id = ?", [now(), id]);
   },
@@ -270,17 +273,18 @@ export const calls = {
   },
 };
 
+// A code or token is held as its hash, and the account key locked by it, so the database alone opens nothing.
 export const oauth = {
   saveCode(input: { code: string; client_id: string; account_id: string; redirect_uri: string; code_challenge: string; scope: string; ttlMs: number }) {
     db.run(
       "INSERT INTO oauth_codes (code, client_id, account_id, redirect_uri, code_challenge, scope, key, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      [input.code, input.client_id, input.account_id, input.redirect_uri, input.code_challenge, input.scope, lockKey(input.code, keyOf(input.account_id)), now() + input.ttlMs],
+      [sha256(input.code), input.client_id, input.account_id, input.redirect_uri, input.code_challenge, input.scope, lockKey(input.code, keyOf(input.account_id)), now() + input.ttlMs],
     );
   },
   takeCode(code: string) {
     type Row = { code: string; client_id: string; account_id: string; redirect_uri: string; code_challenge: string; scope: string; key: Uint8Array; expires_at: number };
-    const row = db.query<Row, [string]>("SELECT * FROM oauth_codes WHERE code = ?").get(code);
-    db.run("DELETE FROM oauth_codes WHERE code = ?", [code]);
+    const row = db.query<Row, [string]>("SELECT * FROM oauth_codes WHERE code = ?").get(sha256(code));
+    db.run("DELETE FROM oauth_codes WHERE code = ?", [sha256(code)]);
     return row && row.expires_at > now() ? row : null;
   },
   saveToken(input: { token: string; kind: "access" | "refresh"; client_id: string; account_id: string; scope: string; family: string; ttlMs: number }) {
@@ -303,12 +307,9 @@ export const oauth = {
   revokeFamily(family: string) {
     db.run("UPDATE oauth_tokens SET revoked = 1, rotated_at = NULL WHERE family = ?", [family]);
   },
-  rotate(tokenHash: string, family: string) {
-    // Revokes the family and stamps the rotated token, so a retry within the grace minute still works.
-    db.transaction(() => {
-      oauth.revokeFamily(family);
-      db.run("UPDATE oauth_tokens SET rotated_at = ? WHERE token_hash = ?", [now(), tokenHash]);
-    })();
+  // Ends the refresh token just used, stamped so a retry within the grace minute still works. Calls under way keep their access token.
+  rotate(tokenHash: string) {
+    db.run("UPDATE oauth_tokens SET revoked = 1, rotated_at = ? WHERE token_hash = ?", [now(), tokenHash]);
   },
   /** The clients holding a live refresh token for the account. */
   clients(accountId: string): string[] {
@@ -319,8 +320,9 @@ export const oauth = {
     db.run("UPDATE oauth_tokens SET revoked = 1, rotated_at = NULL WHERE account_id = ? AND client_id = ?", [accountId, clientId]);
   },
   sweep() {
-    // Revoked tokens stay until they would have expired: replaying one must still end its whole chain.
-    db.run("DELETE FROM oauth_tokens WHERE expires_at < ?", [now() - 24 * 60 * 60 * 1000]);
+    // Ended tokens stay as long as an app can come back with one: replaying a refresh token ends its whole chain, and an
+    // expired access token is told to refresh rather than sign in.
+    db.run("DELETE FROM oauth_tokens WHERE expires_at < ?", [now() - INACTIVE_MS]);
     db.run("DELETE FROM oauth_codes WHERE expires_at < ?", [now()]);
     db.run("DELETE FROM web_sessions WHERE expires_at < ?", [now()]);
   },
@@ -391,6 +393,8 @@ export const kept = {
     const row = db.query<{ value: Uint8Array }, [string, string, number]>("SELECT value FROM kept WHERE account_id = ? AND key = ? AND (expires_at IS NULL OR expires_at > ?)").get(accountId, key, now());
     return row ? (JSON.parse(openFor(accountId, row.value)) as T) : null;
   },
+  /** Whether a value stands, without opening it. */
+  has: (accountId: string, key: string): boolean => !!db.query("SELECT 1 FROM kept WHERE account_id = ? AND key = ?").get(accountId, key),
   /** Live keys starting with the prefix, in order. */
   keys(accountId: string, prefix: string): string[] {
     return db.query<{ key: string }, [string, string, string, number]>("SELECT key FROM kept WHERE account_id = ? AND key > ? AND key < ? AND (expires_at IS NULL OR expires_at > ?) ORDER BY key").all(accountId, prefix, `${prefix}~`, now()).map((r) => r.key);

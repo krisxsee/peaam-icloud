@@ -62,13 +62,18 @@ export class CloudKitError extends Error {
   }
 }
 
+// Apple's "try again": for the whole call, or for one record when records don't stand alone.
+const TRY_AGAIN = /^(TRY_AGAIN_LATER|THROTTLED)$/;
 /** Apple too busy to answer, after the client's own retries. */
-export const busyAnswer = (e: unknown): e is CloudKitError => e instanceof CloudKitError && (e.status >= 500 || e.code === "TRY_AGAIN_LATER");
+export const busyAnswer = (e: unknown): e is CloudKitError => e instanceof CloudKitError && (e.status >= 500 || e.status === 429 || TRY_AGAIN.test(e.code ?? ""));
+
+/** A write Apple may or may not have saved: it answered too late, or was too busy to say. */
+export class Unsure extends Error {}
 
 /** Logs work that failed with no one waiting for it, and alerts the host unless it passes by itself: Apple busy or slow, or the user signed out there. */
 export function failed(accountId: string, where: string, e: unknown) {
   console.error(`[${where}]`, e instanceof Error ? e.message : e);
-  if (e instanceof ReconnectError || busyAnswer(e) || (e instanceof Error && /^(Timeout|Abort)Error$/.test(e.name))) return;
+  if (e instanceof ReconnectError || e instanceof Unsure || busyAnswer(e) || (e instanceof Error && /^(Timeout|Abort)Error$/.test(e.name))) return;
   calling.run(supportCode(accountId), () => alert(where, e instanceof CloudKitError ? new Error(String(e.code ?? e.status)) : e));
 }
 
@@ -77,13 +82,13 @@ export type RecordCreate = { recordName: string; recordType: string; fields: Rec
 
 type ZonePage = { records: CloudKitRecord[]; syncToken: string | undefined; moreComing: boolean };
 
+// The longest wait Apple names that a call sits out; past it the AI is told to try later.
+const MAX_WAIT = 10_000;
 const PCS_DEADLINE_MS = 40_000;
 type PcsOutcome = "ok" | "device" | "web-access-off" | "timeout";
 // What the user does when Apple holds back the Notes keys.
 const keysHeld = (outcome: PcsOutcome) => new ReconnectError(outcome === "web-access-off" ? "web" : "device");
 
-// Apple's "try again": for the whole call, or for one record when records don't stand alone.
-const TRY_AGAIN = /^(TRY_AGAIN_LATER|THROTTLED)$/;
 const BUSY_REASON = /op-lock|concurrent write|rejecting update/i;
 const busy = (res: Response, data: any, body: any): boolean =>
   res.status === 503 || TRY_AGAIN.test(data?.serverErrorCode) ||
@@ -105,10 +110,7 @@ export class AppleClient {
     const state = reason ? null : accounts.state(accountId);
     if (!account || !state) throw new ReconnectError("signin");
     const client = new AppleClient(accountId, account.dsid, state);
-    if (!state.jar["X-APPLE-WEBAUTH-TOKEN"] && !(await client.renew())) {
-      accounts.markReconnect(accountId);
-      throw new ReconnectError("signin");
-    }
+    if (!state.jar["X-APPLE-WEBAUTH-TOKEN"] && !(await client.renew())) client.signedOut();
     return client;
   }
 
@@ -168,12 +170,20 @@ export class AppleClient {
     return { res, data };
   }
 
-  // Session upkeep: accountLogin with the stored session token stands in for the browser's re-login.
+  // Apple refused the session for good: the user signs in again.
+  private signedOut(): never {
+    accounts.markReconnect(this.accountId);
+    throw new ReconnectError("signin");
+  }
+
+  // Session upkeep: accountLogin with the stored session token stands in for the browser's re-login. False only when Apple
+  // refuses it; an outage or an unclear answer throws, and the session stays.
   private async renew(): Promise<boolean> {
     const token = this.state.sessionToken;
     if (!token) return false;
     const { res, data } = await this.exchange(`${SETUP}/accountLogin`, () => accountLogin(this.state.jar, this.state.clientId, token, this.state.trustToken, AbortSignal.timeout(6_000)));
-    if (!res.ok || !data?.dsInfo?.dsid || data.hsaChallengeRequired) return false;
+    if ((res.status >= 400 && res.status < 500 && res.status !== 429) || data?.hsaChallengeRequired) return false;
+    if (!res.ok || !data?.dsInfo?.dsid) throw new CloudKitError(res.ok ? 503 : res.status, undefined, "Apple did not renew the session");
     if (data.termsUpdateNeeded) {
       accounts.markTerms(this.accountId);
       throw new ReconnectError("terms");
@@ -185,9 +195,12 @@ export class AppleClient {
     return true;
   }
 
-  private async requestPcs(derivedFromUserAction: boolean, isFinalAttempt = false): Promise<{ ready: boolean; data: any }> {
+  private async requestPcs(derivedFromUserAction: boolean, isFinalAttempt = false, retry = true): Promise<{ ready: boolean; data: any }> {
     const { res, data } = await this.post(`${SETUP}/requestPCS?${this.params()}`, { appName: "notes3", derivedFromUserAction, isFinalAttempt });
-    if (res.status === 421 || res.status === 450 || /missing X-APPLE-WEBAUTH-TOKEN cookie/i.test(String(data?.error ?? data?.reason ?? ""))) throw new ReconnectError("signin");
+    if (res.status === 421 || res.status === 450 || /missing X-APPLE-WEBAUTH-TOKEN cookie/i.test(String(data?.error ?? data?.reason ?? ""))) {
+      if (retry && (await this.renew())) return this.requestPcs(derivedFromUserAction, isFinalAttempt, false);
+      this.signedOut();
+    }
     return { ready: res.ok && data?.status === "success", data };
   }
 
@@ -221,14 +234,16 @@ export class AppleClient {
     // A timed out read is retried once. A write waits longer, since Apple saves large notes slowly, and is never resent:
     // its change tag makes the caller's retry safe.
     const writing = operation === "records/modify";
-    const send = () => this.post(url, body, writing ? 30_000 : undefined);
+    const send = () => this.post(url, body, writing ? 30_000 : undefined).catch((e) => { throw writing ? new Unsure() : e; });
     let { res, data } = await send().catch(async (e) => {
       if (writing || !(e instanceof Error) || !/Timeout|Abort/.test(e.name)) throw e;
       return send();
     });
     // Apple answers "try again", with a wait in seconds, when a device saves the same records or many calls run at once.
     for (let attempt = 0; attempt < 3 && busy(res, data, body); attempt++) {
-      await Bun.sleep(Math.min(data?.retryAfter * 1000 || 500 * 2 ** attempt, 10_000));
+      const wait = data?.retryAfter * 1000 || 500 * 2 ** attempt;
+      if (wait > MAX_WAIT) break;
+      await Bun.sleep(wait);
       ({ res, data } = await send());
     }
     if (res.ok) return data;
@@ -245,11 +260,9 @@ export class AppleClient {
         return this.ck(operation, body, false);
       }
       // A 401 renewal cannot fix stays Apple's error; 421 and 450 mean the session is gone.
-      if (res.status !== 401) {
-        accounts.markReconnect(this.accountId);
-        throw new ReconnectError("signin");
-      }
+      if (res.status !== 401) this.signedOut();
     }
+    if (writing && (res.status >= 500 || TRY_AGAIN.test(data?.serverErrorCode))) throw new Unsure();
     throw new CloudKitError(res.status, data?.serverErrorCode, data?.reason ?? `CloudKit ${operation} failed with ${res.status}`);
   }
 

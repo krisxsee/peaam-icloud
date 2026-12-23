@@ -24,6 +24,7 @@ import { DocumentSchema as VersionedDocumentSchema, VersionSchema } from "./gen/
 import { parseVersionedDocument } from "./versionedDocument.js";
 
 const TOMBSTONE_FIELD = SubstringSchema.fields.find((f) => f.localName === "tombstone")!;
+const CLOCK_FIELD = VectorTimestamp_Clock_ReplicaClockSchema.fields.find((f) => f.localName === "clock")!;
 const SUBCLOCK_FIELD = VectorTimestamp_Clock_ReplicaClockSchema.fields.find((f) => f.localName === "subclock")!;
 
 export interface RunCoord {
@@ -334,7 +335,7 @@ function parseReplicaEntry(entry: GenReplicaClockTable): ReplicaEntry {
       }
       return counter.clock ?? 0;
     }),
-    omitted: entry.replicaClock.map((counter) => counter.clock === undefined),
+    omitted: entry.replicaClock.map((counter) => !isFieldSet(counter, CLOCK_FIELD)),
   };
 }
 

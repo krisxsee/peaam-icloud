@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { AppleClient, busyAnswer, CloudKitError, ReconnectError, reasonText } from "./apple/client";
+import { AppleClient, busyAnswer, CloudKitError, ReconnectError, reasonText, Unsure } from "./apple/client";
 import { BASE_URL } from "./config";
 import { supportCode } from "./crypto";
 import { SECURITY, signInAgain } from "./oauth";
@@ -11,7 +11,7 @@ import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit"
 import { CANVAS } from "./core/drawing";
 import { changed, descendants, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, type AccountIndex } from "./core/index";
 import { dateOf as date, findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote } from "./core/search";
-import { brief, Conflict, createNote, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersion, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, readFiles, readNote } from "./core/notes";
+import { brief, Conflict, createNote, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersion, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, Partly, readFiles, readNote } from "./core/notes";
 import { PICTURE } from "./core/files";
 import { previewImages } from "./core/preview";
 import { allowedFolders, defaultFolder, folderTree, type FolderNode } from "./core/scope";
@@ -80,28 +80,32 @@ function fail(message: string) {
 // When the host files reports, a fault ends by pointing the AI to report_problem.
 const REPORT = addon?.report ? " If it keeps happening, offer the user to send a report with report_problem." : "";
 
-function describeError(e: unknown): string {
+// Every answer to a write says done, not done or not sure. `rest` tells why the rest of a change that landed in part did not.
+function describeError(e: unknown, rest = false): string {
+  const none = rest ? "" : " Nothing was changed.";
+  if (e instanceof Partly) return `${e.message} ${describeError(e.cause, true)}`;
+  if (e instanceof Unsure) return "Apple did not confirm this change, so it may or may not be in. Send the same call again: a change already in is not made twice.";
   if (e instanceof ReconnectError) return e.message;
   if (e instanceof Gone) return `${e.message} ${GONE}`;
   if (e instanceof Conflict || e instanceof NotFound || e instanceof EditRefused) return e.message;
   if (e instanceof Fault) {
     console.error("[fault]", e.message, e.stack);
     alert("fault", e);
-    return `Nothing was changed: a safety check in the service stopped this write. The fault is the service's, not the input's, and it is logged.${REPORT}`;
+    return `${rest ? "A" : "Nothing was changed: a"} safety check in the service stopped this write. The fault is the service's, not the input's, and it is logged.${REPORT}`;
   }
   // The client already retried through Apple's short busy spells.
-  if (busyAnswer(e)) return `Apple is busy right now (${e.code ?? e.status}). Nothing was changed. Try the same call again in a moment.`;
+  if (busyAnswer(e)) return `Apple is busy right now (${e.code ?? e.status}).${none} Try the same call again in a moment.`;
   // Refusals may mean Apple changed something. Only the code goes out: the reason can name a record.
   if (e instanceof CloudKitError) alert("apple refused", new Error(String(e.code ?? e.status)));
-  if (e instanceof CloudKitError) return `Apple refused this (${e.code ?? e.status}: ${e.message}). Nothing was changed, and the same call fails the same way. If it keeps happening, ask the user to check ${BASE_URL}/settings.`;
-  if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) return "Apple did not answer in time. Try the same call again.";
+  if (e instanceof CloudKitError) return `Apple refused this (${e.code ?? e.status}: ${e.message}).${none} The same call fails the same way. If it keeps happening, ask the user to check ${BASE_URL}/settings.`;
+  if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) return `Apple did not answer in time.${none} Try the same call again.`;
   console.error("[tool]", e);
   alert("tool", e);
-  return `Something went wrong on the service, and nothing was changed. Try the same call again.${REPORT}`;
+  return `Something went wrong on the service, so a change may or may not be in. Send the same call again: a change already in is not made twice.${REPORT}`;
 }
 
 function renderTree(nodes: FolderNode[], depth = 0): string[] {
-  return nodes.flatMap((n) => [`${"  ".repeat(depth)}- ${n.title} (${folderRef(n.id)}, ${n.noteCount} notes)`, ...renderTree(n.children, depth + 1)]);
+  return nodes.flatMap((n) => [`${"  ".repeat(depth)}- ${n.title} (${folderRef(n.id)}, ${n.closed ? "not shared" : `${n.noteCount} notes`})`, ...renderTree(n.children, depth + 1)]);
 }
 
 type Ctx = { client: AppleClient; index: AccountIndex; allowed: Set<string> };
@@ -210,11 +214,10 @@ function noteOutcome(accountId: string, call: string | null) {
   if (l.fails >= REPEATS) Object.assign(l, { pausedUntil: Date.now() + PAUSE, fails: 0, failed: "" });
 }
 
-// Per account, the last calls as logged, for a report the user agrees to send. Memory only.
+// Calls a report carries.
 const RECENT = 20;
-const recent = new Map<string, string[]>();
 function remember(accountId: string, line: string) {
-  const l = recent.get(accountId) ?? recent.set(accountId, []).get(accountId)!;
+  const l = loadIndex(accountId).recent;
   l.push(`${new Date().toISOString().slice(0, 19)}Z ${line}`);
   if (l.length > RECENT) l.shift();
 }
@@ -224,7 +227,7 @@ const reason = (reply: string) => scrub(reply.split("\n", 1)[0]!.replace(/^".*"|
 function refusalKind(reply: string): string {
   const apple = reply.match(/^Apple (?:is busy right now|refused this) \(([A-Z0-9_]+)/);
   if (apple) return `apple ${reply.startsWith("Apple is busy") ? "busy" : "refused"} ${apple[1]}`;
-  for (const [start, kind] of [["Nothing was changed: a safety check", "service fault"], ["Something went wrong on the service", "service error"], ["Apple did not answer", "apple timeout"], ["Sign in", "signed out"], ["Still reading", "still syncing"]] as const) if (reply.startsWith(start)) return kind;
+  for (const [start, kind] of [["Nothing was changed: a safety check", "service fault"], ["Something went wrong on the service", "service error"], ["Apple did not answer", "apple timeout"], ["Apple did not confirm", "apple unconfirmed"], ["Sign in", "signed out"], ["Still reading", "still syncing"]] as const) if (reply.startsWith(start)) return kind;
   return "input refused";
 }
 // Per account, at most 50 reports a day.
@@ -275,7 +278,7 @@ function buildServer(account: string | null): McpServer {
     const result = refusal ? fail(refusal) : await calling.run(code, () => Promise.resolve().then(() => handler(...a)).catch((e) => { const ms = Math.round(performance.now() - t0), why = `crashed ${reason(e instanceof Error ? e.message : String(e))}`; console.error(`[call] ${code} ${name} ${ms}ms ${why}`); calls.add(accountId, name, ms, why); alert(`call ${name}`, e); throw e; }));
     const input = a[0] ?? {}, reply = String(result.content[0]?.text ?? "");
     if (!refusal) noteOutcome(accountId, result.isError ? `${name} ${JSON.stringify(input)} ${reply}` : null);
-    const named = [input.reference, ...(Array.isArray(input.references) ? input.references : []), input.folder].filter((r) => typeof r === "string").map((r: string) => (/^(note|folder|guide):/i.test(r) ? r : "title"));
+    const named = [input.reference, ...(Array.isArray(input.references) ? input.references : []), input.folder].filter((r) => typeof r === "string").map((r: string) => (/^((note|folder):[0-9A-F-]{36}|guide:drawing)$/i.test(r) ? r : "title"));
     const ids = [...new Set([...named, ...(reply.match(/\b(?:note|folder):[0-9A-F-]{36}\b/gi) ?? [])])].slice(0, 6).join(" ");
     const ms = Math.round(performance.now() - t0);
     const why = result.isError ? reason(reply) : null;
@@ -415,9 +418,9 @@ function buildServer(account: string | null): McpServer {
           const parts = await Promise.all(refs.map(async (r) => {
             try {
               const ref = await resolve(ctx, r);
-              if (ref.kind !== "note") throw new EditRefused(`${r} is a folder; only notes have a history.`);
-              if (history === true) return historyText(noteRef(ref.id), await noteVersions(client, index, ref.id, allowed));
-              const version = await noteVersion(client, index, ref.id, history, allowed);
+              if (ref.kind !== "note") throw new EditRefused(`"${r}" is a folder; only notes have a history.`);
+              if (history === true) return historyText(noteRef(ref.id), await noteVersions(client, index, ref.id));
+              const version = await noteVersion(client, index, ref.id, history);
               return `${noteRef(ref.id)} as it was at ${isoTime(version.at)}:\n\n${version.note}`;
             } catch (e) {
               if (refs.length === 1) throw e;
@@ -431,8 +434,8 @@ function buildServer(account: string | null): McpServer {
         const load = async (r: string) => {
           try {
             const ref = await resolve(ctx, r);
-            if (ref.kind !== "note") throw new EditRefused(`${r} is a folder; read it alone to list its notes.`);
-            return { r, note: await readNote(client, index, ref.id, allowed, svg) };
+            if (ref.kind !== "note") throw new EditRefused(`"${r}" is a folder; read it alone to list its notes.`);
+            return { r, note: await readNote(client, index, ref.id, svg) };
           } catch (e) {
             if (one) throw e;
             return { r, error: describeError(e) };
@@ -653,21 +656,13 @@ function buildServer(account: string | null): McpServer {
         const notes = targets.filter((t) => t.kind === "note").map((t) => t.id);
         const moved = folder && notes.length ? await moveNotes(client, index, notes, folder, allowed) : new Map<string, WriteResult | Error>();
         return writeEach(targets, async (t) => {
-          const steps: WriteResult[] = [];
-          if (t.kind === "folder") {
-            if (folder) steps.push(await moveFolder(client, index, folderRef(t.id), folder, allowed));
-            if (name) steps.push(await renameFolder(client, index, folderRef(t.id), name, allowed));
-          } else {
-            const move = moved.get(t.id);
-            if (move instanceof Error) throw move;
-            if (move) steps.push(move);
-            if (name) {
-              const renamed = await editNote(client, index, { noteId: t.id, title: name }, allowed);
-              steps.push({ ...renamed, summary: renamed.changed ? `Renamed to "${renamed.title}".` : `Already named "${renamed.title}".` });
-            }
-          }
-          const last = steps[steps.length - 1]!;
-          return { ...last, changed: steps.some((x) => x.changed), summary: steps.map((x) => x.summary).join(" ") };
+          const move = t.kind === "folder" ? folder && await moveFolder(client, index, folderRef(t.id), folder, allowed) : moved.get(t.id);
+          if (move instanceof Error) throw move;
+          if (!name) return move as WriteResult;
+          const renamed = await (t.kind === "folder" ? renameFolder(client, index, folderRef(t.id), name, allowed)
+            : editNote(client, index, { noteId: t.id, title: name }, allowed).then((r) => ({ ...r, summary: r.changed ? `Renamed to "${r.title}".` : `Already named "${r.title}".` })))
+            .catch((e) => { throw move ? new Partly(`${move.summary} The rename failed.`, e) : e; });
+          return move ? { ...renamed, changed: move.changed || renamed.changed, summary: `${move.summary} ${renamed.summary}` } : renamed;
         });
       });
     },
@@ -720,7 +715,7 @@ function buildServer(account: string | null): McpServer {
       if (sent.length >= REPORTS) return fail(`This account already sent ${REPORTS} reports today. Tell the user it can wait until tomorrow, or they can write at ${BASE_URL}/feedback.html.`);
       const user = accounts.get(accountId);
       if (!user) return fail("Sign in again first.");
-      const said = await addon!.report!(addonUser(user), { kind, summary: scrub(summary), code, calls: [...(recent.get(accountId) ?? [])] }).catch((e) => { alert("report", e); return "error" as const; });
+      const said = await addon!.report!(addonUser(user), { kind, summary: scrub(summary), code, calls: [...loadIndex(accountId).recent] }).catch((e) => { alert("report", e); return "error" as const; });
       if (said === "sent") { reports.set(accountId, [...sent, now]); return { content: [{ type: "text" as const, text: `Sent. Tell the user the report is with Peaam's team, with support code ${code}.` }] }; }
       if (said === "busy") return fail("Peaam is getting many reports right now. Tell the user to try again later.");
       return fail(`The report didn't go through. Tell the user they can write at ${BASE_URL}/feedback.html and mention support code ${code}.`);

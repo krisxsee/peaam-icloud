@@ -38,6 +38,9 @@ export function createSession(accountName: string): { sid: string; session: Sess
   return { sid, session };
 }
 
+/** A finished sign-in leaves memory at once. */
+export const endSession = (session: Session) => { for (const [id, s] of store) if (s === session) store.delete(id); };
+
 export function getSession(sid: unknown): Session | null {
   if (typeof sid !== "string") return null;
   const now = Date.now();

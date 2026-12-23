@@ -181,7 +181,7 @@ oauthRoutes.post("/token", async (c) => {
 
   if (p("grant_type") === "authorization_code") {
     const code = p("code") ? oauth.takeCode(p("code")!) : null;
-    if (!code || code.client_id !== clientId || !unlockWith(code.account_id, code.code, code.key)) return oauthError(c, "invalid_grant", "Unknown or expired code");
+    if (!code || code.client_id !== clientId || !unlockWith(code.account_id, p("code")!, code.key)) return oauthError(c, "invalid_grant", "Unknown or expired code");
     if (code.redirect_uri !== p("redirect_uri")) return oauthError(c, "invalid_grant", "redirect_uri mismatch");
     const verifier = p("code_verifier");
     if (!verifier || sha256(verifier) !== code.code_challenge) return oauthError(c, "invalid_grant", "PKCE verification failed");
@@ -201,7 +201,7 @@ oauthRoutes.post("/token", async (c) => {
       if (row?.revoked) oauth.revokeFamily(row.family);
       return oauthError(c, "invalid_grant", "Unknown or expired refresh token");
     }
-    if (!inGrace) oauth.rotate(hash, row.family);
+    if (!inGrace) oauth.rotate(hash);
     return c.json(issueTokens({ client_id: clientId, account_id: row.account_id, scope: row.scope, family: row.family }));
   }
 

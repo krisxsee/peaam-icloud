@@ -32,7 +32,7 @@ import {
   type TableDocument,
   type CellEmbed,
 } from "./decodeTableRecord.js";
-import { bytesEqual, compareBytes, TOMBSTONE_BIAS, visibleLength } from "./noteDocument.js";
+import { adjustAttributeRuns, bytesEqual, compareBytes, computeSplice, TOMBSTONE_BIAS, visibleLength } from "./noteDocument.js";
 import { formattedCellsEqual, gridsEqual } from "./markdownTable.js";
 import {
   applyCellTextEdit,
@@ -68,9 +68,10 @@ import {
   VectorTimestamp_ClockSchema as TtClockSchema,
   VectorTimestamp_Clock_ReplicaClockSchema as TtReplicaClockSchema,
   type AttributeRun,
+  type ParagraphStyle,
   type Substring,
 } from "./gen/topotext_pb.js";
-import { overlayInlineStyle, PLAIN_STYLE, type InlineSpan } from "./noteFormat.js";
+import { inlineStyleOfRun, overlayInlineStyle, PLAIN_STYLE, type InlineSpan } from "./noteFormat.js";
 
 /** The identity objects' `typeItem` entry, looked up by name. */
 const IDENTITY_TYPE_NAME = "com.apple.CRDT.NSUUID";
@@ -316,31 +317,43 @@ export function applyTableEdit(doc: TableDocument, desiredGrid: readonly Formatt
  * are removed from the first or added from the second, by ascending index.
  */
 function align<T>(from: readonly T[], to: readonly T[], like: (a: T, b: T) => number): { kept: [number, number][]; removed: number[]; added: number[] } {
-  const n = from.length, m = to.length;
-  const pair = from.map((a) => to.map((b) => { const s = like(a, b); return s >= 0.5 ? s : 0; }));
+  // Equal ends pair at once, so a small change in a large table compares only what lies between.
+  const most = Math.min(from.length, to.length);
+  let head = 0, tail = 0;
+  while (head < most && like(from[head]!, to[head]!) === 1) head++;
+  while (tail < most - head && like(from[from.length - 1 - tail]!, to[to.length - 1 - tail]!) === 1) tail++;
+  const n = from.length - head - tail, m = to.length - head - tail;
+  const middle = to.slice(head, head + m);
+  const pair = from.slice(head, head + n).map((a) => middle.map((b) => { const s = like(a, b); return s >= 0.5 ? s : 0; }));
   const best = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
   for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) best[i]![j] = Math.max(best[i + 1]![j]!, best[i]![j + 1]!, pair[i]![j]! + best[i + 1]![j + 1]!);
-  const kept: [number, number][] = [], removed: number[] = [], added: number[] = [];
+  const kept = Array.from({ length: head }, (_, k): [number, number] => [k, k]), removed: number[] = [], added: number[] = [];
   let i = 0, j = 0;
   while (i < n && j < m) {
-    if (best[i]![j] === pair[i]![j]! + best[i + 1]![j + 1]!) kept.push([i++, j++]);
-    else if (best[i]![j] === best[i + 1]![j]) removed.push(i++);
-    else added.push(j++);
+    if (best[i]![j] === pair[i]![j]! + best[i + 1]![j + 1]!) kept.push([head + i++, head + j++]);
+    else if (best[i]![j] === best[i + 1]![j]) removed.push(head + i++);
+    else added.push(head + j++);
   }
-  while (i < n) removed.push(i++);
-  while (j < m) added.push(j++);
+  while (i < n) removed.push(head + i++);
+  while (j < m) added.push(head + j++);
+  for (let k = 0; k < tail; k++) kept.push([head + n + k, head + m + k]);
   return { kept, removed, added };
 }
 
 // How many items two sequences share in order.
 function common(a: readonly string[], b: readonly string[]): number {
+  let head = 0, tail = 0;
+  while (head < Math.min(a.length, b.length) && a[head] === b[head]) head++;
+  while (tail < Math.min(a.length, b.length) - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  a = a.slice(head, a.length - tail);
+  b = b.slice(head, b.length - tail);
   let prev = new Array<number>(b.length + 1).fill(0);
   for (const x of a) {
     const next = [0];
     b.forEach((y, k) => next.push(x === y ? prev[k]! + 1 : Math.max(prev[k + 1]!, next[k]!)));
     prev = next;
   }
-  return prev[b.length]!;
+  return head + prev[b.length]! + tail;
 }
 
 function applyCellEdits(session: TableWriteSession, edits: readonly CellEdit[]): void {
@@ -356,12 +369,15 @@ function applyCellEdits(session: TableWriteSession, edits: readonly CellEdit[]):
       throw new Error(`Table pool[${cell.textRef}] is not a cell-text object`);
     }
     const cellDoc = parseCellDocument(entry.string);
+    const { start, deleteLength, insertText } = computeSplice(cellDoc.text, edit.cell.text);
+    const styled = cellDoc.text ? adjustAttributeRuns(cellDoc.attributeRuns, start, deleteLength, insertText.length) : [];
+    const line = cellDoc.attributeRuns[0]?.paragraphStyle;
     // A tag that now stands for another is written new: a device follows a new placeholder, not a switched one.
     if ((cell.embeds ?? []).map((e) => e.id).join() !== (edit.cell.embeds ?? []).map((e) => e.id).join()) applyCellTextEdit(cellDoc, cellDoc.text.replaceAll("\uFFFC", ""), session.textClock);
     // A cell whose styling changes is written new too, since a device keeps a kept character's old style.
     if (JSON.stringify(edit.was.spans) !== JSON.stringify(edit.cell.spans)) applyCellTextEdit(cellDoc, "", session.textClock);
     applyCellTextEdit(cellDoc, edit.cell.text, session.textClock);
-    setCellAttributeRuns(cellDoc, edit.cell.spans, edit.cell.embeds);
+    setCellAttributeRuns(cellDoc, styled, line, edit.cell.spans, edit.cell.embeds);
     entry.string = encodeCellDocument(cellDoc);
   }
 }
@@ -459,15 +475,17 @@ function pushEmptyCell(doc: TableDocument): number {
   return pushObject(doc, create(Document_DocObjectSchema, { string: encodeCellDocument(newCellDocument()) }));
 }
 
-// Runs always cover the text: an unstyled cell gets one plain run, so old styling never stays.
-function setCellAttributeRuns(cellDoc: TableCellDocument, spans: readonly InlineSpan[], embeds?: readonly CellEmbed[]): void {
-  styleCellRuns(cellDoc, spans);
+// `styled` are the cell's own runs after the edit: what markdown can't show, such as a text color, stays on them. `line` is
+// the paragraph style the cell had, alignment included.
+function setCellAttributeRuns(cellDoc: TableCellDocument, styled: readonly AttributeRun[], line: ParagraphStyle | undefined, spans: readonly InlineSpan[], embeds?: readonly CellEmbed[]): void {
+  styleCellRuns(cellDoc, styled, spans);
   if (embeds?.length) attachCellEmbeds(cellDoc, embeds);
-  markCellParagraphs(cellDoc);
+  markCellParagraphs(cellDoc, line);
 }
 
 // Each line of a cell carries a paragraph id, a writing direction and its typing time, as devices write.
-function markCellParagraphs(cellDoc: TableCellDocument): void {
+function markCellParagraphs(cellDoc: TableCellDocument, line: ParagraphStyle | undefined): void {
+  const style = () => { const out = line ? clone(ParagraphStyleSchema, line) : create(ParagraphStyleSchema, { writingDirection: 1 }); out.uuid = uuid; return out; };
   const now = BigInt(Math.floor(Date.now() / 1000));
   const runs: typeof cellDoc.attributeRuns = [];
   let at = 0;
@@ -476,26 +494,31 @@ function markCellParagraphs(cellDoc: TableCellDocument): void {
     let start = 0;
     for (let k = 0; k < run.length; k++) {
       if (cellDoc.text[at + k] !== "\n") continue;
-      runs.push(Object.assign(piece(run, k + 1 - start), { paragraphStyle: create(ParagraphStyleSchema, { writingDirection: 1, uuid }), timestamp: now }));
+      runs.push(Object.assign(piece(run, k + 1 - start), { paragraphStyle: style(), timestamp: now }));
       uuid = new Uint8Array(randomBytes(16));
       start = k + 1;
     }
-    if (run.length > start) runs.push(Object.assign(piece(run, run.length - start), { paragraphStyle: create(ParagraphStyleSchema, { writingDirection: 1, uuid }), timestamp: now }));
+    if (run.length > start) runs.push(Object.assign(piece(run, run.length - start), { paragraphStyle: style(), timestamp: now }));
     at += run.length;
   }
   cellDoc.attributeRuns = runs;
 }
 
-function styleCellRuns(cellDoc: TableCellDocument, spans: readonly InlineSpan[]): void {
-  if (spans.length === 0) {
-    cellDoc.attributeRuns = cellDoc.text.length ? [create(AttributeRunSchema, { length: cellDoc.text.length })] : [];
-    return;
+// Runs always cover the text, each piece in the style its span asks for.
+function styleCellRuns(cellDoc: TableCellDocument, styled: readonly AttributeRun[], spans: readonly InlineSpan[]): void {
+  const covered = styled.reduce((n, run) => n + run.length, 0), length = cellDoc.text.length;
+  const runs = covered === length ? styled.map((run) => piece(run, run.length)) : [create(AttributeRunSchema, { length })];
+  const out: AttributeRun[] = [];
+  for (const span of spans.length ? spans : [{ ...PLAIN_STYLE, length }]) for (let left = span.length; left > 0; ) {
+    const run = runs[0]!, part = piece(run, Math.min(left, run.length));
+    part.attachmentInfo = undefined;
+    overlayInlineStyle(part, inlineStyleOfRun(run), span);
+    out.push(part);
+    left -= part.length;
+    run.length -= part.length;
+    if (!run.length) runs.shift();
   }
-  cellDoc.attributeRuns = spans.map((span) => {
-    const run = create(AttributeRunSchema, { length: span.length });
-    overlayInlineStyle(run, PLAIN_STYLE, span);
-    return run;
-  });
+  cellDoc.attributeRuns = out;
 }
 
 // A tag or note link in a cell: its placeholder gets its own run pointing at its record.

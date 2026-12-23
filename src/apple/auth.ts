@@ -1,7 +1,7 @@
 import { getConnInfo } from "hono/bun";
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
-import { UA, absorbCookies, cookieHeader, createSession, getSession, type Session } from "./session";
+import { UA, absorbCookies, cookieHeader, createSession, endSession, getSession, type Session } from "./session";
 import { accounts, signinFails, webSessions } from "../store";
 import { keyOf, lookupHash, unlock } from "../crypto";
 import { accountLogin, AppleClient, ReconnectError } from "./client";
@@ -176,13 +176,14 @@ authRoutes.post("/signin-complete", async (c) => {
   const res = await appleFetch(s, "/signin/complete?isRememberMeEnabled=true", {
     body: { accountName: s.accountName, rememberMe: true, trustTokens: [], m1: body.m1, m2: body.m2, c: body.cc },
   });
-  // An Apple outage (5xx) never counts as a wrong guess.
-  if (res.status >= 400 && res.status < 500 && res.status !== 409) noteFail(failKeys(c, s.accountName));
-  if (![200, 401, 403, 409].includes(res.status)) refused("password", res.status);
+  // Only Apple's clear "wrong" counts as a guess, never an outage or a throttle.
+  const wrong = res.status === 401 || res.status === 403;
+  if (wrong) noteFail(failKeys(c, s.accountName));
+  if (!wrong && ![200, 409].includes(res.status)) refused("password", res.status);
   return c.json({
     ok: res.status === 200,
     needsMfa: res.status === 409,
-    error: res.ok || res.status === 409 ? null : res.status === 401 || res.status === 403 ? "The Apple ID or password is incorrect." : `Apple refused the sign-in (${res.status}). Wait a minute and try again.`,
+    error: res.ok || res.status === 409 ? null : wrong ? "The Apple ID or password is incorrect." : `Apple refused the sign-in (${res.status}). Wait a minute and try again.`,
   });
 });
 
@@ -233,9 +234,10 @@ authRoutes.post("/verify-code", async (c) => {
       : { securityCode: { code: body.code } },
   });
   if (!res.ok) {
-    if (res.status < 500) noteFail(failKeys(c, s.accountName));
-    if (res.status !== 400 && res.status !== 401) refused("code", res.status);
-    return c.json({ ok: false, error: res.status === 400 || res.status === 401 ? "That code is incorrect or expired. Enter the newest code Apple sent." : `Apple could not check the code (${res.status}). Try again.` });
+    const wrong = res.status === 400 || res.status === 401;
+    if (wrong) noteFail(failKeys(c, s.accountName));
+    else refused("code", res.status);
+    return c.json({ ok: false, error: wrong ? "That code is incorrect or expired. Enter the newest code Apple sent." : `Apple could not check the code (${res.status}). Try again.` });
   }
 
   const trustRes = await appleFetch(s, "/2sv/trust");
@@ -286,6 +288,7 @@ authRoutes.post("/account-login", async (c) => {
   for (const k of failKeys(c, s.accountName)) signinFails.delete(k);
   resumeIndex(await AppleClient.load(account.id));
   setCookie(c, WEB_COOKIE, webSessions.create(account.id), WEB_COOKIE_OPTIONS);
+  endSession(s);
   return c.json({ ok: true, fullName: account.full_name });
 });
 

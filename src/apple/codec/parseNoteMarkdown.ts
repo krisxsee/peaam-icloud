@@ -55,6 +55,29 @@ const DIVIDER = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const LIST = /^([ \t]*)([-+*]|(\d{1,9})[.)])(?:[ \t]+(.*))?$/s;
 const CHECKBOX = /^\[([ xX])\](?:[ \t]+(.*))?$/s;
 
+/** What a line is to a code block, with its text as code. */
+type CodeLine = { at: "opens" | "in" | "closes"; text: string };
+/** Follows a note's code blocks line by line, for every reader of markdown: null for a line outside them. */
+export function codeScanner(): (raw: string) => CodeLine | null {
+  let fence: { close: RegExp; indent: RegExp; quote: number } | undefined;
+  return (raw) => {
+    if (fence) {
+      const { count, rest } = quoteMarkers(raw, fence.quote);
+      if (count === fence.quote) {
+        if (!fence.close.test(rest)) return { at: "in", text: rest.replace(fence.indent, "") };
+        fence = undefined;
+        return { at: "closes", text: "" };
+      }
+      fence = undefined;
+    }
+    const { count, rest } = quoteMarkers(raw), opens = FENCE.exec(rest);
+    if (!opens) return null;
+    const mark = opens[2]!;
+    fence = { close: new RegExp(`^[ \\t]*${mark[0]}{${mark.length},}[ \\t]*$`), indent: new RegExp(`^[ \\t]{0,${opens[1]!.length}}`), quote: count };
+    return { at: "opens", text: "" };
+  };
+}
+
 type LineStart = Pick<FormatParagraph, "kind" | "indent" | "blockQuoteLevel" | "done" | "startNumber">;
 /** One line of the note: its start, its inline markdown or code, and its source line. */
 type NoteLine = LineStart & { inline?: string; code?: string; line: number };
@@ -63,7 +86,7 @@ type NoteLine = LineStart & { inline?: string; code?: string; line: number };
 export function parseNoteMarkdown(source: string): ParseNoteMarkdownResult {
   const noteLines = readLines(source.split(/\r?\n/));
   // Parses each line's inline markdown as its own heading, so one parse covers all and no line affects another.
-  const inline = noteLines.filter((l) => l.inline !== undefined).map((l) => `# ${l.inline!.replace(/(?<=^|[ \t])#+[ \t]*$/, "\\$&")}`).join("\n");
+  const inline = noteLines.filter((l) => l.inline !== undefined).map((l) => `# ${l.inline!.replace(/\r/g, " ").replace(/(?<=^|[ \t])#+[ \t]*$/, "\\$&")}`).join("\n");
   const headings = markdown.parse(inline).children as Heading[];
   const paragraphs: FormatParagraph[] = [];
   const lines: number[] = [];
@@ -104,29 +127,22 @@ function readLines(lines: readonly string[]): NoteLine[] {
   const out: NoteLine[] = [];
   const lists = new ListLayout();
   let quote = 0;
-  let fence: { mark: string; indent: number; quote: number; line: number; empty: boolean } | undefined;
-  const code = (text: string, line: number) => out.push({ ...body(fence!.quote), kind: "monospaced", code: text, line });
+  const scan = codeScanner();
+  // The line of an open fence with nothing in it yet.
+  let empty: number | undefined;
+  const code = (text: string, line: number) => { out.push({ ...body(quote), kind: "monospaced", code: text, line }); empty = undefined; };
   lines.forEach((raw, line) => {
-    if (fence) {
-      const inside = quoteMarkers(raw, fence.quote);
-      const closes = inside.count === fence.quote && new RegExp(`^[ \\t]*${fence.mark[0]}{${fence.mark.length},}[ \\t]*$`).test(inside.rest);
-      if (inside.count === fence.quote && !closes) {
-        code(inside.rest.replace(new RegExp(`^[ \\t]{0,${fence.indent}}`), ""), line);
-        fence.empty = false;
-        return;
-      }
-      // A fence with nothing in it is one empty line of code.
-      if (fence.empty) code("", fence.line);
-      fence = undefined;
-      if (closes) return;
-    }
+    const block = scan(raw);
+    if (block?.at === "in") return void code(block.text, line);
+    // A fence with nothing in it is one empty line of code.
+    if (empty !== undefined) code("", empty);
+    if (block?.at === "closes") return;
     const { count, rest } = quoteMarkers(raw);
     if (count !== quote) lists.close();
     quote = count;
-    const opens = FENCE.exec(rest);
-    if (opens) {
+    if (block) {
       lists.close();
-      fence = { mark: opens[2]!, indent: opens[1]!.length, quote, line, empty: true };
+      empty = line;
       return;
     }
     const heading = HEADING.exec(rest);
@@ -154,7 +170,7 @@ function readLines(lines: readonly string[]): NoteLine[] {
     const { opens: first } = lists.number(indent, Number(number));
     out.push({ ...body(quote), kind: "numberedList", indent, startNumber: first && number !== "1" ? Number(number) : 0, inline: text, line });
   });
-  if (fence?.empty) code("", fence.line);
+  if (empty !== undefined) code("", empty);
   return out;
 }
 

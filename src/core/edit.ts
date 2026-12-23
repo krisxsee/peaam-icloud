@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ViewSize } from "../apple/codec/attachmentViewSize";
+import { codeScanner } from "../apple/codec/parseNoteMarkdown";
 import { labelOf } from "../apple/codec/uti";
 
 // Changes as file editing tools take them: old text from read becomes new text.
@@ -17,9 +18,6 @@ export class EditRefused extends Error {}
 export class Missing extends EditRefused {}
 /** A safety check failed on a write the agent sent correctly: a service fault, nothing changed. */
 export class Fault extends Error {}
-
-// A fence opens or closes a code block, inside quotes too.
-export const FENCE = /^(?:\s*>)*\s*(```|~~~)/;
 
 // Markdown line shapes: a table row, a table's separator row, a list item.
 export const ROW = /^\s*\|/;
@@ -52,11 +50,8 @@ export const markerType = (marker: string) => /\btype="([^"]*)"/.exec(marker)?.[
 /** The id an svg carries: the drawing it was read from. */
 export const svgId = (svg: string) => /^\s*<svg\b[^>]*?\sid\s*=\s*["']([^"']+)["']/i.exec(svg)?.[1];
 const unfenced = (text: string, fn: (line: string) => string) => {
-  let fenced = false;
-  return text.split("\n").map((line) => {
-    if (FENCE.test(line)) { fenced = !fenced; return line; }
-    return fenced ? line : fn(line);
-  }).join("\n");
+  const scan = codeScanner();
+  return text.split("\n").map((line) => (scan(line) ? line : fn(line))).join("\n");
 };
 const svgOf = (line: string) => { const hex = DRAWING_LINE.exec(line)?.groups?.drawing; return hex && Buffer.from(hex, "hex").toString(); };
 /** The note's lines as the agent reads them, each drawing as a file. */
@@ -80,13 +75,14 @@ const SVG_END = /<\/svg>/gi;
  * already in `note`, such as a logo's, stays code.
  */
 export function fromMarkdown(markdown: string, note = ""): string {
+  markdown = markdown.replace(/\r\n?/g, "\n");
   if (!/<svg\b/i.test(markdown)) return markdown;
-  let out = "", done = 0, fenced = false, shut: RegExpExecArray | null | undefined;
+  const scan = codeScanner();
+  let out = "", done = 0, shut: RegExpExecArray | null | undefined;
   for (let at = 0; at < markdown.length; ) {
     const stop = markdown.indexOf("\n", at) + 1 || markdown.length, line = markdown.slice(at, stop);
-    const open = fenced ? null : /^[ \t]*<svg\b/i.exec(line);
-    if (FENCE.test(line)) fenced = !fenced;
-    else if (open) {
+    const open = scan(line.replace(/\n$/, "")) ? null : /^[ \t]*<svg\b/i.exec(line);
+    if (open) {
       const from = at + open[0].length - 4;
       // One search per closing tag keeps the scan linear however many svgs stay open.
       if (shut === undefined || (shut && shut.index < from)) { SVG_END.lastIndex = from; shut = SVG_END.exec(markdown); }
@@ -112,6 +108,10 @@ const outsideCode = (s: string, fn: (text: string) => string) => s.split(CODE_SP
 const SHORT_ID = / id="[0-9a-f]{8}"/y;
 const EMBED_AT = /!?\[[^\]\n]*\]\(((?:[^\s()]|\([^\s()]*\))+)(?:\s+"[^"\n]*")?\)/y;
 const LINK_ID = /\\?\|\s*note:[\w-]+\s*(?=\]\])/y;
+// A character a backslash keeps as text.
+const ESCAPABLE = /[\\`*_{}\[\]()#+\-.!~|<>=&@:]/;
+// Any space the reader sees as one.
+const SPACE = /[ \t\u00a0\u2000-\u200a\u202f]/;
 function normalized(s: string): { text: string; map: number[] } {
   let text = ""; const map: number[] = [];
   const push = (ch: string, at: number) => { text += ch; map.push(at); };
@@ -132,9 +132,9 @@ function normalized(s: string): { text: string; map: number[] } {
     if (ch === " " && SHORT_ID.test(s)) { i = SHORT_ID.lastIndex - 1; continue; }
     LINK_ID.lastIndex = i;
     if ((ch === "|" || ch === "\\") && LINK_ID.test(s)) { i = LINK_ID.lastIndex - 1; continue; }
-    if (ch === "\\" && i + 1 < s.length && /[\\`*_{}\[\]()#+\-.!~|<>=&@:]/.test(s[i + 1]!)) continue;
-    if (ch === " " || ch === "\t") {
-      let j = i; while (j + 1 < s.length && (s[j + 1] === " " || s[j + 1] === "\t")) j++;
+    if (ch === "\\" && i + 1 < s.length && ESCAPABLE.test(s[i + 1]!)) continue;
+    if (SPACE.test(ch)) {
+      let j = i; while (j + 1 < s.length && SPACE.test(s[j + 1]!)) j++;
       const next = s[j + 1], prev = text[text.length - 1];
       if (next === undefined || next === "\n" || next === "|" || prev === "|" || prev === "\n" || prev === undefined) { i = j; continue; }
       push(" ", i); i = j; continue;
@@ -195,18 +195,25 @@ function nearest(note: string, sent: string): string | undefined {
   return best;
 }
 
-// Applies edits in order to the markdown as read shows it. Without old text, the new text goes after the last line, before the closing line breaks.
+// Whether a backslash before `at` escapes the character there.
+const escaped = (s: string, at: number): boolean => { let k = at; while (s[k - 1] === "\\") k--; return (at - k) % 2 === 1 && ESCAPABLE.test(s[at] ?? ""); };
+
+// Applies edits in order, each to the text the ones before it left. Without old text, the new text goes after the last line,
+// before the closing line breaks. An edit whose old text is gone and whose new text is there has nothing left to do.
 export function applyEdits(markdown: string, edits: Edit[]): string {
   let out = markdown;
   for (const e of edits) {
     if (!e.old) { out = out.replace(/\n*$/, (tail) => `\n${e.new.replace(/^\n/, "")}${tail}`); continue; }
     const hits = ranges(out, e.old);
+    if (!hits.length && e.new.trim() && out.includes(e.new.trim())) continue;
     if (!hits.length) { const { sent, reads } = mismatch(out, e.old); throw new Missing(`Not found: ${JSON.stringify(sent.slice(0, 300))}.${reads === undefined ? "" : ` The note's line there reads: ${JSON.stringify(reads.slice(0, 300))}.`} Copy it from the note as read.`); }
     if (hits.length > 1 && !e.all) throw new EditRefused(`${JSON.stringify(e.old.slice(0, 80))} occurs ${hits.length} times. Include more of its line, or set all.`);
     for (const { start, end } of hits.reverse()) {
       // Empty lines matched past the note's end are not added either.
       const past = Math.max(0, end - out.length);
-      out = out.slice(0, start) + e.new.replace(new RegExp(`\\n{0,${past}}$`), "") + out.slice(end);
+      // An escape goes with the character it was for.
+      const from = escaped(out, start) && !e.new.startsWith(out[start]!) ? start - 1 : start;
+      out = out.slice(0, from) + e.new.replace(new RegExp(`\\n{0,${past}}$`), "") + out.slice(end);
     }
   }
   return out;
@@ -226,24 +233,24 @@ export function normalize(markdown: string, keep: ReadonlySet<string> = new Set(
   const lines: string[] = [];
   const code: boolean[] = [];
   const push = (isCode: boolean, ...add: string[]) => { for (const l of add) { lines.push(l); code.push(isCode); } };
-  let fenced = false;
+  const scan = codeScanner();
   // A table cell holds no file: files in a row go below the table.
   const held: string[] = [];
   const isRowLine = (l: string) => /^(?:\s*>)*\s*\|/.test(l);
   for (let raw of markdown.split("\n")) {
-    if (held.length && (fenced || !isRowLine(raw))) push(false, ...held.splice(0));
     // An escaped fence, \`\`\`, is still a fence: nobody means those backslashes as text.
     raw = raw.replace(/^((?:\s*>)*\s*)\\`\\`\\`(\S*\s*)$/, "$1```$2");
-    if (FENCE.test(raw)) {
+    const block = scan(raw);
+    if (held.length && (block || !isRowLine(raw))) push(false, ...held.splice(0));
+    if (block && block.at !== "in") {
       // Notes code has no language: one on the opening fence becomes the block's first line.
-      const lang = fenced || keep.has(raw) ? null : /^((?:\s*>)*\s*)(```|~~~)\s*(\S.*?)\s*$/.exec(raw);
-      fenced = !fenced;
+      const lang = block.at === "closes" || keep.has(raw) ? null : /^((?:\s*>)*\s*)(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})\s*(\S.*?)\s*$/.exec(raw);
       if (lang) push(true, lang[1]! + lang[2]!, lang[1]! + lang[3]!);
       else push(true, raw);
       continue;
     }
     // Code and lines already in the note stay as they are.
-    if (fenced || keep.has(raw)) { push(fenced, raw); continue; }
+    if (block || keep.has(raw)) { push(!!block, raw); continue; }
     const last = lines.length - 1;
     if (/^\s*\|\s*$/.test(raw) && ROW.test(lines[last] ?? "") && !code[last]) { lines[last] = lines[last]!.replace(/\s*\|?\s*$/, " |"); continue; }
     const prefix = raw.match(/^(?:>\s*)*/)?.[0] ?? "";

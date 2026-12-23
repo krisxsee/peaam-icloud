@@ -366,6 +366,7 @@ ${hidden}</form>`,
 type SettingsInput = {
   account: Account;
   grants: Grant[];
+  shared: Set<string>;
   tree: FolderNode[];
   lastCall: number | null;
   /** Apps holding a live login, each with where its access goes. */
@@ -396,10 +397,8 @@ const accessAction = ({ bad, action: { label, path, post } }: Access) => {
 export function settingsPage(input: SettingsInput): string {
   const { account, needs, revoked, apps, lastCall, access } = input;
   const paused = access && !access.open ? access.waiting : "";
-  const byId = new Map<string, FolderNode>();
-  const walk = (nodes: FolderNode[]) => nodes.forEach((n) => (byId.set(n.id, n), walk(n.children)));
-  walk(input.tree);
-  const notes = input.grants.reduce((sum, g) => { const n = byId.get(g.folder_id); return sum + (n ? (g.include_children ? countDeep(n) : n.noteCount) : 0); }, 0);
+  const count = (nodes: FolderNode[]): number => nodes.reduce((sum, n) => sum + (input.shared.has(n.id) ? n.noteCount : 0) + count(n.children), 0);
+  const notes = count(input.tree);
   const folders = revoked ? "Access revoked" : !input.grants.length ? "Nothing shared yet" : `${input.grants.length} folder${input.grants.length === 1 ? "" : "s"}, ${input.building ? "finding your notes" : `${notes} note${notes === 1 ? "" : "s"}`}`;
 
   const apple = { icon: ICONS.apple, title: "Apple account" } as const;
