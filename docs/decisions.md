@@ -3,50 +3,45 @@ The choice, then why.
 ## Apple
 - Notes stay in Apple: less to leak, one source of truth.
 - Unofficial API: the only way in.
-- One sign-in attempt: Apple locks accounts that retry.
-- Advanced Data Protection stays on, approved on a device: the user's security stays theirs.
-- Write as devices do, with no sync layer: devices already merge.
-- Ask Apple what changed before reading a note again: one small answer stands in for the whole note.
+- Each sign-in goes to Apple once, never retried: Apple locks accounts that retry.
+- Advanced Data Protection stays on, and the user approves access on a device: turning it off would weaken their iCloud security.
+- Changes are saved the way Apple devices save them: devices then merge them, so Peaam needs no sync of its own.
+- Ask Apple what changed before reading a note again: an unchanged note needs no second download.
 ## Service
-- Deploys only from GitHub: the open code is the running code.
-- Only file opening scales out: it takes most memory and processor time and needs no database.
-- File servers are an app of their own: a hostile file finds no keys and no accounts there.
-- Wrong passwords pause sign-in, briefly, then for a day: guessing stays slow, a typo costs little.
-- Calls and changed notes are limited per account: a looping agent can't flood Apple or rewrite thousands of notes.
+- Deploys only from GitHub: anyone can check that the public code is what runs.
+- Files open on separate servers that start and stop with demand: opening files takes the most memory, and a malicious file can't reach accounts.
+- Sign-in pauses for 15 minutes after three wrong passwords, and for 24 hours after three more: a user has room for typos, and an attacker gets few guesses.
+- AI calls and changed notes are limited per account, never per address: a looping agent can't flood Apple or rewrite thousands of notes, and AI apps share servers, so an address limit would lock out everyone behind them.
 - 80 notes at once, then 10 a minute: Apple blocked an account for 17 minutes after 186 changes in 10, and this stays at 180.
-- Only the connect page is limited per address: AI clients share servers, so a limit there would lock out everyone behind them.
 - Each account has its own key, opened by what the user holds: a stolen disk opens nothing.
 - A new Apple password starts the account fresh: the old key can't be opened.
 - In development, signing in at localhost lets the test bridge in: tests need no consent. A server with its own `DATA_KEY` has no such way in.
 ## Editing
 - Markdown in and out: every model knows it.
-- Write only what changed: markdown holds less than Apple.
-- Merge instead of refuse, the user wins shared lines: a refusal costs a round trip.
+- Write only what changed: markdown can't hold everything a note has, so saving the whole note would lose the rest.
+- When the user and the AI change one note, both changes are merged, and the user's wins on the same line: refusing would make the AI read and send again.
 - A whole rewrite starts from the note as last shown whole, and wins over another chat's change: text sent back restores the note.
 - Merge first, then parse the whole note: parsed in pieces, tables turn into text.
-- Read markdown line by line: in standard markdown one stray line changes its neighbors.
-- Match attachments by identity: repeated text lands in the wrong place.
+- Each markdown line is read alone: in standard markdown, one line can change how the next one looks.
+- Files are matched by id: matched by the text around them, a file could land beside the wrong copy of that text.
 - A `[[Title]]` means a note made in the same call before an older one of that name: a new wiki links to itself.
-- Files move by reference: bytes skip the agent.
+- The AI moves a file by its id: the file itself doesn't pass through the AI, which saves time and tokens.
 - Files attach from the web only, for now: Claude doesn't yet pass chat files to custom connectors. ChatGPT does, so it can come first.
-- A file that can't be fetched stays a link and is named: a silent link reads as success.
+- A file that can't be downloaded stays a link, and the reply says so: otherwise the user thinks it's attached.
 - From a page, only the photo it declares for link previews attaches: every site names it the same way, and other files on a page would be a guess.
 - Empty lines are the agent's to place: Notes shows a paragraph gap as an empty row.
 - Undo brings back a whole version: people know version history, and reversing single edits among later ones needs many rules.
 - A version is named by its time: users think in times, and "the last edit" may be another chat's.
-- Versions thin by the hour after a day: small steps matter only while fresh, and a count limit would drop a busy note's original early.
-- Versions stay 7 days: damage is often noticed days later, and longer would hold too much old text.
+- Versions stay 7 days and thin by the hour after the first: damage is often noticed days later, small steps matter only while fresh, and a count limit would drop a busy note's original early.
 ## Tools
 - Consent shows the receiving site: a connector can claim any name.
 - An AI app is trusted only by an address it alone receives at: Microsoft Copilot and VS Code share theirs with other developers, so they get the warning.
-- Tool text states facts: examples push agents into unasked acts.
-- Server instructions ask for the result alone: agents tell users about code and tool limits.
+- Tool descriptions hold facts, no examples: AIs act on examples nobody asked for.
 - A read brings the files with the note, and only as many notes as fit with theirs: told to ask for them, agents answered without looking.
 - Files follow the text instead of sitting inside it: a whole rewrite would write their words into the note.
 - Reading one section is its own input: weaker models never tried a heading as the cursor.
-- A whole rewrite needs every part of the note shown first: from one part, it would delete the rest.
-- A whole rewrite lists what it took out: the agent can't see what it dropped by accident.
-- SQLite's full-text engine ranks search: homemade ranking hides the right notes.
+- A whole rewrite needs every part of the note shown first and lists what it took out: from one part it would delete the rest, and the agent can't see what it dropped by accident.
+- SQLite's built-in search orders the results: our own ranking would hide the right notes.
 - Folder actions live in move and delete: one verb per action.
 - Tool names, descriptions and inputs freeze once accepted: new wording makes users approve again.
 - Edit and delete count as destructive: both can remove a whole note, so clients ask first.
@@ -58,11 +53,10 @@ The choice, then why.
 - The agent names ink and weight, the service sets widths and dark colors: agents miscalculate both.
 - A shape without a fill is an outline, unlike SVG: a forgotten `fill="none"` paints black.
 - A heavy drawing lands coarser, and the tool text stays silent about it: told about cost, models draw plainer.
-- Lines sway, and fills sway with them: drawings look hand made.
-- Labels are native text boxes in Bradley Hand: the user edits them in any language.
-- The server pictures labels in Pangolin: a free font near Bradley Hand, with Cyrillic.
+- Drawn lines are slightly uneven, and fills follow them: drawings look hand made.
+- Labels are native text boxes in Bradley Hand, pictured by the server in Pangolin: the user edits them in any language, and Pangolin is a free font near it, with Cyrillic.
 - A drawing reads as a file or picture, as code only when asked: code costs tokens.
 - The agent's shapes read back as it wrote them: rebuilt from strokes, one shape becomes dozens.
-- An edit lands as a new drawing in the same spot: Mac and iPad save their old copy over an edit in place. A line drawn on a device during that edit is lost.
+- An edit lands as a new drawing in the same spot: Mac and iPad save their old copy over an edit in place.
 ## Project
 - Contributions come under a CLA: the hosted version and any future license stay open without asking each contributor.

@@ -69,6 +69,7 @@ Read and write what Apple Notes has:
 ## Draw
 - The AI draws when the user asks or the context requires it.
 - Drawings are native: the user edits them with Apple Pencil, and the AI adds to the user's sketches and keeps their strokes.
+- A line drawn on a device while the AI edits that drawing is lost.
 - Any look the user names wins. With none, it is monochrome pencil line art.
 - Inks: pencil, pen, fountain, marker, monoline, crayon, watercolor, each thin, medium or thick.
 - Drawings read in light and dark mode.

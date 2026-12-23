@@ -49,7 +49,7 @@ One huge note with everything Apple Notes supports. Every other message stress t
 38. Rename the packing note to Bags and the Japan folder to Japan 2027, and make a copy of the plan for my parents, without Hiroshima.
 ## With a person
 Before a release:
-- Edit on a phone during 3, draw on the sketch during 15, tick a packing item between 20 and 21.
+- Edit on a phone during 3, draw on the sketch before 15, tick a packing item between 20 and 21.
 - The agent edits an iPhone note with a sketch and a scan, and reads a locked one.
 - Every note opens on Mac and iPad, drawings in light and dark.
 ## What to check
@@ -78,7 +78,7 @@ Journey 1 messages, and what passes beyond the requirements.
 - It has one color, with no black areas or gradients, unless asked or needed.
 - It reads in light and dark mode.
 - A color change takes one call.
-- An edit lands in the same spot on every device and keeps a person's strokes and text.
+- An edit lands in the same spot on every device and keeps the strokes and text a person added before it.
 - The reply names only what is drawn.
 ## Journey 2
 One fresh Sonnet session per line, in parallel, starting "In my Test notes,". After a change, the groups it touches; before a deploy, all.
