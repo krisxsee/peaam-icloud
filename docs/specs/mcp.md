@@ -44,7 +44,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - When a device changes a note within a minute after the AI's last write, the read lists those lines and the time that undoes them.
 - A long note comes in parts of about 40,000 characters, each with the cursor for the next.
 - Several notes share one part, each file counting as 6,000 characters. Notes that don't fit whole with their files are named to read next.
-- A folder lists its notes, 100 per page. A note of files alone opens with the words Apple read in them.
+- A folder lists its notes, 100 per page, newest made first, so none is skipped while notes change. A note of files alone opens with the words Apple read in them.
 - `guide:drawing` returns the drawing guide, with no sign-in.
 ### create
 `{markdown? | notes?, folder?}`

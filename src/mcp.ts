@@ -394,14 +394,16 @@ function buildServer(account: string | null): McpServer {
           if (ref.kind === "folder") {
             const scope = scopeOf(index, allowed, ref.id);
             if (!scope.size) return fail(notShared(index, allowed));
-            // A skim: every note in two lines, newest first, synced first so device changes show.
+            // A skim: every note in two lines, synced first so device changes show. The order by creation holds while notes change
+            // or leave between pages, so none is skipped.
             await refreshIndex(client, true);
-            const notes = rank([...index.notes.values()].filter((n) => scope.has(n.folderId)), index, "");
-            const start = cursor ? Number(cursor) || 0 : 0;
+            const notes = [...index.notes.values()].filter((n) => scope.has(n.folderId)).sort((a, b) => b.created - a.created || (a.id < b.id ? -1 : 1));
+            const [at, last = ""] = (cursor ?? "").split(":"), next = notes.findIndex((n) => !cursor || n.created < Number(at) || (n.created === Number(at) && n.id > last));
+            const start = next < 0 ? notes.length : next, page = notes.slice(start, start + SKIM_PAGE);
             const lines = [`${notes.length} note(s) in ${folderPath(index, ref.id)}${start ? `, from ${start + 1}` : ""}:`];
             if (textPending(index, scope)) lines.push("Some notes are still being fetched; their lines may be short. Read the folder again in a moment.");
-            for (const { note: n } of notes.slice(start, start + SKIM_PAGE)) lines.push(skimNote(n, index));
-            if (start + SKIM_PAGE < notes.length) lines.push(`More: read with cursor "${start + SKIM_PAGE}".`);
+            for (const n of page) lines.push(skimNote(n, index));
+            if (start + SKIM_PAGE < notes.length) lines.push(`${notes.length - start - SKIM_PAGE} more note(s): read the folder with cursor "${page.at(-1)!.created}:${page.at(-1)!.id}".`);
             return { content: [{ type: "text", text: lines.join("\n") }] };
           }
         }
