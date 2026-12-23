@@ -59,3 +59,5 @@ The choice, then why.
 - A drawing reads as a file or picture, as code only when asked: code costs tokens.
 - The agent's shapes read back as it wrote them: rebuilt from strokes, one shape becomes dozens.
 - An edit lands as a new drawing in the same spot: Mac and iPad save their old copy over an edit in place. A line drawn on a device during that edit is lost.
+## Project
+- Contributions come under a CLA: the hosted version and any future license stay open without asking each contributor.
