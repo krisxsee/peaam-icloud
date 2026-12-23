@@ -42,17 +42,23 @@ export function scopeOf(index: AccountIndex, allowed: Set<string>, folderId: str
 
 // A word as search reads it, a tag with its sign.
 const WORD = /#?[\p{L}\p{M}\p{N}]+/gu;
-// One substitution, one swap of neighbours, or one letter more or less.
-function oneEditApart(a: string, b: string): boolean {
-  if (a.length === b.length) {
-    let i = 0; while (i < a.length && a[i] === b[i]) i++;
-    if (i === a.length) return true;
-    return a.slice(i + 1) === b.slice(i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+// Letters to add, drop, change or swap with a neighbour to turn one word into the other, counted up to `most` + 1.
+function editsApart(a: string, b: string, most: number): number {
+  if (Math.abs(a.length - b.length) > most) return most + 1;
+  let before: number[] = [], last = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const swap = i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1] ? before[j - 2]! + 1 : Infinity;
+      row.push(Math.min(row[j - 1]! + 1, last[j]! + 1, last[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1), swap));
+    }
+    if (Math.min(...row) > most) return most + 1;
+    before = last; last = row;
   }
-  const [s, l] = a.length < b.length ? [a, b] : [b, a];
-  let i = 0; while (i < s.length && s[i] === l[i]) i++;
-  return s.slice(i) === l.slice(i + 1);
+  return last[b.length]!;
 }
+// Latin letters without their accents, as the table matches them.
+const bare = (text: string) => text.toLowerCase().normalize("NFD").replace(/(\p{sc=Latin})\p{M}+/gu, "$1").normalize("NFC");
 
 type Hit = { note: NoteMeta; /** How the note starts, or the passage that best matches the query. */ excerpt: string; /** Files the query matches, by kind, name and the words found. */ files: string[] };
 type Row = { row: number; title: string; body: string; files: string; place: string };
@@ -71,33 +77,35 @@ function matchedFiles(n: NoteMeta, marked: string): string[] {
 }
 
 // Each account's search table, in memory only, dropped with its index.
-const tables = new WeakMap<AccountIndex, { db: Database; rows: Map<string, Row> }>();
+type Table = { db: Database; rows: Map<string, Row>; /** Every word in the notes, gathered when a query's word is in none. */ words?: Set<string> };
+const tables = new WeakMap<AccountIndex, Table>();
 
 // The account's table, brought up to date with the notes that changed since the last search.
-function tableOf(index: AccountIndex): Database {
+function tableOf(index: AccountIndex): Table {
   let table = tables.get(index);
   if (!table) {
     const db = new Database(":memory:");
     // "#" stays part of a word, so a tag matches itself; its bare word has its own column.
     db.run(`CREATE VIRTUAL TABLE notes USING fts5(title, body, files, tags, place, id UNINDEXED, tokenize = "porter unicode61 remove_diacritics 2 tokenchars '#'")`);
-    db.run("CREATE VIRTUAL TABLE words USING fts5vocab(notes, row)");
     tables.set(index, table = { db, rows: new Map() });
   }
-  const { db, rows } = table, add = db.query("INSERT INTO notes (title, body, files, tags, place, id) VALUES (?, ?, ?, ?, ?, ?)"), drop = db.query("DELETE FROM notes WHERE rowid = ?");
+  const now = table, { db, rows } = now, add = db.query("INSERT INTO notes (title, body, files, tags, place, id) VALUES (?, ?, ?, ?, ?, ?)"), drop = db.query("DELETE FROM notes WHERE rowid = ?");
   db.transaction(() => {
-    for (const [id, was] of rows) if (!index.notes.has(id)) { drop.run(was.row); rows.delete(id); }
+    for (const [id, was] of rows) if (!index.notes.has(id)) { drop.run(was.row); rows.delete(id); now.words = undefined; }
     for (const n of index.notes.values()) {
       const was = rows.get(n.id), title = n.title, body = n.body || n.snippet, files = fileLines(n);
       if (!title && !body && !files) { if (was) { drop.run(was.row); rows.delete(n.id); } continue; }
       const place = `${folderPath(index, n.folderId)} ${dateOf(n.modified)}`;
       if (was && was.title === title && was.body === body && was.files === files && was.place === place) continue;
       if (was) drop.run(was.row);
+      now.words = undefined;
       const tags = (`${title}\n${body}`.match(HASHTAG_RE) ?? []).map((t) => t.slice(1)).join(" ");
       rows.set(n.id, { row: Number(add.run(title, body, files, tags, place, n.id).lastInsertRowid), title, body, files, place });
     }
   })();
-  return db;
+  return now;
 }
+const wordsIn = (table: Table) => (table.words ??= new Set([...table.rows.values()].flatMap((r) => bare(`${r.title}\n${r.body}\n${r.files}\n${r.place}`).match(WORD) ?? [])));
 
 // Scripts written without spaces: a word sits anywhere inside a run of letters.
 const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}]/u;
@@ -105,18 +113,30 @@ const quoted = (words: string) => `"${words.replaceAll('"', '""')}"`;
 
 // Every note holding any word of the query, best first by BM25; newest first with no query.
 export function rank(notes: NoteMeta[], index: AccountIndex, query: string): Hit[] {
-  const terms = query.toLowerCase().match(WORD) ?? [];
+  const terms = bare(query).match(WORD) ?? [];
   if (!query.trim()) return [...notes].sort((a, b) => b.modified - a.modified).map((note) => ({ note, excerpt: note.snippet.slice(0, 100), files: [] }));
   if (!terms.length) return [];
-  const db = tableOf(index), has = db.query("SELECT 1 FROM notes WHERE notes MATCH ? LIMIT 1");
+  const table = tableOf(index), { db } = table, has = db.query("SELECT 1 FROM notes WHERE notes MATCH ? LIMIT 1");
   // A whole word counts twice, as itself and as a word start; the whole phrase once more.
-  const wanted = terms.length > 1 ? [quoted(terms.join(" "))] : [];
+  // Two words may be one in the note, as "note book".
+  const wanted = terms.length > 1 ? [quoted(terms.join(" ")), ...terms.slice(1).map((t, i) => quoted(terms[i]! + t))] : [];
   for (const t of new Set(terms)) {
-    const forms = [quoted(t), ...(t.length > 2 ? [`${quoted(t)}*`] : [])];
+    // The table knows English endings; in other scripts a long word also matches without its last letters.
+    const root = t.length > 4 && !/\p{sc=Latin}/u.test(t) && !UNSPACED.test(t) ? t.slice(0, t.length > 6 ? -2 : -1) : t;
+    const forms = [quoted(t), ...(t.length > 2 ? [`${quoted(root)}*`] : [])];
     wanted.push(...forms);
     if (t.startsWith("#") || (!UNSPACED.test(t) && has.get(forms.join(" OR ")))) continue;
-    for (const { term } of db.query("SELECT term FROM words").all() as { term: string }[])
-      if ((t.length > 2 || UNSPACED.test(t)) && term.includes(t) || (t.length > 4 && Math.abs(term.length - t.length) < 2 && oneEditApart(term, t))) wanted.push(quoted(term));
+    // Words that hold this one, and those spelled closest to it.
+    let most = t.length > 7 ? 2 : t.length > 3 ? 1 : 0, near: string[] = [];
+    for (const word of wordsIn(table)) {
+      if ((t.length > 2 || UNSPACED.test(t)) && word.includes(t)) { wanted.push(quoted(word)); continue; }
+      const apart = most ? editsApart(word, t, most) : 1;
+      if (apart > most) continue;
+      if (apart < most) near = [];
+      most = apart;
+      near.push(quoted(word));
+    }
+    wanted.push(...near);
   }
   const among = new Map(notes.map((n) => [n.id, n]));
   const found = db.query("SELECT id, snippet(notes, 1, '', '', '…', 16) AS excerpt, highlight(notes, 2, ?, ?) AS files FROM notes WHERE notes MATCH ? ORDER BY bm25(notes, 10, 1, 1, 1, 1)").all(FOUND, END, wanted.join(" OR ")) as { id: string; excerpt: string; files: string }[];

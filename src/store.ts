@@ -131,7 +131,7 @@ export type AppleState = {
 };
 
 /** The account's identity, encrypted; the row is found by a keyed hash of the Apple ID. */
-type Profile = { apple_id: string; full_name: string; dsid: string };
+type Profile = { apple_id: string; dsid: string };
 
 export type Account = Profile & {
   id: string;
@@ -145,7 +145,13 @@ const now = () => Date.now();
 const INACTIVE_MS = 30 * 24 * 60 * 60 * 1000;
 
 type AccountRow = { id: string; apple_key: string; profile: Uint8Array; apple_status: Account["apple_status"]; created_at: number; updated_at: number };
-const unpack = (r: AccountRow | null): Account | null => (r ? { id: r.id, apple_key: r.apple_key, apple_status: r.apple_status, created_at: r.created_at, updated_at: r.updated_at, ...(JSON.parse(openFor(r.id, r.profile)) as Profile) } : null);
+function unpack(r: AccountRow | null): Account | null {
+  if (!r) return null;
+  const { full_name, ...profile } = JSON.parse(openFor(r.id, r.profile)) as Profile & { full_name?: string };
+  // An older sign-in also stored the user's name: it goes on the account's next use.
+  if (full_name !== undefined) db.run("UPDATE accounts SET profile = ? WHERE id = ?", [sealFor(r.id, JSON.stringify(profile)), r.id]);
+  return { id: r.id, apple_key: r.apple_key, apple_status: r.apple_status, created_at: r.created_at, updated_at: r.updated_at, ...profile };
+}
 
 export const accounts = {
   get(id: string): Account | null {
@@ -163,7 +169,7 @@ export const accounts = {
     if (fresh) db.transaction(() => ["web_sessions", "oauth_codes", "oauth_tokens", "idx_folders", "idx_notes", "idx_sync", "kept"].forEach((t) => db.run(`DELETE FROM ${t} WHERE account_id = ?`, [id])))();
     const key = opened || newAccountKey();
     unlock(id, key);
-    const profile = sealFor(id, JSON.stringify({ apple_id: input.apple_id, full_name: input.full_name, dsid: input.dsid } satisfies Profile));
+    const profile = sealFor(id, JSON.stringify({ apple_id: input.apple_id, dsid: input.dsid } satisfies Profile));
     db.run(
       `INSERT INTO accounts (id, apple_key, profile, key_slot, apple_state, apple_status, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, 'ok', ?, ?)

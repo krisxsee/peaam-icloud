@@ -273,7 +273,6 @@ authRoutes.post("/account-login", async (c) => {
   const { account, fresh } = accounts.upsert({
     vault: body.vault,
     apple_id: String(data.dsInfo.appleId ?? s.accountName),
-    full_name: String(data.dsInfo.fullName ?? data.dsInfo.appleId ?? s.accountName),
     dsid: String(data.dsInfo.dsid),
     state: {
       jar: s.jar,
@@ -289,7 +288,7 @@ authRoutes.post("/account-login", async (c) => {
   resumeIndex(await AppleClient.load(account.id));
   setCookie(c, WEB_COOKIE, webSessions.create(account.id), WEB_COOKIE_OPTIONS);
   endSession(s);
-  return c.json({ ok: true, fullName: account.full_name });
+  return c.json({ ok: true });
 });
 
 // A guest password opens the host's account in one step. A lapsed Apple session still signs in: settings shows it.

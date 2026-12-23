@@ -18,7 +18,7 @@ Everything is sealed with the account's key or hashed.
 
 | Data | Lives |
 | --- | --- |
-| Apple ID, name, session, trust token | Account |
+| Apple ID, session, trust token | Account |
 | Shared folders | Until changed |
 | Index: all folders, tags, shared text | Text drops on untick |
 | Drawing strokes and the shapes the AI drew, folder order, replica maps, last call | Account |
@@ -51,7 +51,7 @@ One path for every change. Create edits an empty note.
 - The index follows Apple's change feed: folders for all, text for shared ones.
 - Each search syncs first, up to 0.9 s.
 - File names and text in files have their own column, so a reply names the file that matched. A file changed on a device is read again.
-- SQLite full-text search ranks by BM25, in memory only. A word found nowhere falls back to the closest words in the notes.
+- SQLite full-text search ranks by BM25, in memory only. A word found nowhere falls back to the closest words in the notes: one letter off from 4 letters, two from 8.
 ## Drawing
 - `core/drawing.ts` turns svg into strokes and text boxes, in a worker ended after 10 seconds, `core/preview.ts` renders the pictures, `apple/codec/paperBundle.ts` writes Apple's format.
 - An edit changes only the records of changed elements and keeps the others byte for byte.

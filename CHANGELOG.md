@@ -27,6 +27,7 @@
 - AI names what you changed on your devices before its edit, also when it edits without reading again.
 - Code blocks with long fences, inside lists or on one line keep their shape.
 - Emoji made of several, such as families, stay whole.
+- Search finds words with one or two letters wrong, words split in two, and other word endings.
 - Drawings take arrowheads, repeated shapes, percent sizes and offsets, and the reply names what ink can't draw.
 - Your own strokes stay whole when AI draws a shape over them.
 - AI sees a drawn shape you moved, recolored or relabeled as it is now.
@@ -36,6 +37,7 @@
 - Table cells keep their text color and alignment when AI edits them, and moved rows stay as they were.
 - Bug fixes and improvements.
 ### Security
+- Peaam no longer keeps your name.
 - A web page, file or drawing built to stall Peaam no longer slows it down.
 - A folder you unticked stays closed to AI wherever its parent moves, and links to notes in it never show their new titles.
 - Signing out erases your notes' text from the disk at once.

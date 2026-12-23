@@ -1,7 +1,7 @@
 # Requirements
 Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Each line is one behavior to check.
 ## Privacy
-- Notes stay in Apple. Peaam keeps the Apple ID, name and session, the names of all folders, and the text, tags, drawings and earlier versions of notes in shared ones, encrypted with the user's own key.
+- Notes stay in Apple. Peaam keeps the Apple ID and session, the names of all folders, and the text, tags, drawings and earlier versions of notes in shared ones, encrypted with the user's own key.
 - The time, tool, duration and outcome of each call, with the reason when it failed, stay 90 days.
 - The service's key and disk alone open nothing.
 - The Apple password stays in the browser.
