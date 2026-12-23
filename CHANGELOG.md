@@ -4,6 +4,7 @@
 - One-click buttons add Peaam to Grok Build, VS Code and LM Studio.
 ### Changed
 - AI reads a note again before answering about it, so it sees what you changed in Apple Notes.
+- After saving, AI checks the note against what it meant to write, and corrects any difference.
 - AI sees every line you changed on your devices since its last edit, and fixes mixed-up text in the same note.
 - Before sending a report, AI says exactly what goes in it.
 ### Fixed

@@ -1004,7 +1004,8 @@ function send(client: AppleClient, ops: (RecordUpdate | RecordCreate | RecordDel
   });
 }
 
-async function commit(client: AppleClient, ops: (RecordUpdate | RecordCreate | RecordDelete)[]): Promise<Map<string, string>> {
+// Answers with each record as Apple stored it.
+async function commit(client: AppleClient, ops: (RecordUpdate | RecordCreate | RecordDelete)[]): Promise<Map<string, CloudKitRecord>> {
   const results = await send(client, ops, true);
   // In an atomic batch every record fails; the one that caused it carries the real reason.
   const failures = results.filter((r) => !r.ok);
@@ -1014,34 +1015,52 @@ async function commit(client: AppleClient, ops: (RecordUpdate | RecordCreate | R
     if (failed.code === "CONFLICT" || /missing upload receipt/i.test(failed.reason)) throw new Conflict("Apple rejected the write because it changed a moment ago. Send it again.");
     throw new CloudKitError(200, failed.code, failed.reason);
   }
-  const tags = new Map<string, string>();
-  for (const r of results) if (r.ok) tags.set(r.recordName, r.record.recordChangeTag ?? "");
-  return tags;
+  return new Map(results.flatMap((r) => (r.ok ? [[r.recordName, r.record] as const] : [])));
 }
 
-// Records just saved, under their new change tags, so the next call on the note needs no lookup.
-function rememberSaved(index: AccountIndex, noteId: string, seen: Seen | undefined, ops: (RecordUpdate | RecordCreate)[], tags: Map<string, string>) {
+// Records just saved, their text as Apple stored it, under their new change tags, so the next call on the note needs no lookup.
+function rememberSaved(index: AccountIndex, noteId: string, seen: Seen | undefined, ops: (RecordUpdate | RecordCreate)[], saved: Map<string, CloudKitRecord>) {
   const related = seen?.related ?? new Map<string, CloudKitRecord | null>();
   let record = seen?.record;
   for (const o of ops) {
-    const tag = tags.get(o.recordName);
-    if (tag === undefined) continue;
+    const stored = saved.get(o.recordName);
+    if (!stored) continue;
+    const texts = Object.fromEntries(Object.entries(stored.fields ?? {}).filter(([, f]) => typeof (f as { value?: unknown }).value === "string"));
     const was = o.recordName === noteId ? record : related.get(o.recordName) ?? undefined;
-    const now = { ...was, recordName: o.recordName, recordType: o.recordType, recordChangeTag: tag, parentRecordName: o.parentRecordName ?? was?.parentRecordName, fields: { ...was?.fields, ...(o.fields as CloudKitRecord["fields"]) } } as CloudKitRecord;
+    const now = { ...was, recordName: o.recordName, recordType: o.recordType, recordChangeTag: stored.recordChangeTag ?? "", parentRecordName: o.parentRecordName ?? was?.parentRecordName, fields: { ...was?.fields, ...(o.fields as CloudKitRecord["fields"]), ...texts } } as CloudKitRecord;
     if (o.recordName === noteId) record = now;
     // An update to a record not in memory holds only what changed, so the next write looks it up whole.
     else if (was || !("recordChangeTag" in o)) related.set(o.recordName, now);
+    // A new file has a preview size only when this write set one.
+    const size = !("recordChangeTag" in o) && index.owner && userSpecificRecordName(index.owner, o.recordName);
+    if (size && !related.has(size)) related.set(size, null);
   }
   if (record) remember(index, noteId, { record, related });
 }
 
+// Reads a note just saved the way the next read will, from Apple's own answer, and compares it with what was meant. A
+// difference goes to the AI, which can fix it before the user sees it, and to the host.
+async function misread(client: AppleClient, index: AccountIndex, noteId: string, meant: string): Promise<string> {
+  const { record, related } = index.seen.get(noteId)!;
+  const wrong = (what: string, lines: string[] = []) => { alert("wrong edit", new Error(what)); return `Saved, but ${what}. Put it right with another edit or undo it, and tell the user if it stays wrong.${listed("These lines are off:", lines)}`; };
+  try {
+    const now = (await decode(client, index, record, related)).markdown.split("\n"), want = meant.split("\n");
+    // A drawing reads as its picture here and as svg there.
+    const off = now.filter((l, i) => l !== want[i] && !want[i]?.startsWith("![Drawing](drawing:"));
+    return off.length || now.length !== want.length ? wrong("the note differs from what was meant", off) : "";
+  } catch (e) {
+    // Apple too busy for the check says nothing about the note.
+    return e instanceof EditRefused || e instanceof Gone ? wrong("the note can't be read back") : "";
+  }
+}
+
 // Remembers a write: its records, new tags and text, so search finds it at once.
-function rememberWrite(client: AppleClient, index: AccountIndex, noteId: string, seen: Seen | undefined, ops: (RecordUpdate | RecordCreate)[], tags: Map<string, string>, plan: Plan, folderId: string, created: number): string {
-  rememberSaved(index, noteId, seen, ops, tags);
+function rememberWrite(client: AppleClient, index: AccountIndex, noteId: string, seen: Seen | undefined, ops: (RecordUpdate | RecordCreate)[], saved: Map<string, CloudKitRecord>, plan: Plan, folderId: string, created: number): string {
+  rememberSaved(index, noteId, seen, ops, saved);
   for (const [name, id] of plan.newTags) rememberTag(client.accountId, index, name, id);
   for (const [key, value] of plan.keep) kept.put(client.accountId, key, value);
   const title = titleOf(plan.text);
-  rememberNote(client.accountId, index, { id: noteId, title, text: plan.text, embeds: plan.embeds, folderId, modified: Date.now(), created, tag: tags.get(noteId) ?? "" });
+  rememberNote(client.accountId, index, { id: noteId, title, text: plan.text, embeds: plan.embeds, folderId, modified: Date.now(), created, tag: saved.get(noteId)?.recordChangeTag ?? "" });
   return title;
 }
 
@@ -1258,9 +1277,10 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   // Kept for a second run, should Apple save this write yet answer "busy".
   sent.after = plan.after;
   sent.finish = finish;
-  const tags = await commit(client, ops);
+  const saved = await commit(client, ops);
   const created = stamp(record, "created");
-  return finish(rememberWrite(client, index, noteId, seen, ops, tags, plan, folderId, created));
+  const result = finish(rememberWrite(client, index, noteId, seen, ops, saved, plan, folderId, created));
+  return { ...result, summary: await misread(client, index, noteId, plan.after) || result.summary };
 }
 
 // ---- create -----------------------------------------------------------------
@@ -1294,17 +1314,17 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
   const owner = plan.sizes.size ? await accountOwner(client, index) : undefined;
   const ops = [note, ...plan.ops, ...(owner ? sizeOps(owner, recordName, plan.sizes, new Map()) : [])];
   // Apple can save a batch yet answer "busy" or too late; a note that landed is a success.
-  const tags = await commit(client, ops).catch(async (e) => {
+  const saved = await commit(client, ops).catch(async (e) => {
     const [landed] = await client.lookup([recordName]);
     if (!landed) throw e;
-    return new Map([[recordName, landed.recordChangeTag ?? ""]]);
+    return new Map([[recordName, landed]]);
   });
   handOut(client.accountId, recordName, plan.after);
   kept.put(client.accountId, wholeKey(recordName), plan.after, DAY);
   keepVersion(client.accountId, recordName, plan.after, "created here");
   rememberSources(client.accountId, recordName, plan.sources);
-  const title = rememberWrite(client, index, recordName, undefined, ops, tags, plan, input.folderId, now);
-  return { id: recordName, changed: true, summary: `Created in ${folderPath(index, input.folderId)}.${/^#{4,}\s/m.test(input.markdown) ? " Headings past ### stored as ###." : ""}${plan.warnings.map((w) => ` ${w}`).join("")}${differing(plan.after, markdown, plan.sources)}`, title, pictures: plan.pictures, drew: plan.drew, unlinked: [...ctx.unlinked] };
+  const title = rememberWrite(client, index, recordName, undefined, ops, saved, plan, input.folderId, now);
+  return { id: recordName, changed: true, summary: await misread(client, index, recordName, plan.after) || `Created in ${folderPath(index, input.folderId)}.${/^#{4,}\s/m.test(input.markdown) ? " Headings past ### stored as ###." : ""}${plan.warnings.map((w) => ` ${w}`).join("")}${differing(plan.after, markdown, plan.sources)}`, title, pictures: plan.pictures, drew: plan.drew, unlinked: [...ctx.unlinked] };
 }
 
 // ---- folder -----------------------------------------------------------------

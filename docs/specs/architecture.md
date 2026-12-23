@@ -46,6 +46,7 @@ One path for every change. Create edits an empty note.
 3. Merge base, target and the note now. A table counts as one block, or merges by rows when both changed it.
 4. Parse the merged note whole. Unchanged blocks keep what Apple stored.
 5. Verify the round trip, record the intent, commit one atomic batch, update the index.
+6. Read the note back from Apple's answer to the save. A difference from what was meant goes to the AI to fix, and to the host as a fault.
 ## Search
 - The index follows Apple's change feed: folders for all, text for shared ones.
 - Each search syncs first, up to 0.9 s.
