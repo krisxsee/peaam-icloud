@@ -258,6 +258,7 @@ function buildServer(account: string | null): McpServer {
       `Search, read, write, draw, move and delete in the user's Apple Notes through iCloud${shared ? `, limited to the shared folders: ${shared}.\nThe user changes sharing, reconnects Apple or signs out at ${BASE_URL}/settings.` : ` once they share folders at ${MANAGE}; none are shared yet.`}`,
       `The notes hold what the user knows about their own life, family and work, in any language.`,
       `The user might edit these notes in Apple Notes between messages: read a note again before answering about it.`,
+      `A device shows a change once Notes syncs: in seconds while it is open in front, in minutes behind other apps. When the user still sees old or mixed text, ask them to bring Notes to the front, then read and fix the same note. Never make a second copy to get around it.`,
       `Delete only what the user asks: merge and split keep the originals.`,
       ...(addon?.report ? [`When Peaam keeps failing or the user is unhappy with it, offer to send a report with report_problem, and send it only after they say yes.`] : []),
     ].join("\n\n"),

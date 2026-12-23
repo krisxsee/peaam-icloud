@@ -41,7 +41,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - `attachments` with ids returns those files alone. With one id, `cursor` is the page to go on from. `false` leaves files out.
 - `svg` returns drawings as code.
 - `history: true` lists the note's versions, with time and change. `history` with a time returns that version whole.
-- When a device changes a note within a minute after the AI's last write, the read lists those lines and the time that undoes them.
+- When a device changed a note since the AI's last write, the read lists those lines, so the AI keeps them and parts texts that ran together.
 - A long note comes in parts of about 40,000 characters, each with the cursor for the next.
 - Several notes share one part, each file counting as 6,000 characters. Notes that don't fit whole with their files are named to read next.
 - A folder lists its notes, 100 per page, newest made first, so none is skipped while notes change. A note of files alone opens with the words Apple read in them.

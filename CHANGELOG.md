@@ -4,7 +4,7 @@
 - One-click buttons add Peaam to Grok Build, VS Code and LM Studio.
 ### Changed
 - AI reads a note again before answering about it, so it sees what you changed in Apple Notes.
-- AI sees lines a device changed right after its edit or undo, and can bring its version back in the same note.
+- AI sees every line you changed on your devices since its last edit, and fixes mixed-up text in the same note.
 - Before sending a report, AI says exactly what goes in it.
 ### Fixed
 - AI reads a note's drawings, pictures, scans and PDFs together with its text, and long PDFs to the last page.

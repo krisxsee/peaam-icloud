@@ -43,7 +43,7 @@ type AttachmentInfo = { id: string; name: string; type: string; url: string; siz
 type ReadNote = {
   id: string; title: string; folderId: string; folder: string; modified: number; created: number; markdown: string;
   editable: boolean; reason?: string; attachments: AttachmentInfo[]; files: Map<string, CloudKitRecord>;
-  /** Lines a device changed right after this service's last write. */
+  /** Lines devices changed since this service's last write. */
   merged?: string;
 };
 /** A drawing just written, as a PNG. */
@@ -322,7 +322,7 @@ const handOut = (accountId: string, noteId: string, markdown: string) => kept.pu
 // A note's versions, each the whole note under its time to the second: after every edit, and before one when the note had changed elsewhere.
 type Version = { note: string; made: string };
 const OUTSIDE = "changed outside this service";
-const VERSION_DAYS = 7, SECOND = 1000, MINUTE = 60_000, HOUR = 3_600_000;
+const VERSION_DAYS = 7, SECOND = 1000, HOUR = 3_600_000;
 const versionKey = (noteId: string) => `version:${noteId}:`;
 const versionTimes = (accountId: string, noteId: string) => kept.keys(accountId, versionKey(noteId)).map((k) => Number(k.slice(versionKey(noteId).length)));
 const versionAt = (accountId: string, noteId: string, at: number) => kept.get<Version>(accountId, versionKey(noteId) + at);
@@ -347,12 +347,13 @@ export function noteShown(accountId: string, note: ReadNote, start: number, end:
   if (Math.max(from, end) >= note.markdown.length) kept.put(accountId, wholeKey(note.id), note.markdown, DAY);
   else kept.put(accountId, partKey(note.id), { of, to: Math.max(from, end) }, DAY);
 }
-// A device that saves within a minute of this service's write had edits it had not sent yet, and they merged in.
-function mergedAfter(accountId: string, noteId: string, markdown: string, modified: number): string {
+// What devices changed since this service's last write. A device types on an old copy until it syncs, which takes minutes
+// with Notes in the background, and Apple then joins both texts into one line.
+function changedSince(accountId: string, noteId: string, markdown: string): string {
   const at = versionTimes(accountId, noteId).at(-1), last = at && versionAt(accountId, noteId, at), now = toMarkdown(markdown);
-  if (!at || !last || last.made === OUTSIDE || last.note === now || modified - at > MINUTE) return "";
+  if (!at || !last || last.made === OUTSIDE || last.note === now) return "";
   const lines = [...solid(linesLost(now, last.note)).map((l) => `+ ${brief(l)}`), ...solid(linesLost(last.note, now)).map((l) => `- ${brief(l)}`)];
-  return `A device changed these lines right after your write at ${isoTime(at)}:\n${lines.join("\n")}\nIf the user didn't mean them, edit with restore "${isoTime(at)}".`;
+  return lines.length ? `${listed(`The user changed these lines since your write at ${isoTime(at)}, and they stay:`, lines).trim()}\nIf two texts ran together in a line, fix that line here with edit.` : "";
 }
 /** A version's time as the agent reads and passes it. */
 export const isoTime = (at: number) => new Date(at).toISOString().replace(".000", "");
@@ -406,7 +407,7 @@ export async function readNote(client: AppleClient, index: AccountIndex, noteId:
   const { record, folderId, related } = await visibleNote(client, index, noteId, allowed);
   const d = await decode(client, index, record, related, drawn);
   handOut(client.accountId, record.recordName, d.markdown);
-  const merged = mergedAfter(client.accountId, record.recordName, d.markdown, stamp(record, "modified"));
+  const merged = changedSince(client.accountId, record.recordName, d.markdown);
   return {
     ...(merged ? { merged } : {}),
     id: record.recordName,
