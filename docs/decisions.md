@@ -12,7 +12,7 @@ The choice, then why.
 - Files open on separate servers that start and stop with demand: opening files takes the most memory, and a malicious file can't reach accounts.
 - Sign-in pauses for 15 minutes after three wrong passwords, and for 24 hours after three more: a user has room for typos, and an attacker gets few guesses.
 - AI calls and changed notes are limited per account, never per address: a looping agent can't flood Apple or rewrite thousands of notes, and AI apps share servers, so an address limit would lock out everyone behind them.
-- 80 notes at once, then 10 a minute: Apple blocked an account for 17 minutes after 186 changes in 10, and this stays at 180.
+- 80 notes at once, then 10 a minute: in a stress test, Apple throttled requests for 17 minutes after 186 changes, and this stays under that.
 - Each account has its own key, opened by what the user holds: a stolen disk opens nothing.
 - A new Apple password starts the account fresh: the old key can't be opened.
 - In development, signing in at localhost lets the test bridge in: tests need no consent. A server with its own `DATA_KEY` has no such way in.
@@ -20,7 +20,7 @@ The choice, then why.
 - Markdown in and out: every model knows it.
 - Write only what changed: markdown can't hold everything a note has, so saving the whole note would lose the rest.
 - When the user and the AI change one note, both changes are merged, and the user's wins on the same line: refusing would make the AI read and send again.
-- A whole rewrite starts from the note as last shown whole, and wins over another chat's change: text sent back restores the note.
+- A full rewrite replaces the whole note, so a line another chat just added can disappear. Undo restores it.
 - Merge first, then parse the whole note: parsed in pieces, tables turn into text.
 - Each markdown line is read alone: in standard markdown, one line can change how the next one looks.
 - Files are matched by id: matched by the text around them, a file could land beside the wrong copy of that text.
