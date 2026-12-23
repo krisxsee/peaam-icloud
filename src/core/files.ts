@@ -3,7 +3,7 @@ import { ICLOUD } from "../apple/session";
 import { extOf, isImage, isPlainText, mimeOf } from "../apple/codec/uti";
 import { OVERLAP, previewImages } from "./preview";
 
-// Opens files for the model. Nothing here touches accounts or the database.
+// Opens files for the model. Nothing here touches accounts or the database, so src/files.ts runs it on servers of its own.
 
 export type Block = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 /** A file to open: `at` says which of its note's files it is, `own` whether the link holds the file itself or Apple's picture of it.
@@ -14,6 +14,8 @@ export type FileJob = { url?: string; id: string; name: string; type: string; ow
 export const PICTURE = 6_000;
 // A document page with fewer characters than this is mostly picture, and reads as one.
 const WORDS = 200;
+// Where files open when not here: the address of a server running src/files.ts.
+const FILES_URL = process.env.FILES_URL;
 
 const text = (t: string): Block => ({ type: "text", text: `\n\n${t}` });
 
@@ -44,6 +46,14 @@ export async function openFile(job: FileJob, signal: AbortSignal): Promise<Block
   const late = [text(`${named(job.name)}: This file did not load. Read the note with this id alone in attachments to load it.`)];
   const { url } = job;
   if (!url) return [text(`${named(job.name)}: No downloadable file behind this attachment.`)];
+  if (FILES_URL) {
+    try {
+      const res = await fetch(FILES_URL, { method: "POST", body: JSON.stringify(job), signal });
+      if (res.ok) return await res.json() as Block[];
+      console.error(`[files] ${res.status}`);
+    } catch (e) { console.error("[files]", e instanceof Error ? e.name : e); }
+    return late;
+  }
   return holding(async () => {
     const bytes = await download(url, signal);
     if (!bytes) return late;

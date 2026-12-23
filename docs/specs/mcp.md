@@ -37,7 +37,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - `section` with a heading returns that part alone, under its parent headings.
 - The note's files follow its text, each with its number, name and id: drawings, pictures, scanned pages and pages of few words as pictures, PDFs, Word, Excel, PowerPoint, EPUB and text files as text. A part or section brings its own files.
 - One read brings every file. The more there are, the smaller the photos; drawings keep full quality. Documents share about 40,000 characters, each from its first page, and name the page to read on from.
-- A read waits up to 45 seconds for files, 8 at a time across the server. A file that comes later is named, and the note still arrives.
+- A read waits up to 45 seconds for files, 8 at a time on each server that opens them. A file that comes later is named, and the note still arrives.
 - `attachments` with ids returns those files alone. With one id, `cursor` is the page to go on from. `false` leaves files out.
 - `svg` returns drawings as code.
 - `history: true` lists the note's versions, with time and change. `history` with a time returns that version whole.

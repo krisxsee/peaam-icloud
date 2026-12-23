@@ -9,6 +9,7 @@ primary_region = "sjc"
   PORT = "3000"
   DATA_DIR = "/data"
   NODE_ENV = "production"
+  FILES_URL = "http://peaam-files.flycast"
 
 [[mounts]]
   source = "data"

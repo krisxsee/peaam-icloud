@@ -9,6 +9,8 @@ The choice, then why.
 - Ask Apple what changed before reading a note again: one small answer stands in for the whole note.
 ## Service
 - Deploys only from GitHub: the open code is the running code.
+- Only file opening scales out: it takes most memory and processor time and needs no database.
+- File servers are an app of their own: a hostile file finds no keys and no accounts there.
 - Wrong passwords pause sign-in, briefly, then for a day: guessing stays slow, a typo costs little.
 - Calls and changed notes are limited per account: a looping agent can't flood Apple or rewrite thousands of notes.
 - 80 notes at once, then 10 a minute: Apple blocked an account for 17 minutes after 186 changes in 10, and this stays at 180.

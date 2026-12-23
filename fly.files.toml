@@ -1,0 +1,29 @@
+# Servers that open files for the main one. Fly starts one when the running ones are busy and stops it when they are not.
+# An app of its own: it holds none of the main server's keys, and only a private address reaches it.
+app = "peaam-files"
+primary_region = "sjc"
+
+[env]
+  PORT = "3000"
+
+[processes]
+  files = "bun src/files.ts"
+
+[http_service]
+  processes = ["files"]
+  internal_port = 3000
+  force_https = false
+  # Stop, not suspend, which would write memory with users' files to disk.
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  # One heavy note's files fill a server; more start the next.
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 8
+    hard_limit = 16
+
+[[vm]]
+  size = "performance-1x"
+  memory = "2gb"

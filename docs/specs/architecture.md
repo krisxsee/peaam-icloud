@@ -1,5 +1,5 @@
 # Architecture
-One Bun process, one SQLite file. Apple is the source of truth.
+One Bun process, one SQLite file. Apple is the source of truth. Opening files can move to servers of its own.
 ## Stack
 Bun, Hono, `bun:sqlite`, MCP SDK, remark, node-diff3, sharp, heic-convert, MuPDF.
 ## Parts
@@ -38,6 +38,7 @@ An account and all of this lives until sign out or 30 idle days.
 The note decodes into markdown, and each line maps to its place in the note.
 - A note read before comes from memory once the change feed says nothing in it changed, files included.
 - A first read asks for the note and its files together, by the ids the index keeps.
+- With `FILES_URL` set, files open on servers running `src/files.ts`, sent only Apple's short-lived link. Fly starts and stops them with demand, per `fly.files.toml`. Without it they open here.
 ## Write
 One path for every change. Create edits an empty note.
 1. Base: the note as last handed out for whole markdown, the note now for edits, else the newest copy that holds the old text.
@@ -67,7 +68,7 @@ One path for every change. Create edits an empty note.
 - Apple busy: resend up to three times, after the wait it names.
 - Writes to one account go to Apple one request at a time, waiting ones together. When Apple refuses a joined request, each goes alone.
 - The note changed meanwhile: refetch once, then refuse.
-- A file doesn't load: the read names it, and the note still arrives.
+- A file doesn't load or its server fails: the read names it, and the note still arrives.
 - Round-trip check fails: the write stops and nothing changes.
 ## Codec
 Vendored from icloud-md `a5160cc` (MIT), plus highlights, inline code, dashed lists, native links and hashtags. The byte round-trip checks stay.
