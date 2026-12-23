@@ -1,4 +1,5 @@
-import { AppleClient, CloudKitError, ReconnectError, type ReconnectReason } from "../apple/client";
+import { alert, calling } from "../alert";
+import { AppleClient, CloudKitError, failed, ReconnectError, type ReconnectReason } from "../apple/client";
 import type { CloudKitRecord } from "../apple/codec/cloudkit";
 import { isGone } from "../apple/codec/decodeNoteRecord";
 import { TRASH_FOLDER_RECORD_NAME } from "../apple/codec/encodeNoteRecord";
@@ -8,7 +9,7 @@ import { gridFromTableDocument, parseTableDocument, showCellEmbeds, tableEmbedId
 import { kindOf, TABLE_UTI } from "../apple/codec/uti";
 import { folderOrder } from "../apple/codec/folderOrder";
 import { accounts, db, grants, kept, noteIndex, type Grant } from "../store";
-import { lock, lockIdle } from "../crypto";
+import { lock, lockIdle, supportCode } from "../crypto";
 import { EditRefused } from "./edit";
 
 export const DEFAULT_FOLDER = "DefaultFolder-CloudKit";
@@ -121,11 +122,17 @@ const searchable = (text: string, embeds: Embed[]) => ({
 // A note's title as the user sees it: its whole first line without embeds. Apple stores it cut to 76 characters.
 export const titleOf = (text: string): string => text.split("\n", 1)[0]!.replaceAll(OBJECT_REPLACEMENT_CHARACTER, "").trim();
 
+// A stored format this service can't read, which may mean Apple changed it.
+function unreadable(what: string, name: string, e: any) {
+  console.warn("[index] unreadable", what, name, e?.name);
+  alert("unreadable note", new Error(what));
+}
+
 // Embedded objects a note holds; their text lives in their own records.
 function embedIds(name: string, field: any): { id: string; uti: string }[] {
   if (typeof field?.value !== "string") return [];
   try { return (decodeNoteEmbedSlots(decodeNoteString(Buffer.from(field.value, "base64"))) ?? []).flatMap((s) => (s.kind === "attachment" ? [{ id: s.ref.attachmentIdentifier, uti: s.ref.typeUti }] : [])); }
-  catch (e: any) { console.warn("[index] unreadable", "embeds", name, e?.name); return []; }
+  catch (e: any) { unreadable("embeds", name, e); return []; }
 }
 
 // What search sees of an embed: table cells one row per line with tags and links, a hashtag, or a file's name or link's title, then text Apple read in it.
@@ -135,7 +142,7 @@ export function embedText(uti: string, record: CloudKitRecord | null | undefined
   if (uti === TABLE_UTI) {
     const data = f.MergeableDataEncrypted?.value;
     try { return typeof data === "string" ? showCellEmbeds(gridFromTableDocument(parseTableDocument(Buffer.from(data, "base64"))), cellText).map((row) => row.map((c) => c.text.replaceAll(OBJECT_REPLACEMENT_CHARACTER, " ")).join(" ")).join("\n") : ""; }
-    catch (e: any) { console.warn("[index] unreadable", "table", record.recordName, e?.name); return ""; }
+    catch (e: any) { unreadable("table", record.recordName, e); return ""; }
   }
   return [text(f.TitleEncrypted), text(f.AltTextEncrypted), text(f.URLStringEncrypted), text(f.SummaryEncrypted), text(f.HandwritingSummaryEncrypted)].filter(Boolean).join("\n");
 }
@@ -146,7 +153,7 @@ function noteText(name: string, field: any): string {
   try {
     return decodeNoteString(Buffer.from(field.value, "base64")).string;
   } catch (e: any) {
-    console.warn("[index] unreadable", "body", name, e?.name);
+    unreadable("body", name, e);
     return "";
   }
 }
@@ -241,7 +248,7 @@ export const textPending = (index: AccountIndex, scope: Set<string>) => [...inde
 // Fetches missing or stale text of granted notes and drops text of notes no longer granted. One pass at a time per account.
 function hydrate(client: AppleClient, index: AccountIndex): Promise<void> {
   if (index.hydrating) return index.hydrating;
-  const run = (async () => {
+  const run = calling.run(supportCode(client.accountId), async () => {
     const allowed = allowedFromGrants(grants.list(client.accountId), index);
     const purge: NoteMeta[] = [];
     const want: string[] = [];
@@ -279,7 +286,7 @@ function hydrate(client: AppleClient, index: AccountIndex): Promise<void> {
       }
     })();
     if (maps) rememberMaps(client.accountId, maps);
-  })();
+  });
   index.hydrating = run;
   run.catch(() => {}).finally(() => { if (index.hydrating === run) index.hydrating = null; });
   return run;
@@ -288,7 +295,7 @@ function hydrate(client: AppleClient, index: AccountIndex): Promise<void> {
 // Grants changed: newly granted folders fill in, revoked ones lose their text. Never waits.
 export function regrant(client: AppleClient) {
   const index = loadIndex(client.accountId);
-  if (index.ready) hydrate(client, index).catch((e) => console.error("[index] hydrate:", e instanceof Error ? e.message : e));
+  if (index.ready) hydrate(client, index).catch((e) => failed(client.accountId, "note texts", e));
 }
 
 /** The replica maps last seen on the account's notes and attachments. */
@@ -403,7 +410,7 @@ export function loadIndex(accountId: string): AccountIndex {
 
 function sync(client: AppleClient, index: AccountIndex): Promise<void> {
   if (index.inflight) return index.inflight;
-  const run = (async () => {
+  const run = calling.run(supportCode(client.accountId), async () => {
     try {
       // Keys are asked for only when needed: a closed private database answers 403, and the client then fetches them or asks for a reconnect.
       await walk(client, index, !index.ready && !index.syncToken);
@@ -425,8 +432,8 @@ function sync(client: AppleClient, index: AccountIndex): Promise<void> {
     index.blocked = null;
     changed(client.accountId);
     // Text follows the structure in the background: only search and a folder skim wait for it.
-    hydrate(client, index).catch((e) => console.error("[index] hydrate:", e instanceof Error ? e.message : e));
-  })();
+    hydrate(client, index).catch((e) => failed(client.accountId, "note texts", e));
+  });
   index.inflight = run;
   // Callers handle the rejection; this chain only clears the slot.
   run.catch(() => {}).finally(() => {
@@ -438,7 +445,7 @@ function sync(client: AppleClient, index: AccountIndex): Promise<void> {
 // Starts or resumes the build without waiting. One walk per account; a failed one waits before the next attempt.
 function buildInBackground(client: AppleClient, index: AccountIndex) {
   if (index.ready || index.inflight || Date.now() < index.retryAt) return;
-  sync(client, index).catch((e) => console.error(`[index] build failed for ${client.accountId}:`, e instanceof Error ? e.message : e));
+  sync(client, index).catch((e) => failed(client.accountId, "first sync", e));
 }
 
 // The index, partial while building. Once built, it syncs changes first, waiting at most `SYNC_WAIT_MS`. `text` also
@@ -454,7 +461,7 @@ export async function refreshIndex(client: AppleClient, text = false): Promise<A
   const wait = (p: Promise<void> | null) => p && Promise.race([p.catch(() => {}), Bun.sleep(Math.max(0, until - Date.now()))]);
   if (Date.now() - index.syncedAt >= FRESH_MS && Date.now() >= index.retryAt) {
     const run = sync(client, index);
-    run.catch((e) => console.error("[index] delta sync:", e instanceof Error ? e.message : e));
+    run.catch((e) => failed(client.accountId, "sync", e));
     await wait(run);
   }
   if (text && textPending(index, allowedFromGrants(grants.list(client.accountId), index))) await wait(index.hydrating);

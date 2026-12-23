@@ -4,6 +4,7 @@ import { BASE_URL, DATA_DIR } from "./config";
 import { lockKey, lookupHash, openKey } from "./crypto";
 import type { Account } from "./store";
 import { page } from "./web/pages";
+import { hearAlerts } from "./alert";
 
 /** What a host adds to its own copy: a module outside this repo, at `addon.js` beside the database. */
 export type Addon = {
@@ -36,15 +37,6 @@ export const addon: Addon | null = existsSync(path)
   ? (await import(path)).default({ dir: DATA_DIR, origin: BASE_URL, page, lookupHash, lockKey, openKey } satisfies Host)
   : null;
 
-/** Removes quoted text and addresses, which can hold a note's words or a user's email. */
-export const scrub = (s: string) => s.replace(/"[^"]*"|'[^']*'|\u201c[^\u201d]*\u201d/g, '"…"').replace(/[^\s@"']+@[^\s@"']+/g, "[email]");
-
-/** Tells the host about a fault, scrubbed. Never throws. */
-export function alert(where: string, e: unknown, code?: string) {
-  if (!addon?.alert) return;
-  const err = e instanceof Error ? e : new Error(String(e));
-  const stack = (err.stack ?? "").split("\n").map((l) => l.trim()).filter((l) => l.startsWith("at ")).slice(0, 4).map(scrub).join("\n");
-  try { addon.alert({ where, message: scrub(`${err.name}: ${err.message}`).slice(0, 200), stack, code }); } catch {}
-}
-
 export const addonUser = (a: Account): AddonUser => ({ id: a.id, key: a.apple_key, email: a.apple_id });
+
+if (addon?.alert) hearAlerts((fault) => addon.alert!(fault));

@@ -1,5 +1,6 @@
 import { ICLOUD, absorbCookies, cookieHeader, type Jar } from "./session";
 import { BASE_URL } from "../config";
+import { alert, calling } from "../alert";
 import { supportCode } from "../crypto";
 import { accounts, webVersion, type Account, type AppleState } from "../store";
 import { NOTES_ZONE, type CloudKitRecord, type RecordDelete, type RecordUpdate } from "./codec/cloudkit";
@@ -17,6 +18,7 @@ export async function refreshWebVersion(): Promise<void> {
   const [home, notes] = await Promise.all([page("https://www.icloud.com/"), page("https://www.icloud.com/applications/notes3/current/en-us/index.html")]).catch(() => ["", ""]);
   const build = home.match(/data-cw-private-build-number="([^"]+)"/)?.[1];
   const ck = notes.match(/\]="(\d{4}[A-Za-z]\w*)"\}.{0,160}?\]="(\d+\.\d+\.\d+)"/s);
+  if (home && notes && (!build || !ck)) alert("icloud version", new Error("Its page no longer shows the numbers"));
   if (!build || !ck) return console.error("[apple] iCloud's version numbers not found; keeping", web);
   web = { build, ckjsBuild: ck[1]!, ckjs: ck[2]! };
   webVersion.put(web);
@@ -58,6 +60,16 @@ export class CloudKitError extends Error {
   constructor(public status: number, public code: string | undefined, message: string) {
     super(message);
   }
+}
+
+/** Apple too busy to answer, after the client's own retries. */
+export const busyAnswer = (e: unknown): e is CloudKitError => e instanceof CloudKitError && (e.status >= 500 || e.code === "TRY_AGAIN_LATER");
+
+/** Logs work that failed with no one waiting for it, and alerts the host unless it passes by itself: Apple busy or slow, or the user signed out there. */
+export function failed(accountId: string, where: string, e: unknown) {
+  console.error(`[${where}]`, e instanceof Error ? e.message : e);
+  if (e instanceof ReconnectError || busyAnswer(e) || (e instanceof Error && /^(Timeout|Abort)Error$/.test(e.name))) return;
+  calling.run(supportCode(accountId), () => alert(where, e instanceof CloudKitError ? new Error(String(e.code ?? e.status)) : e));
 }
 
 // CloudKit's own hierarchy link, set on every record as Apple's client does: note under folder, attachment under note.

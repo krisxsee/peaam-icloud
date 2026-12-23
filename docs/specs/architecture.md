@@ -68,7 +68,7 @@ One path for every change. Create edits an empty note.
 - Apple busy: resend up to three times, after the wait it names.
 - Writes to one account go to Apple one request at a time, waiting ones together. When Apple refuses a joined request, each goes alone.
 - The note changed meanwhile: refetch once, then refuse.
-- A file doesn't load or its server fails: the read names it, and the note still arrives.
+- A file doesn't load or its server fails: the read names it, and the note still arrives. A failed server also reaches the host as a fault.
 - Round-trip check fails: the write stops and nothing changes.
 ## Codec
 Vendored from icloud-md `a5160cc` (MIT), plus highlights, inline code, dashed lists, native links and hashtags. The byte round-trip checks stay.

@@ -10,7 +10,8 @@ import { accounts, calls, kept, oauth, signinFails } from "./store";
 import { sameOrigin, webRoutes } from "./web/routes";
 import { refreshWebVersion } from "./apple/client";
 import { forgetAccount, unloadIdle } from "./core/index";
-import { addon, alert } from "./addon";
+import { addon } from "./addon";
+import { alert } from "./alert";
 
 const app = new Hono();
 

@@ -8,6 +8,13 @@ import { accountLogin, AppleClient, ReconnectError } from "./client";
 import { dropIndex, resumeIndex } from "../core/index";
 import { WEB_COOKIE, WEB_COOKIE_OPTIONS } from "../config";
 import { addon, addonUser } from "../addon";
+import { alert } from "../alert";
+
+// Apple turned a sign-in step down for a reason other than a wrong password or code.
+function refused(step: string, why: unknown) {
+  console.error(`[signin] ${step}: ${why}`);
+  alert("sign-in", new Error(`${step}: ${why}`));
+}
 
 const APPLE_AUTH = "https://idmsa.apple.com/appleauth/auth";
 const WIDGET_KEY = "d39ba9916b7251055b22c7f910e2ea796ee65e98b2ddecea8f5dde8d9d1a815d";
@@ -158,7 +165,7 @@ authRoutes.post("/signin-init", async (c) => {
   });
   const json: any = await res.json().catch(() => null);
   if (!res.ok) {
-    console.error(`[signin] Apple refused the start: ${res.status} ${json?.serviceErrors?.[0]?.code ?? ""}`);
+    refused("start", `${res.status} ${json?.serviceErrors?.[0]?.code ?? ""}`);
     return c.json({ ok: false, error: json?.serviceErrors?.[0]?.message ?? `Apple refused the sign-in (${res.status}). Wait a minute and try again.` });
   }
   return c.json({ ok: true, body: json });
@@ -171,6 +178,7 @@ authRoutes.post("/signin-complete", async (c) => {
   });
   // An Apple outage (5xx) never counts as a wrong guess.
   if (res.status >= 400 && res.status < 500 && res.status !== 409) noteFail(failKeys(c, s.accountName));
+  if (![200, 401, 403, 409].includes(res.status)) refused("password", res.status);
   return c.json({
     ok: res.status === 200,
     needsMfa: res.status === 409,
@@ -198,10 +206,10 @@ authRoutes.post("/discover-2fa", async (c) => {
         phoneLabel = phone.numberWithDialCode ?? phone.obfuscatedNumber ?? "";
       }
     } catch (e) {
-      console.error("[2fa] boot_args parse failed:", e);
+      refused("code page", e instanceof Error ? e.name : e);
     }
   } else if (html.length > 0) {
-    console.error("[2fa] no boot_args in response, cannot determine 2FA method");
+    refused("code page", "it no longer says how the code comes");
   }
 
   return c.json({ ok: true, route: s.mfaRoute, phoneLabel });
@@ -226,6 +234,7 @@ authRoutes.post("/verify-code", async (c) => {
   });
   if (!res.ok) {
     if (res.status < 500) noteFail(failKeys(c, s.accountName));
+    if (res.status !== 400 && res.status !== 401) refused("code", res.status);
     return c.json({ ok: false, error: res.status === 400 || res.status === 401 ? "That code is incorrect or expired. Enter the newest code Apple sent." : `Apple could not check the code (${res.status}). Try again.` });
   }
 
@@ -242,6 +251,7 @@ authRoutes.post("/account-login", async (c) => {
   const res = await accountLogin(s.jar, clientId, s.headers["X-Apple-Session-Token"] ?? "", s.trustToken);
   const data: any = await res.json().catch(() => null);
   if (!res.ok || !data?.dsInfo?.dsid || data.hsaChallengeRequired) {
+    refused("iCloud", res.status);
     return c.json({ ok: false, error: "iCloud login failed." });
   }
   absorbCookies(s.jar, res);

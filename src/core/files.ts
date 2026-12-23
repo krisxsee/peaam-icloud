@@ -14,8 +14,6 @@ export type FileJob = { url?: string; id: string; name: string; type: string; ow
 export const PICTURE = 6_000;
 // A document page with fewer characters than this is mostly picture, and reads as one.
 const WORDS = 200;
-// Where files open when not here: the address of a server running src/files.ts.
-const FILES_URL = process.env.FILES_URL;
 
 const text = (t: string): Block => ({ type: "text", text: `\n\n${t}` });
 
@@ -40,27 +38,20 @@ export async function download(url: string, signal = AbortSignal.timeout(30_000)
   } catch (e) { console.warn("[apple] download", e instanceof Error ? e.name : e); }
 }
 
+const named = (job: FileJob, name = job.name) => `${job.at}: ${name} (attachment:${job.id})`;
+export const notLoaded = (job: FileJob) => [text(`${named(job)}: This file did not load. Read the note with this id alone in attachments to load it.`)];
+
 /** A file as the model takes it. One that fails or is late says so, and the others still return. */
 export async function openFile(job: FileJob, signal: AbortSignal): Promise<Block[]> {
-  const named = (name: string) => `${job.at}: ${name} (attachment:${job.id})`;
-  const late = [text(`${named(job.name)}: This file did not load. Read the note with this id alone in attachments to load it.`)];
   const { url } = job;
-  if (!url) return [text(`${named(job.name)}: No downloadable file behind this attachment.`)];
-  if (FILES_URL) {
-    try {
-      const res = await fetch(FILES_URL, { method: "POST", body: JSON.stringify(job), signal });
-      if (res.ok) return await res.json() as Block[];
-      console.error(`[files] ${res.status}`);
-    } catch (e) { console.error("[files]", e instanceof Error ? e.name : e); }
-    return late;
-  }
+  if (!url) return [text(`${named(job)}: No downloadable file behind this attachment.`)];
   return holding(async () => {
     const bytes = await download(url, signal);
-    if (!bytes) return late;
-    if (job.own) return opening(() => content(bytes, job.type, named(job.name), job));
+    if (!bytes) return notLoaded(job);
+    if (job.own) return opening(() => content(bytes, job.type, named(job), job));
     // Apple's picture of a drawing or marked PDF says in its first bytes what it is.
     const type = bytes[0] === 0x25 && bytes[1] === 0x50 ? "com.adobe.pdf" : bytes[0] === 0x89 && bytes[1] === 0x50 ? "public.png" : "public.jpeg";
-    return opening(() => content(bytes, type, named(`${job.name.replace(/\.[^.]*$/, "")}.${extOf(type)}`), job));
+    return opening(() => content(bytes, type, named(job, `${job.name.replace(/\.[^.]*$/, "")}.${extOf(type)}`), job));
   });
 }
 

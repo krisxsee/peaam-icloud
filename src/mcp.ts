@@ -1,9 +1,8 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { AppleClient, CloudKitError, ReconnectError, reasonText } from "./apple/client";
+import { AppleClient, busyAnswer, CloudKitError, ReconnectError, reasonText } from "./apple/client";
 import { BASE_URL } from "./config";
 import { supportCode } from "./crypto";
 import { SECURITY, signInAgain } from "./oauth";
@@ -17,7 +16,8 @@ import { PICTURE } from "./core/files";
 import { previewImages } from "./core/preview";
 import { allowedFolders, defaultFolder, folderTree, type FolderNode } from "./core/scope";
 import { accounts, calls, kept } from "./store";
-import { addon, addonUser, alert, scrub } from "./addon";
+import { addon, addonUser } from "./addon";
+import { alert, calling, scrub } from "./alert";
 import { version } from "../package.json";
 
 // One reference or a list: models send both.
@@ -77,8 +77,6 @@ function fail(message: string) {
   return { content: [{ type: "text" as const, text: message }], isError: true };
 }
 
-// The support code of the call running now, so a fault carries it.
-const calling = new AsyncLocalStorage<string>();
 // When the host files reports, a fault ends by pointing the AI to report_problem.
 const REPORT = addon?.report ? " If it keeps happening, offer the user to send a report with report_problem." : "";
 
@@ -88,15 +86,17 @@ function describeError(e: unknown): string {
   if (e instanceof Conflict || e instanceof NotFound || e instanceof EditRefused) return e.message;
   if (e instanceof Fault) {
     console.error("[fault]", e.message, e.stack);
-    alert("fault", e, calling.getStore());
+    alert("fault", e);
     return `Nothing was changed: a safety check in the service stopped this write. The fault is the service's, not the input's, and it is logged.${REPORT}`;
   }
   // The client already retried through Apple's short busy spells.
-  if (e instanceof CloudKitError && (e.status >= 500 || e.code === "TRY_AGAIN_LATER")) return `Apple is busy right now (${e.code ?? e.status}). Nothing was changed. Try the same call again in a moment.`;
+  if (busyAnswer(e)) return `Apple is busy right now (${e.code ?? e.status}). Nothing was changed. Try the same call again in a moment.`;
+  // Refusals may mean Apple changed something. Only the code goes out: the reason can name a record.
+  if (e instanceof CloudKitError) alert("apple refused", new Error(String(e.code ?? e.status)));
   if (e instanceof CloudKitError) return `Apple refused this (${e.code ?? e.status}: ${e.message}). Nothing was changed, and the same call fails the same way. If it keeps happening, ask the user to check ${BASE_URL}/settings.`;
   if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) return "Apple did not answer in time. Try the same call again.";
   console.error("[tool]", e);
-  alert("tool", e, calling.getStore());
+  alert("tool", e);
   return `Something went wrong on the service, and nothing was changed. Try the same call again.${REPORT}`;
 }
 
@@ -269,7 +269,7 @@ function buildServer(account: string | null): McpServer {
     if (!account) return signInAgain();
     const t0 = performance.now();
     const refusal = accessRefusal(accountId) ?? callRefusal(accountId);
-    const result = refusal ? fail(refusal) : await calling.run(code, () => Promise.resolve().then(() => handler(...a))).catch((e) => { console.error(`[call] ${code} ${name} ${Math.round(performance.now() - t0)}ms crashed ${e instanceof Error ? e.message.slice(0, 120) : e}`); alert(`call ${name}`, e, code); throw e; });
+    const result = refusal ? fail(refusal) : await calling.run(code, () => Promise.resolve().then(() => handler(...a)).catch((e) => { console.error(`[call] ${code} ${name} ${Math.round(performance.now() - t0)}ms crashed ${e instanceof Error ? e.message.slice(0, 120) : e}`); alert(`call ${name}`, e); throw e; }));
     const input = a[0] ?? {}, reply = String(result.content[0]?.text ?? "");
     if (!refusal) noteOutcome(accountId, result.isError ? `${name} ${JSON.stringify(input)} ${reply}` : null);
     const named = [input.reference, ...(Array.isArray(input.references) ? input.references : []), input.folder].filter((r) => typeof r === "string").map((r: string) => (/^(note|folder|guide):/i.test(r) ? r : "title"));
@@ -717,7 +717,7 @@ function buildServer(account: string | null): McpServer {
       if (sent.length >= REPORTS) return fail(`This account already sent ${REPORTS} reports today. Tell the user it can wait until tomorrow, or they can write at ${BASE_URL}/feedback.html.`);
       const user = accounts.get(accountId);
       if (!user) return fail("Sign in again first.");
-      const said = await addon!.report!(addonUser(user), { kind, summary: scrub(summary), code, calls: [...(recent.get(accountId) ?? [])] }).catch((e) => { alert("report", e, code); return "error" as const; });
+      const said = await addon!.report!(addonUser(user), { kind, summary: scrub(summary), code, calls: [...(recent.get(accountId) ?? [])] }).catch((e) => { alert("report", e); return "error" as const; });
       if (said === "sent") { reports.set(accountId, [...sent, now]); return { content: [{ type: "text" as const, text: `Sent. Tell the user the report is with Peaam's team, with support code ${code}.` }] }; }
       if (said === "busy") return fail("Peaam is getting many reports right now. Tell the user to try again later.");
       return fail(`The report didn't go through. Tell the user they can write at ${BASE_URL}/feedback.html and mention support code ${code}.`);

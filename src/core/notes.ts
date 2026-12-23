@@ -25,7 +25,8 @@ import { allowedFolders, defaultFolder } from "./scope";
 import { findFolder } from "./search";
 import { drawingSvg, newDrawing, redraw, type KeptDrawing } from "./drawing";
 import { readPaper } from "../apple/codec/paperBundle";
-import { type Block, download, type FileJob, openFile } from "./files";
+import { type Block, download, type FileJob, notLoaded, openFile } from "./files";
+import { alert } from "../alert";
 import { drawingPng } from "./preview";
 import { cardMetadataSize, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, linkTargetId, newId, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
 import { fetchAddress } from "./web";
@@ -435,6 +436,20 @@ async function attachmentSource(client: AppleClient, visible: Promise<unknown>, 
   return { name, uti, source: { attachment, ...(media ? { media } : {}) }, unnamed: !attachment.fields.TitleEncrypted };
 }
 
+// Where files open when not here: the address of a server running src/files.ts.
+const FILES_URL = process.env.FILES_URL;
+const openAway = async (job: FileJob, signal: AbortSignal): Promise<Block[]> => {
+  try {
+    const res = await fetch(FILES_URL!, { method: "POST", body: JSON.stringify(job), signal });
+    if (!res.ok) throw new Error(`Answered ${res.status}`);
+    return await res.json() as Block[];
+  } catch (e) {
+    console.error("[files]", e instanceof Error ? e.message : e);
+    alert("file servers", e);
+    return notLoaded(job);
+  }
+};
+
 /** Files of a note just read, by id, as the model takes them, until `signal`. Drawings and annotated PDFs have no Media record; Apple keeps a picture of them on the attachment. */
 export async function readFiles(client: AppleClient, note: ReadNote, ids: string[], signal: AbortSignal, how: (id: string, type: string) => Pick<FileJob, "at" | "side" | "room" | "from">): Promise<Block[][]> {
   const wanted = ids.flatMap((id) => note.attachments.find((a) => a.id === id) ?? []);
@@ -444,7 +459,7 @@ export async function readFiles(client: AppleClient, note: ReadNote, ids: string
   return Promise.all(wanted.map(({ id, name, type }) => {
     const att = fresh.get(id), own = parseAssetField(fresh.get(mediaOf(id))?.fields.Asset);
     const asset = own ?? parseAssetField(att?.fields.FallbackImage) ?? parseAssetField(att?.fields.FallbackPDF);
-    return openFile({ ...how(id, type), id, name, type, url: asset?.downloadURL, own: !!own }, signal);
+    return (FILES_URL ? openAway : openFile)({ ...how(id, type), id, name, type, url: asset?.downloadURL, own: !!own }, signal);
   }));
 }
 
