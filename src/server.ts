@@ -59,6 +59,8 @@ app.all("/mcp", async (c) => {
   const accountId = bearerAccountId(c.req.raw);
   if (!accountId && endsInReply(c.req.raw)) return handleMcp(c.req.raw, null);
   if (!accountId) return unauthorized(c.req.header("Authorization") ? "invalid_token" : undefined);
+  // Every answer comes with its call, so there is no stream to open or session to end.
+  if (c.req.method !== "POST") return c.text("Method Not Allowed", 405, { Allow: "POST" });
   return handleMcp(c.req.raw, accountId);
 });
 

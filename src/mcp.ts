@@ -7,6 +7,7 @@ import { BASE_URL } from "./config";
 import { supportCode } from "./crypto";
 import { SECURITY, signInAgain } from "./oauth";
 import { isReadable, kindOf } from "./apple/codec/uti";
+import { codeScanner } from "./apple/codec/parseNoteMarkdown";
 import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit";
 import { CANVAS } from "./core/drawing";
 import { changed, descendants, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, type AccountIndex } from "./core/index";
@@ -21,8 +22,19 @@ import { alert, calling, scrub } from "./alert";
 import { version } from "../package.json";
 
 // One reference or a list: models send both.
-const manyRefs = z.preprocess((v) => (typeof v === "string" ? [v] : v), z.array(z.string()));
-const refsOf = (reference?: string, references?: string[]) => references ?? (reference ? [reference] : []);
+const manyRefs = z.preprocess((v) => (typeof v === "string" ? json(v, z.array(z.string())) ?? [v] : v), z.array(z.string()));
+const refsOf = (reference?: string, references: string[] = []) => [...new Set([reference, ...references])].filter((r): r is string => !!r?.trim());
+// Text holding JSON the field takes, as some apps send lists and flags.
+const json = (text: string, field: z.ZodTypeAny): unknown => { try { const value = JSON.parse(text); return field.safeParse(value).success ? value : undefined; } catch { return undefined; } };
+/** A tool's inputs as apps send them: null for a field left out, a number or JSON as text. The published schema stays as written. */
+const lenient = (shape: Record<string, z.ZodTypeAny>) => Object.fromEntries(Object.entries(shape).map(([name, field]) => {
+  const taken = z.preprocess((v) => {
+    if (v === null) return undefined;
+    if (field.safeParse(v).success) return v;
+    return typeof v === "string" ? json(v, field) ?? v : typeof v === "number" ? String(v) : v;
+  }, field);
+  return [name, field.description ? taken.describe(field.description) : taken];
+}));
 const PAGE = 25;
 const SKIM_PAGE = 100;
 const MANAGE = `${BASE_URL}/folders`;
@@ -60,15 +72,25 @@ function parseRef(reference: string, index: AccountIndex, allowed: Set<string>):
   throw new NotFound(`No shared note or folder is called "${text}". For a note, search by its words. For a new folder, create with it as the folder makes it.`);
 }
 
-// The section under a heading, with its parent headings, up to the next heading of its level; the whole note when no heading fits.
-function sectionOf(body: string, heading?: string): string {
-  const want = heading?.replace(/^#+/, "").trim().toLowerCase();
+// The section under the heading that fits best, with its parent headings, up to the next heading of its level; none when no heading fits.
+function sectionOf(body: string, heading?: string): string | undefined {
+  const plain = (text: string) => text.toLowerCase().replace(/[*_`~=]/g, "").replace(/\s+/g, " ").trim();
+  const want = plain(heading?.replace(/^\s*#+/, "") ?? "");
   if (!want) return body;
-  const headings = [...body.matchAll(/^(#{1,3}) (.*)$/gm)], at = headings.findIndex((h) => h[2]!.toLowerCase().includes(want));
-  if (at < 0) return body;
+  const headings: { level: number; text: string; line: string; index: number }[] = [], inCode = codeScanner();
+  let index = 0;
+  for (const line of body.split("\n")) {
+    const m = inCode(line) ? null : /^(#{1,3}) (.*)$/.exec(line);
+    if (m) headings.push({ level: m[1]!.length, text: plain(m[2]!), line, index });
+    index += line.length + 1;
+  }
+  // The same words, then those words within, then the letters anywhere.
+  const words = (text: string) => ` ${text.replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim()} `;
+  const at = [(t: string) => t === want, (t: string) => words(want).trim() !== "" && words(t).includes(words(want)), (t: string) => t.includes(want)].map((fits) => headings.findIndex((h) => fits(h.text))).find((i) => i >= 0);
+  if (at === undefined) return undefined;
   const above: string[] = [];
-  for (let i = at - 1, level = headings[at]![1]!.length; i >= 0; i--) if (headings[i]![1]!.length < level) { level = headings[i]![1]!.length; above.unshift(`${headings[i]![0]}\n\n`); }
-  return above.join("") + body.slice(headings[at]!.index, headings.slice(at + 1).find((h) => h[1]!.length <= headings[at]![1]!.length)?.index).trimEnd();
+  for (let i = at - 1, level = headings[at]!.level; i >= 0; i--) if (headings[i]!.level < level) { level = headings[i]!.level; above.unshift(`${headings[i]!.line}\n\n`); }
+  return above.join("") + body.slice(headings[at]!.index, headings.slice(at + 1).find((h) => h.level <= headings[at]!.level)?.index).trimEnd();
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -123,12 +145,25 @@ async function writeEach<A, T>(list: readonly A[], write: (item: A, i: number) =
 
 // Characters of note text per read, shared by its notes: with headers it stays under the 50,000 Claude shows whole.
 const NOTE_PART = 40_000;
+/** One part of a long text from `start`, cut at a line break, or inside a line too long for one part, and where the next part starts. */
+function partOf(body: string, start: number): { shown: string; next?: number } {
+  const most = start + NOTE_PART;
+  if (most >= body.length) return { shown: body.slice(start) };
+  const line = body.lastIndexOf("\n", most);
+  if (line > start) return { shown: body.slice(start, line), next: line + 1 };
+  // An emoji's two halves stay together.
+  const cut = most - (/[\ud800-\udbff]/.test(body[most - 1]!) ? 1 : 0);
+  return { shown: body.slice(start, cut), next: cut };
+}
 // A note's versions as a list to go back through.
 function historyText(ref: string, list: Awaited<ReturnType<typeof noteVersions>>): string {
   if (!list.length) return `${ref} has no versions: nothing changed it through this service in the last 7 days.`;
   const some = (mark: string, lines: string[]) => [...lines.slice(0, 12).map((l) => `  ${mark} ${brief(l)}`), ...(lines.length > 12 ? [`  ${mark} ${lines.length - 12} more lines`] : [])];
+  const all = list.map((v, i) => [`${isoTime(v.at)}, ${ago(v.at)}, ${v.made}${i === list.length - 1 ? ", oldest kept" : ""}:`, ...some("-", v.removed), ...some("+", v.added)].join("\n"));
+  let room = NOTE_PART;
+  const fit = all.filter((v) => (room -= v.length) > 0), left = all.length - fit.length;
   return [`${ref}, versions newest first, each with what it changed from the one below it. To go back to before a change, pass edit restore and the time of the version below it; later changes leave and stay here as versions. history with a time returns that version whole. When several fit the request, ask the user which, by when it was and what changed.`,
-    ...list.flatMap((v, i) => [`${isoTime(v.at)}, ${ago(v.at)}, ${v.made}${i === list.length - 1 ? ", oldest kept" : ""}:`, ...some("-", v.removed), ...some("+", v.added)])].join("\n");
+    ...fit, ...(left ? [`${left} older version(s) not shown: ${list.slice(fit.length).map((v) => isoTime(v.at)).join(", ")}.`] : [])].join("\n");
 }
 // A version's age, since the user's time zone is unknown.
 function ago(at: number): string {
@@ -190,21 +225,24 @@ function accessRefusal(accountId: string): string | null {
 }
 // Per account: 80 notes changed at once, refilling at 10 a minute, at most 500 a day, a moved or renamed folder counting as one. Apple blocks an account near 190 in 10 minutes.
 const WRITES = 80, WRITES_PER_MINUTE = 10, DAILY_WRITES = 500, DAY_MS = 86_400_000;
-const writes = new Map<string, { tokens: number; at: number; day: number; inDay: number }>();
+type Writes = { tokens: number; at: number; day: number; inDay: number };
+const writes = new Map<string, Writes>();
 /** Spends n note changes, or refuses saying when they fit. Changes a running call can't leave out are `owed`: never refused, they delay the next call. */
 function spendWrites(accountId: string, n: number, owed = false) {
   const now = Date.now(), day = Math.floor(now / DAY_MS);
-  const w = writes.get(accountId) ?? { tokens: WRITES, at: now, day, inDay: 0 };
+  // Kept, so a restart starts no new day.
+  const w = writes.get(accountId) ?? kept.get<Writes>(accountId, "writes") ?? { tokens: WRITES, at: now, day, inDay: 0 };
   writes.set(accountId, w);
   if (w.day !== day) Object.assign(w, { day, inDay: 0 });
   if (owed) w.tokens -= n;
   else {
-    if (n > WRITES) throw new EditRefused(`This call changes ${n} notes. Send at most ${WRITES} per call.`);
+    if (n > WRITES) throw new EditRefused(`This call changes ${n} notes. Send at most ${WRITES} per call; a folder holding more goes once its notes are deleted in parts.`);
     if (w.inDay + n > DAILY_WRITES) throw new EditRefused(`Writes change at most ${DAILY_WRITES} notes a day, and ${Math.max(0, DAILY_WRITES - w.inDay)} are left today. The count restarts in ${Math.ceil(((day + 1) * DAY_MS - now) / 3_600_000)} hours.`);
     const wait = take(w, n, WRITES, WRITES_PER_MINUTE / 60_000);
     if (wait) throw new EditRefused(`Writes change at most ${WRITES} notes at once, then ${WRITES_PER_MINUTE} a minute. Try again in ${seconds(wait)}.`);
   }
   w.inDay += n;
+  kept.put(accountId, "writes", w, DAY_MS);
 }
 /** Counts identical failures in a row; the fifth pauses the account. */
 function noteOutcome(accountId: string, call: string | null) {
@@ -271,7 +309,7 @@ function buildServer(account: string | null): McpServer {
   // Logs one line per call: the user's support code, the tool, its time and the note and folder ids, never their text. A refusal adds its reason.
   const code = supportCode(accountId);
   const register = server.registerTool.bind(server);
-  server.registerTool = ((name: string, config: any, handler: (...a: any[]) => Promise<ToolResult>) => register(name, { ...config, annotations: { title: config.title, ...config.annotations }, _meta: { ...config._meta, securitySchemes: SECURITY } }, async (...a: any[]) => {
+  server.registerTool = ((name: string, config: any, handler: (...a: any[]) => Promise<ToolResult>) => register(name, { ...config, inputSchema: lenient(config.inputSchema), annotations: { title: config.title, ...config.annotations }, _meta: { ...config._meta, securitySchemes: SECURITY } }, async (...a: any[]) => {
     if (!account) return signInAgain();
     const t0 = performance.now();
     const refusal = accessRefusal(accountId) ?? callRefusal(accountId);
@@ -388,11 +426,11 @@ function buildServer(account: string | null): McpServer {
       },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
-    ({ reference, references, section, attachments, svg, history, cursor }) => {
-      const asked = [reference, ...(references ?? [])].filter((r): r is string => !!r), guides = asked.map((r) => (r.trim().toLowerCase() === GUIDE ? DRAWING_GUIDE : undefined));
-      return asked.length && guides.every(Boolean) ? { content: [{ type: "text" as const, text: guides.join("\n\n") }] } : withAccount(async (ctx) => {
+    ({ reference, references, section, attachments: chosen, svg, history, cursor }) => {
+      const attachments = Array.isArray(chosen) && !chosen.length ? undefined : chosen;
+      const refs = refsOf(reference, references), guides = refs.map((r) => (r.trim().toLowerCase() === GUIDE ? DRAWING_GUIDE : undefined));
+      return refs.length && guides.every(Boolean) ? { content: [{ type: "text" as const, text: guides.join("\n\n") }] } : withAccount(async (ctx) => {
         const { client, index, allowed } = ctx;
-        const refs = refsOf(reference, references);
         if (!refs.length) return fail(PASS_REFS);
 
         if (refs.length === 1) {
@@ -421,7 +459,8 @@ function buildServer(account: string | null): McpServer {
               if (ref.kind !== "note") throw new EditRefused(`"${r}" is a folder; only notes have a history.`);
               if (history === true) return historyText(noteRef(ref.id), await noteVersions(client, index, ref.id));
               const version = await noteVersion(client, index, ref.id, history);
-              return `${noteRef(ref.id)} as it was at ${isoTime(version.at)}:\n\n${version.note}`;
+              const { shown, next } = partOf(version.note, refs.length === 1 ? Number(cursor) || 0 : 0);
+              return `${noteRef(ref.id)} as it was at ${isoTime(version.at)}:\n\n${shown}${next === undefined ? "" : `\n\nMore: read ${noteRef(ref.id)} with history "${history}" and cursor "${next}".`}`;
             } catch (e) {
               if (refs.length === 1) throw e;
               return `${r}: ${describeError(e)}`;
@@ -466,16 +505,19 @@ function buildServer(account: string | null): McpServer {
           } else {
             // A long note comes in parts cut at a line break; the cursor reads on.
             const drawn = svg ? drawingsOf(note.markdown).filter((s) => !attachments || attachments.includes(svgId(s)!)) : [];
-            const body = svg ? drawn.join("\n\n") || "No drawing here reads as svg. Pass its id in attachments to see its picture." : sectionOf(note.markdown, section), start = one && cursor ? Number(cursor) || 0 : 0;
+            const part = sectionOf(note.markdown, section);
+            if (part === undefined && !svg) head.push(`section: no heading fits "${section}", so this is the whole note.`);
+            const body = svg ? drawn.join("\n\n") || "No drawing here reads as svg. Pass its id in attachments to see its picture." : part ?? note.markdown, start = one && cursor ? Number(cursor) || 0 : 0;
             // The files shown are those in the text shown, so a part or section brings its own.
             const filesIn = (text: string) => (svg ? [] : note.attachments.filter((a) => isReadable(a.type) && text.includes(`attachment:${a.id}`)).map((a) => a.id));
             // The first note is cut to fit; a later one that doesn't fit whole with its files waits for the next read.
             const need = body.length + (attachments === false ? 0 : filesIn(body).length * PICTURE);
             if (blocks.length && need > room) { left.push(`${note.title} (${noteRef(note.id)})`); continue; }
-            const cut = start + NOTE_PART >= body.length ? body.length : Math.max(body.lastIndexOf("\n", start + NOTE_PART), start + 1);
-            const more = cut < body.length ? `\n\nMore: read ${noteRef(note.id)} with cursor "${cut + 1}".` : "", shown = body.slice(start, cut);
+            const { shown, next } = partOf(body, start);
+            const same = [...(section ? [`section "${section}"`] : []), ...(svg ? ["svg true"] : []), ...(attachments === undefined ? [] : [`attachments ${JSON.stringify(attachments)}`])];
+            const more = next === undefined ? "" : `\n\nMore: read ${noteRef(note.id)} with ${[...same, `cursor "${next}"`].join(", ")}.`;
             room -= need;
-            if (!svg && !section) noteShown(client.accountId, note, start, cut);
+            if (!svg && body === note.markdown) noteShown(client.accountId, note, start, next ?? body.length);
             const files = filesIn(shown);
             if (files.length && attachments === false) head.push(`files: ${files.length}, contents left out.`);
             block.push({ type: "text", text: `${head.join("\n")}${start ? `\nfrom character ${start}` : ""}\n\n${shown}${more}` });
@@ -555,7 +597,8 @@ function buildServer(account: string | null): McpServer {
         return reply(line(results[0]!, live[0]!.kind, verb.endsWith("renamed") ? ctx : undefined), results);
       }
       return batch(verb, results, (i) => refs[i]!, (i) => (targets[i] as Target).kind);
-    })();
+      // A title may have changed on a device, so names are looked up among notes just synced.
+    }, !refs.every((r) => /^((note|folder):)?[0-9A-F]{8}-[0-9A-F-]{27}$/i.test(r.trim())))();
   const references = manyRefs.optional().describe("Several in one call, each answering on its own.");
   const folderArg = z.string().describe("Folder reference, path or name. A missing one is made inside a shared folder.");
 
@@ -596,12 +639,16 @@ function buildServer(account: string | null): McpServer {
         const make = (md: string) => createNote(client, index, { folderId, markdown: md, requestId: requestIdOf(md), peers: docs.length > 1 ? named : [] }, allowed);
         if (docs.length === 1) { const made = await make(docs[0]!); return reply(line(made, "note", { client, index, allowed }), [made]); }
         const first = await writeEach(docs, make);
-        // Notes made together link to each other once all exist, with one more write for each that names another.
-        const peers = first.flatMap((r) => (r instanceof Error ? [] : [{ id: r.id, title: r.title }])), titles = new Set(peers.map((p) => titleKey(p.title)));
-        const names = (r: WriteResult | Error): r is WriteResult => !(r instanceof Error) && !!r.unlinked?.some((t) => titles.has(titleKey(t)));
-        spendWrites(accountId, first.filter(names).length, true);
-        const results = await writeEach(first, async (r, i) => (!names(r) ? r
-          : editNote(client, index, { noteId: r.id, markdown: docs[i]!, peers }, allowed).then((e) => ({ ...r, unlinked: e.unlinked }), () => r)));
+        // Notes made together link to each other once all exist, with one more write for each that names another. One already
+        // made by the same call before may still miss its links.
+        const made = first.filter((r): r is WriteResult => !(r instanceof Error));
+        const links = first.map((r, i) => (r instanceof Error ? [] : (r.unlinked ?? [...docs[i]!.matchAll(/\[\[([^\]\n|]+)\]\]/g)].map((m) => m[1]!)).flatMap((name) => {
+          const peer = made.find((p) => p.id !== r.id && titleKey(p.title) === titleKey(name));
+          return peer ? [{ name, edit: { old: `[[${name}]]`, new: `[[${peer.title}|${noteRef(peer.id)}]]`, all: true } }] : [];
+        })));
+        spendWrites(accountId, first.filter((r, i) => !(r instanceof Error) && r.changed && links[i]!.length).length, true);
+        const results = await writeEach(first, async (r, i) => (r instanceof Error || !links[i]!.length ? r
+          : editNote(client, index, { noteId: r.id, edits: links[i]!.map((l) => l.edit) }, allowed).then(() => ({ ...r, unlinked: r.unlinked?.filter((t) => !links[i]!.some((l) => l.name === t)) }), () => r)));
         return batch("created", results, (i) => `note ${i + 1}`, undefined, { client, index, allowed });
       })();
     },
@@ -625,12 +672,14 @@ function buildServer(account: string | null): McpServer {
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    ({ reference, references, markdown, edits: list, restore, old, new: fresh, all }) => {
-      const edits = list ?? (fresh === undefined ? undefined : [{ old, new: fresh, all }]);
+    ({ reference, references, markdown: whole, edits: list, restore: time, old, new: fresh, all }) => {
+      // Fields sent empty beside the one that is meant count as left out.
+      const edits = list?.length ? list : old || fresh ? [{ old, new: fresh ?? "", all }] : undefined, restore = time || undefined;
+      const markdown = whole === "" && (edits || restore) ? undefined : whole;
       const refs = refsOf(reference, references);
-      const problem = [markdown !== undefined, !!edits?.length, !!restore].filter(Boolean).length !== 1
+      const problem = [markdown !== undefined, !!edits, !!restore].filter(Boolean).length !== 1
         ? "Pass one of markdown, edits or restore."
-        : !edits?.length && refs.length > 1 ? "markdown and restore take one note per call." : null;
+        : !edits && refs.length > 1 ? "markdown and restore take one note per call." : null;
       return items(refs, "edited", problem, ({ client, index, allowed }, targets) => writeEach(targets, (t) =>
         (t.kind === "note" ? editNote(client, index, { noteId: t.id, markdown, edits, restore }, allowed) : Promise.reject(new EditRefused(`folder:${t.id} is a folder. Read it to list its notes.`)))));
     },

@@ -54,7 +54,7 @@ export type WriteResult = { id: string; changed: boolean; summary: string; title
 /** A note made in the same call. A [[Title]] means it before any older note of that name, and waits as text until it has an id. */
 type Peer = { title: string; id?: string };
 /** The whole note as it should read, edits on it, a time to bring it back to, or a new title. */
-type EditInput = { noteId: string; markdown?: string; edits?: Edit[]; /** The requests these edits come from, when several were joined. */ asks?: string[]; restore?: string; title?: string; peers?: Peer[] };
+type EditInput = { noteId: string; markdown?: string; edits?: Edit[]; /** The requests these edits come from, when several were joined. */ asks?: string[]; restore?: string; title?: string };
 type CreateInput = { folderId: string; markdown: string; requestId: string; peers?: Peer[] };
 
 type Decoded = {
@@ -355,8 +355,7 @@ const wholeKey = (noteId: string) => `whole:${noteId}`, partKey = (noteId: strin
 export function noteShown(accountId: string, note: ReadNote, start: number, end: number) {
   const of = String(Bun.hash(note.markdown)), part = kept.get<{ of: string; to: number }>(accountId, partKey(note.id));
   const from = start ? (part?.of === of ? part.to : 0) : end;
-  // A part starts after the line break the last one ended at.
-  if (start > from + 1) return;
+  if (start > from) return;
   if (Math.max(from, end) >= note.markdown.length) kept.put(accountId, wholeKey(note.id), note.markdown, DAY);
   else kept.put(accountId, partKey(note.id), { of, to: Math.max(from, end) }, DAY);
 }
@@ -1283,7 +1282,7 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   if (merged.markdown === d.layout.markdown) return unchanged(clashes ? clashes.trim() : undefined);
 
   // The whole note is drafted: every unchanged paragraph goes back as Apple stored it.
-  const ctx = draftContext(client, index, allowed, d, { id: noteId, title: d.classified.titleLine }, input.peers);
+  const ctx = draftContext(client, index, allowed, d, { id: noteId, title: d.classified.titleLine });
   const target = merged.markdown && normalize(merged.markdown, new Set(now.map((l) => l.text)));
   const drafts = await draft(now, target ? target.split("\n") : [], ctx);
   if (!drafts.length) throw new EditRefused("The note would be empty. Keep at least its title, or delete the note instead.");

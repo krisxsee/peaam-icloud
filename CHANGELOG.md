@@ -28,6 +28,10 @@
 - Code blocks with long fences, inside lists or on one line keep their shape.
 - Emoji made of several, such as families, stay whole.
 - Search finds words with one or two letters wrong, words split in two, and other word endings.
+- Reading a long note part by part shows every character, also in one very long paragraph.
+- AI reads the section you name, and hears when no heading fits.
+- Notes made together keep their links when the request is sent twice.
+- A change by title finds a note just renamed on a device.
 - Drawings take arrowheads, repeated shapes, percent sizes and offsets, and the reply names what ink can't draw.
 - Your own strokes stay whole when AI draws a shape over them.
 - AI sees a drawn shape you moved, recolored or relabeled as it is now.
