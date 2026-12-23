@@ -76,7 +76,7 @@ const TRY_AGAIN = /^(TRY_AGAIN_LATER|THROTTLED)$/;
 const BUSY_REASON = /op-lock|concurrent write|rejecting update/i;
 const busy = (res: Response, data: any, body: any): boolean =>
   res.status === 503 || TRY_AGAIN.test(data?.serverErrorCode) ||
-  (body?.atomic !== false && (data?.records ?? []).some((r: any) => TRY_AGAIN.test(r.serverErrorCode) || BUSY_REASON.test(r.reason)));
+  (body?.atomic !== false && [...(data?.records ?? []), ...(data?.zones ?? [])].some((r: any) => TRY_AGAIN.test(r.serverErrorCode) || BUSY_REASON.test(r.reason)));
 
 export type ModifyResult = { recordName: string; ok: true; record: CloudKitRecord } | { recordName: string; ok: false; code: string; reason: string };
 
