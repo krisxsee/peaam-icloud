@@ -22,8 +22,7 @@ Cowork with Apple Notes. Think together with Claude, ChatGPT or any other favori
 - **Personal wiki.** Turns scattered notes into a wiki, linked both ways and tagged, so every idea stays within reach.
 - **Library.** Tell it what you read, watch or play, and it keeps track with covers, ratings and links to your notes.
 - **Study buddy.** Learns with you: lessons in your notes, and quizzes to check you've got it.
-- **Draw together.** Draws hand-drawn diagrams and doodles right in your note, and adds to your sketches.
-- **Sketch and back.** Reads your handwriting and sketches, and turns them into notes, lists, plans or whatever comes next.
+- **Draw together.** Draws diagrams and doodles in your note, adds to your sketches, and turns your handwriting into notes, lists or plans.
 ## Connect
 Beta address: `https://peaam.com/mcp`
 - **Claude** (any plan, Free allows one connector): on the web, Customize > Connectors > Add > Add custom connector. Then use it on any device.
@@ -37,16 +36,14 @@ Sign in with your Apple ID, pick folders, ask.
 > Peaam needs iCloud web access. To turn it on: iPhone Settings > your name > iCloud > iCloud.com > Allow Data Access.
 
 ## Trust
-Your notes stay in Apple. We keep only what's needed to connect.
-- Your Apple password stays in your browser: sign-in uses a zero-knowledge proof (SRP).
-- Your browser makes a separate key from that password and sends it at sign-in. It opens your stored data, can't sign in to Apple, and is never stored.
+Your notes stay in Apple. We keep only what's needed to work with your notes.
+- Your Apple password never leaves your browser. A separate key made from it opens your stored data, can't sign in to Apple, and is never stored.
 - Stored data is locked with your own key. Our key and disk alone open nothing.
 - Works with Advanced Data Protection, approved on your device.
 - Your AI reaches only the folders you share. Password-locked notes stay read-only.
 - One account never sees another's data.
 - For 7 days, any earlier version of a note can come back, exactly as it was. Deleted notes go to Recently Deleted.
 - Sign out, or 30 idle days, deletes everything we hold.
-- Every push to main deploys the hosted service, so the [deploy runs](https://github.com/krisxsee/peaam-icloud/actions/workflows/deploy.yml) show which commit is live.
 
 > [!NOTE]
 > Found a way to break one? Report it through [GitHub](https://github.com/krisxsee/peaam-icloud/security/advisories/new)
@@ -69,6 +66,8 @@ Then connect `{BASE_URL}/mcp`. `GET /healthz` answers `ok`.
 | `DATA_KEY` | 32 random bytes, base64. Mixed into every account's locks. Required in production. |
 | `DATA_DIR` | Database folder. Default `data`, Docker uses `/data`. |
 | `PORT` | Default 3000. |
+
+Every push to main deploys the hosted service, so the [deploy runs](https://github.com/krisxsee/peaam-icloud/actions/workflows/deploy.yml) show which commit is live.
 ## Develop
 Needs [Bun](https://bun.sh) 1.3 or later.
 
