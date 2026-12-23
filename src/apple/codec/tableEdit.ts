@@ -129,33 +129,6 @@ function remapCharIds(doc: TableDocument, map: (oldReplicaId: number) => number)
   }
 }
 
-/** Sorts a `ttTimestamp` an older build of this tool left unsorted, remapping `CharID`s from wire index to sorted rank.
- * Apple always writes it sorted, so an unsorted table without our UUID is foreign and refused. */
-function normalizeTopotextOrder(doc: TableDocument, replicaUuid: Uint8Array): void {
-  const tt = doc.document.ttTimestamp;
-  if (!tt || tt.clock.length < 2) {
-    return;
-  }
-  const order = tt.clock.map((_clock, index) => index);
-  order.sort((a, b) => compareBytes(tt.clock[a]!.replicaUUID, tt.clock[b]!.replicaUUID));
-  if (order.every((oldIndex, newIndex) => oldIndex === newIndex)) {
-    return;
-  }
-  if (!tt.clock.some((clock) => bytesEqual(clock.replicaUUID, replicaUuid))) {
-    throw new Error("Table's topotext clock table isn't in sorted UUID order and isn't this tool's own residue - refusing to edit");
-  }
-  const oldToNew = new Map<number, number>();
-  order.forEach((oldIndex, newIndex) => oldToNew.set(oldIndex + 1, newIndex + 1));
-  tt.clock = order.map((oldIndex) => tt.clock[oldIndex]!);
-  remapCharIds(doc, (oldReplicaId) => {
-    const next = oldToNew.get(oldReplicaId);
-    if (next === undefined) {
-      throw new Error(`Table run references topotext replica ${oldReplicaId}, outside the clock table - refusing to edit`);
-    }
-    return next;
-  });
-}
-
 /** Runs only on a document that just passed `validateTableDocumentInvariants`. */
 function beginWriteSession(doc: TableDocument, replicaUuid: Uint8Array): TableWriteSession {
   if (replicaUuid.length !== 16) {
@@ -271,7 +244,6 @@ export function applyTableEdit(doc: TableDocument, desiredGrid: readonly Formatt
   }
   for (const row of desiredGrid) if (row.length !== desiredCols) throw new Error("Every row must have the same number of columns");
 
-  normalizeTopotextOrder(doc, replicaUuid);
   validateTableDocumentInvariants(doc);
   const current = gridFromTableDocument(doc);
   if (gridsEqual(current, desiredGrid)) return false;

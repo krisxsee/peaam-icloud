@@ -11,12 +11,6 @@ db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_
 db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
 const metaGet = (key: string): string | null => db.query<{ value: string }, [string]>("SELECT value FROM meta WHERE key = ?").get(key)?.value ?? null;
 const metaPut = (key: string, value: string) => db.run("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", [key, value]);
-// Accounts from before per-account keys can't be opened: they are deleted and their users sign in again.
-const ACCOUNT_SCHEMA = "2";
-if (metaGet("account_schema") !== ACCOUNT_SCHEMA) {
-  db.exec("DROP TABLE IF EXISTS oauth_tokens; DROP TABLE IF EXISTS oauth_codes; DROP TABLE IF EXISTS web_sessions; DROP TABLE IF EXISTS grants; DROP TABLE IF EXISTS idx_folders; DROP TABLE IF EXISTS idx_notes; DROP TABLE IF EXISTS idx_sync; DROP TABLE IF EXISTS kept; DROP TABLE IF EXISTS accounts;");
-  metaPut("account_schema", ACCOUNT_SCHEMA);
-}
 // Index and kept values share a version; an older layout is dropped and rebuilt from Apple on the next call.
 const CACHE_SCHEMA = "10";
 if (metaGet("index_schema") !== CACHE_SCHEMA) {
@@ -54,7 +48,6 @@ CREATE TABLE IF NOT EXISTS oauth_codes (
   redirect_uri TEXT NOT NULL,
   code_challenge TEXT NOT NULL,
   scope TEXT NOT NULL,
-  resource TEXT,
   key BLOB NOT NULL,
   expires_at INTEGER NOT NULL
 );

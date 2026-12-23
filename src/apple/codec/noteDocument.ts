@@ -626,16 +626,7 @@ function styleClockSeed(doc: NoteDocument, replicaIndex: number): number {
 }
 
 /** Byte order of two UUIDs, Apple's tie-break for equal clocks and its replica table order. */
-export function compareBytes(a: Uint8Array, b: Uint8Array): number {
-  const length = Math.min(a.length, b.length);
-  for (let i = 0; i < length; i += 1) {
-    const delta = (a[i] ?? 0) - (b[i] ?? 0);
-    if (delta !== 0) {
-      return delta;
-    }
-  }
-  return a.length - b.length;
-}
+export const compareBytes = (a: Uint8Array, b: Uint8Array): number => Buffer.compare(a, b);
 
 /** The attribute runs after a splice: deleted text leaves its runs, inserted text grows the run before it, or with `fromNext` the run after. */
 export function adjustAttributeRuns(runs: readonly AttributeRun[], start: number, deleteLength: number, insertLength: number, fromNext = false): AttributeRun[] {
@@ -763,9 +754,4 @@ function isSentinel(run: TextRun): boolean {
 
 // --- small shared helpers ---------------------------------------------------
 
-export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) {
-    return false;
-  }
-  return a.every((byte, i) => byte === b[i]);
-}
+export const bytesEqual = (a: Uint8Array, b: Uint8Array): boolean => Buffer.compare(a, b) === 0;

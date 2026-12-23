@@ -41,35 +41,9 @@ import {
   type ObjectID,
   type OrderedSet as OrderedSetMessage,
 } from "./gen/crdt_pb.js";
-import type { AttributeRun, String as TopotextString } from "./gen/topotext_pb.js";
+import type { AttributeRun } from "./gen/topotext_pb.js";
 import { parseVersionedDocument, encodeVersionedDocument, type VersionedDocument } from "./versionedDocument.js";
 import { bytesEqual } from "./noteDocument.js";
-
-// protobuf-es v2 tracks proto2 explicit-presence fields via hasOwnProperty.
-// When fromBinary parses a required field whose wire value equals the default (0),
-// the value stays on the prototype and hasOwnProperty returns false, so toBinary
-// throws "required field not set." Forcing an own property fixes it.
-const own = (obj: any, key: string) => { if (!Object.prototype.hasOwnProperty.call(obj, key)) Object.defineProperty(obj, key, { value: obj[key], writable: true, enumerable: true, configurable: true }); };
-
-function fixRequiredFields(doc: CrdtDocument): void {
-  for (const obj of doc.object) {
-    if (obj.string) fixTopotextString(obj.string);
-  }
-}
-
-function fixTopotextString(s: TopotextString): void {
-  for (const sub of s.substring) {
-    own(sub, "length");
-    if (sub.charID) { own(sub.charID, "replicaID"); own(sub.charID, "clock"); }
-    if (sub.timestamp) { own(sub.timestamp, "replicaID"); own(sub.timestamp, "clock"); }
-  }
-  if (s.timestamp) {
-    for (const clock of s.timestamp.clock) {
-      own(clock, "replicaUUID");
-      for (const rc of clock.replicaClock) { own(rc, "clock"); }
-    }
-  }
-}
 
 export const OBJECT_INDEX_FIELD = ObjectIDSchema.fields.find((f) => f.localName === "objectIndex")!;
 const UNSIGNED_INTEGER_VALUE_FIELD = ObjectIDSchema.fields.find((f) => f.localName === "unsignedIntegerValue")!;
@@ -162,7 +136,6 @@ export function parseTableDocument(compressedMergeableData: Buffer): TableDocume
   const raw = decompressNoteDocument(compressedMergeableData);
   const wrapper = parseVersionedDocument(raw);
   const document = fromBinary(CrdtDocumentSchema, wrapper.data);
-  fixRequiredFields(document);
   const pool = poolFromMessage(document);
   assertLeftToRight(pool);
   const refs = resolveTableRefs(pool);

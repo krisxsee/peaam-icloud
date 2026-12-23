@@ -14,7 +14,7 @@ Web and MCP call Core. Only Apple talks to Apple.
 | Apple | Sign-in relay, session, CloudKit, codec. |
 | Store | Everything below. |
 ## Data
-Everything is sealed with the account's key or hashed.
+Everything a user wrote or signs in with is sealed with the account's key or hashed. Ids, dates, the sync token and the call log are plain.
 
 | Data | Lives |
 | --- | --- |

@@ -1,9 +1,9 @@
 /** Builds a drawing (`com.apple.paper`) as Notes stores one: a zipped SQLite of CRDT records, laid out as in captured drawings. */
 
-import { BinaryReader, WireType } from "@bufbuild/protobuf/wire";
+import { BinaryReader, BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
 import { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
-import { deflateRawSync, inflateRawSync } from "node:zlib";
+import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,17 +19,7 @@ type DrawingInput = { id: string; width: number; height: number; strokes: Stroke
 
 // ---- protobuf writing ---------------------------------------------------------
 
-const varint = (n: number | bigint): Uint8Array => {
-  let v = BigInt(n);
-  const out: number[] = [];
-  do {
-    let byte = Number(v & 0x7fn);
-    v >>= 7n;
-    if (v) byte |= 0x80;
-    out.push(byte);
-  } while (v);
-  return Uint8Array.from(out);
-};
+const varint = (n: number | bigint): Uint8Array => new BinaryWriter().uint64(n).finish();
 
 const concat = (...parts: Uint8Array[]): Uint8Array => {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -291,17 +281,6 @@ function buildPaperDatabase(input: DrawingInput): { bytes: Uint8Array; items: st
 
 // ---- zip -------------------------------------------------------------------------
 
-const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
-  let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  return c >>> 0;
-});
-const crc32 = (bytes: Uint8Array) => {
-  let c = 0xffffffff;
-  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff]! ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-};
-
 /** A deflated zip, as devices write it: under half the bytes to upload. */
 function zip(files: { name: string; bytes: Uint8Array }[]): Uint8Array {
   const local: Uint8Array[] = [];
@@ -434,7 +413,7 @@ const packed = (bytes: Uint8Array | undefined): number[] => {
 };
 const pack = (ns: number[]) => concat(...ns.map(varint));
 const chunks = (bytes: Uint8Array | undefined): Uint8Array[] => Array.from({ length: (bytes?.length ?? 0) / 16 }, (_, i) => bytes!.slice(i * 16, i * 16 + 16));
-const same = (a: Uint8Array, b: Uint8Array) => Buffer.from(a).equals(Buffer.from(b));
+const same = (a: Uint8Array, b: Uint8Array) => Buffer.compare(a, b) === 0;
 
 // A clock set's runs end here: the next clock a new run counts its gap from.
 const setEnd = (set: Uint8Array | undefined) => packed(set).reduce((at, n) => at + n, 0);
