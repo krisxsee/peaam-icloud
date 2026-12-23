@@ -934,7 +934,11 @@ export function redraw(asset: Uint8Array, id: string, svg: string, kept: KeptDra
   const once = (pid: string, kind: "strokes" | "texts") => (placed[kind].has(pid) ? [] : (placed[kind].add(pid), now.records.get(pid)!.filter((r) => boxes.has(r) === (kind === "texts"))));
   // Back to front as in the svg: kept elements by their records, new strokes and text boxes to write.
   const items: (string | StrokeInput)[] = [], at: number[] = [];
-  next.strokes.forEach((s, i) => { const pid = next.parts[s.part]!.id; if (same(pid)) items.push(...once(pid, "strokes")); else { at[i] = items.length; const { part: _, ...stroke } = s; items.push(stroke); } });
+  // The user's strokes keep their place even where a shape hides them whole.
+  let seen = 0;
+  const hidden = (to: number) => { for (; seen < to; seen++) { const pid = next.parts[seen]!.id; if (!now.own.has(pid) && same(pid)) items.push(...once(pid, "strokes")); } };
+  next.strokes.forEach((s, i) => { hidden(s.part); const pid = next.parts[s.part]!.id; if (same(pid)) items.push(...once(pid, "strokes")); else { at[i] = items.length; const { part: _, ...stroke } = s; items.push(stroke); } });
+  hidden(next.parts.length);
   const texts: (string | TextInput)[] = [], textAt: number[] = [];
   next.texts.forEach((t, i) => { const pid = next.parts[t.part]!.id; if (same(pid)) texts.push(...once(pid, "texts")); else { textAt[i] = texts.length; const { part: _, ...box } = t; texts.push(box); } });
   const done = editPaper(asset, { items, texts, height: next.height }, replica, id);

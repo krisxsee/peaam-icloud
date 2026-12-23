@@ -360,12 +360,17 @@ export function noteShown(accountId: string, note: ReadNote, start: number, end:
 }
 // A link shows its note's id only while that note is there and shared, so texts are compared without it.
 const plainLinks = (markdown: string) => markdown.replace(/\|note:[^\]|\s]+\]\]/g, "]]");
+// Versions kept by 0.9.3 and before lack joiners and narrow spaces, so texts are compared without them.
+const unjoined = (text: string) => text.replace(/[\u200c\u200d\u2000-\u200a\u202f]/g, "");
+const plain = (markdown: string) => unjoined(plainLinks(markdown));
 // What devices changed since this service's last write. A device types on an old copy until it syncs, which takes minutes
 // with Notes in the background, and Apple then joins both texts into one line.
 function changedSince(accountId: string, noteId: string, markdown: string): string {
-  const at = versionTimes(accountId, noteId).at(-1), last = at && versionAt(accountId, noteId, at);
-  if (!at || !last || last.made === OUTSIDE) return "";
-  const was = plainLinks(last.note), now = plainLinks(toMarkdown(markdown));
+  let last: Version | null = null;
+  // A version kept before a write that Apple refused is the user's, not this service's.
+  const at = versionTimes(accountId, noteId).findLast((t) => (last = versionAt(accountId, noteId, t)) && last.made !== OUTSIDE);
+  if (!at) return "";
+  const was = plain(last!.note), now = plain(toMarkdown(markdown));
   if (was === now) return "";
   const lines = [...solid(linesLost(now, was)).map((l) => `+ ${brief(l)}`), ...solid(linesLost(was, now)).map((l) => `- ${brief(l)}`)];
   return lines.length ? `${listed(`The user changed these lines since your write at ${isoTime(at)}, and they stay:`, lines).trim()}\nIf two texts ran together in a line, fix that line here with edit.` : "";
@@ -1185,7 +1190,10 @@ const askKey = (noteId: string, ask: string) => `ask:${noteId}:${ask}`;
 const landed = (i: Intent | null, now: string): boolean => {
   if (!i || now === i.was) return false;
   const missing = new Set(linesLost(i.is, now)), extra = new Set(linesLost(now, i.is));
-  return !solid(linesLost(i.is, i.was)).some((l) => missing.has(l)) && !solid(linesLost(i.was, i.is)).some((l) => extra.has(l));
+  const added = solid(linesLost(i.is, i.was)), gone = solid(linesLost(i.was, i.is));
+  // A new order or spacing of the same lines shows only in the whole text.
+  if (!added.length && !gone.length) return now === i.is;
+  return !added.some((l) => missing.has(l)) && !gone.some((l) => extra.has(l));
 };
 // A write starts from the copy last seen. When Apple refuses it as out of date, or doesn't say, the note is fetched again
 // and the write runs once more; a second refusal stands. A write that had landed finds its change already there.
@@ -1241,7 +1249,8 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   let ai = d.markdown;
   if (back) {
     // The version replaces the whole note. Its markers carry file sizes, and name removed files, which come back as themselves.
-    ai = back.note;
+    const stands = new Map(toMarkdown(d.markdown).split("\n").map((l) => [unjoined(l), l]));
+    ai = back.note.split("\n").map((l) => stands.get(l) ?? l).join("\n");
   } else if (input.markdown !== undefined) {
     // The agent's markdown is based on the text it last saw whole, so later device changes merge instead of being undone.
     if (whole === null) throw new EditRefused("markdown replaces the whole note, and you have not read all of it. Read every part first, or change it with edits.");
@@ -1314,8 +1323,8 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   // A whole rewrite can drop lines by accident, so it shows those taken out. Going back writes what the agent never sent, so it shows the lines back too.
   const was = toMarkdown(d.markdown), will = toMarkdown(plan.after);
   // An edit applies to the note now, so what the user changed since the AI last saw it whole is told here.
-  const known = whole !== null && !back && base === d.markdown ? alike(whole) : null;
-  const user = known === null ? merged.user : [{ removed: solid(linesLost(known, base)), added: solid(linesLost(base, known)) }];
+  const known = whole !== null && !back && base === d.markdown ? plain(alike(whole)) : null, read = plain(base);
+  const user = known === null ? merged.user : [{ removed: solid(linesLost(known, read)), added: solid(linesLost(read, known)) }];
   const summary = editSummary(d.markdown, plan.after, user, [...(back ? [`The note is as it was at ${isoTime(back.at)}.`] : []), ...plan.warnings], clashes, (back ? "" : differing(plan.after, target, plan.sources)) + (back || input.markdown !== undefined ? takenOut(was, will) : "") + (back ? takenOut(will, was, "Back in the note:") : ""));
   const finish = (title: string) => {
     const at = keepVersion(accountId, noteId, plan.after, back ? `went back to ${isoTime(back.at)}` : "edited here");
@@ -1358,8 +1367,11 @@ export async function reserveNotes(client: AppleClient, notes: { requestId: stri
   const known = notes.map((n) => kept.get<string>(client.accountId, pendingKey(n.requestId)));
   const sent = known.filter((id): id is string => !!id);
   const gone = new Set((sent.length ? await client.lookup(sent) : []).filter(isGone).map((r) => r.recordName));
+  // The same note given twice is one note.
+  const ids = new Map<string, string>();
   return notes.map((n, i) => {
-    const id = known[i] && !gone.has(known[i]!) ? known[i]! : newId(), title = firstLine(n.markdown);
+    const id = ids.get(n.requestId) ?? (known[i] && !gone.has(known[i]!) ? known[i]! : newId()), title = firstLine(n.markdown);
+    ids.set(n.requestId, id);
     kept.put(client.accountId, pendingKey(n.requestId), id, RETRY_MS);
     kept.put(client.accountId, reservedKey(title), id, RETRY_MS);
     return { id, title };

@@ -206,13 +206,13 @@ export async function fetchAddress<T>(url: string, name: string | undefined, pho
   try {
     const got = await answer(url);
     if (!isHtml(got.contentType)) return await holding(async () => take(got, name, save, false));
-    const { title, declared } = readHead(new TextDecoder().decode(await got.read(PAGE_LIMIT, true)));
-    // Text in an encoding this can't read says nothing about the page.
-    if (title.includes("\ufffd")) return page("");
+    const { title: read, declared } = readHead(new TextDecoder().decode(await got.read(PAGE_LIMIT, true)));
+    // A title in an encoding this can't read says nothing about the page.
+    const garbled = read.includes("\ufffd"), title = garbled ? "" : read;
     // A deep page naming only its site is a missing page, like a removed video. A home page may be one level down, as /en/.
     const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
     const home = /^\/[^/]*\/?$/.test(got.url.pathname) && !got.url.search;
-    if (!home && (!bare(title) || got.url.hostname.split(".").some((label) => bare(label) === bare(title)))) return page(title, { unreachable: "The page there is empty: it names only its site." });
+    if (!garbled && !home && (!bare(title) || got.url.hostname.split(".").some((label) => bare(label) === bare(title)))) return page(title, { unreachable: "The page there is empty: it names only its site." });
     if (!photo) return page(title);
     const picture = declared.get("og:image") || declared.get("twitter:image");
     const none = page(title, { note: "that page names no photo that loads" });
