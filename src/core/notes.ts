@@ -25,6 +25,7 @@ import { allowedFolders, defaultFolder } from "./scope";
 import { findFolder } from "./search";
 import { drawingSvg, newDrawing, redraw, type KeptDrawing } from "./drawing";
 import { readPaper } from "../apple/codec/paperBundle";
+import { type Block, download, type FileJob, openFile } from "./files";
 import { drawingPng } from "./preview";
 import { cardMetadataSize, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, linkTargetId, newId, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
 import { fetchAddress } from "./web";
@@ -44,7 +45,9 @@ type ReadNote = {
   /** Lines a device changed right after this service's last write. */
   merged?: string;
 };
-export type WriteResult = { id: string; changed: boolean; summary: string; title: string; pictures?: Uint8Array[]; drew?: boolean; /** The version this edit made, and the one before it. */ at?: number; before?: number; /** [[Titles]] that name no shared note and stay plain text. */ unlinked?: string[] };
+/** A drawing just written, as a PNG. */
+type Picture = { id: string; png: Uint8Array };
+export type WriteResult = { id: string; changed: boolean; summary: string; title: string; pictures?: Picture[]; drew?: boolean; /** The version this edit made, and the one before it. */ at?: number; before?: number; /** [[Titles]] that name no shared note and stay plain text. */ unlinked?: string[] };
 /** A note made in the same call. A [[Title]] means it before any older note of that name, and waits as text until it has an id. */
 type Peer = { title: string; id?: string };
 /** The whole note as it should read, edits on it, a time to bring it back to, or a new title. */
@@ -88,37 +91,30 @@ const refName = (field: unknown): string | undefined => (field as any)?.value?.r
 const slotKey = (s: EmbedSlot) => (s.kind === "attachment" ? `${s.ref.attachmentIdentifier}|${s.ref.typeUti}` : `?|${s.typeUti ?? ""}`);
 const slotsEqual = (a: readonly EmbedSlot[], b: readonly EmbedSlot[]) => a.length === b.length && a.every((s, i) => slotKey(s) === slotKey(b[i]!));
 const attachmentSlot = (id: string, typeUti: string): EmbedSlot => ({ kind: "attachment", ref: { attachmentIdentifier: id, typeUti } });
-// Drawing svgs are kept by their stroke file's checksum, so each downloads once per change; the agent's elements are
-// kept by the drawing's id, so they read back as written.
-const svgKey = (fields: Record<string, unknown> | undefined) => {
-  const sum = ((fields?.PaperDatabase as { value?: { fileChecksum?: unknown } } | undefined)?.value)?.fileChecksum;
-  return typeof sum === "string" ? `svg:${sum}` : undefined;
-};
+// The agent's elements are kept under the drawing's id.
 const partsKey = (id: string) => `parts:${id}`;
 // Stroke files are kept by checksum, so a drawing downloads at most once per change.
-const fileKey = (fields: Record<string, unknown> | undefined) => svgKey(fields)?.replace(/^svg:/, "paperfile:");
+const fileKey = (fields: Record<string, unknown> | undefined) => {
+  const sum = ((fields?.PaperDatabase as { value?: { fileChecksum?: unknown } } | undefined)?.value)?.fileChecksum;
+  return typeof sum === "string" ? `paperfile:${sum}` : undefined;
+};
 const strokeFile = async (client: AppleClient, att: CloudKitRecord | undefined) => {
   const key = fileKey(att?.fields), known = key ? kept.get<string>(client.accountId, key) : null;
   if (known) return new Uint8Array(Buffer.from(known, "base64"));
   // Download links expire, so the record in memory is asked for again.
   const [fresh] = att ? await client.lookup([att.recordName]) : [];
   const asset = parseAssetField(fresh?.fields.PaperDatabase);
-  const bytes = asset ? await client.download(asset.downloadURL).then(async (res) => (res.ok ? new Uint8Array(await res.arrayBuffer()) : undefined), () => undefined) : undefined;
+  const bytes = asset ? await download(asset.downloadURL) : undefined;
   if (bytes && key) kept.put(client.accountId, key, Buffer.from(bytes).toString("base64"));
   return bytes;
 };
 async function readDrawing(client: AppleClient, id: string, att: CloudKitRecord | undefined): Promise<[string, string | null]> {
-  const key = svgKey(att?.fields);
-  const known = key ? kept.get<string>(client.accountId, key) : null;
-  if (known) return [id, known];
   // A missing, failed or unreadable file reads as a file this time; a later read tries again.
   const bytes = await strokeFile(client, att);
   if (!bytes) { console.warn(`[paper] ${id} stroke file missing or not downloaded`); return [id, null]; }
   const read = readPaper(bytes);
   if (!read) return [id, null];
-  const { svg } = drawingSvg(id, read, kept.get<KeptDrawing>(client.accountId, partsKey(id)));
-  if (key) kept.put(client.accountId, key, svg);
-  return [id, svg];
+  return [id, drawingSvg(id, read, kept.get<KeptDrawing>(client.accountId, partsKey(id))).svg];
 }
 // An address whose path ends like a file other than a web page is fetched even when the note already links it. A site's
 // own name doesn't count: obsidian.md serves a page.
@@ -402,7 +398,7 @@ export async function readNote(client: AppleClient, index: AccountIndex, noteId:
   return {
     ...(merged ? { merged } : {}),
     id: record.recordName,
-    title: d.classified.titleLine,
+    title: titleOf(d.classified.titleLine),
     folderId,
     folder: folderPath(index, folderId),
     modified: stamp(record, "modified"),
@@ -428,27 +424,16 @@ async function attachmentSource(client: AppleClient, visible: Promise<unknown>, 
   return { name, uti, source: { attachment, ...(media ? { media } : {}) }, unnamed: !attachment.fields.TitleEncrypted };
 }
 
-type FileContent = { name: string; type: string; bytes: Uint8Array } | { name: string; type: string; unavailable: string };
-
-/** Files of a note just read, by id, downloaded in parallel. Drawings and annotated PDFs have no Media record; Apple keeps a picture of them on the attachment. */
-export async function readFiles(client: AppleClient, note: ReadNote, ids: string[]): Promise<FileContent[]> {
-  const wanted = note.attachments.filter((a) => ids.includes(a.id));
+/** Files of a note just read, by id, as the model takes them, until `signal`. Drawings and annotated PDFs have no Media record; Apple keeps a picture of them on the attachment. */
+export async function readFiles(client: AppleClient, note: ReadNote, ids: string[], signal: AbortSignal, how: (id: string, type: string) => Pick<FileJob, "at" | "side" | "room" | "from">): Promise<Block[][]> {
+  const wanted = ids.flatMap((id) => note.attachments.find((a) => a.id === id) ?? []);
   // Download links expire, so each file and its picture are asked for now.
   const mediaOf = (id: string) => refName(note.files.get(id)?.fields.Media) ?? id;
-  const fresh = await lookupMap(client, [...new Set(wanted.flatMap((a) => (isReadable(a.type) ? [a.id, mediaOf(a.id)] : [])))]);
-  return Promise.all(wanted.map(async ({ id, name, type }): Promise<FileContent> => {
-    if (!isReadable(type)) return { name, type, unavailable: "Not a readable type (video, audio or binary)." };
-    const att = fresh.get(id);
-    const own = parseAssetField(fresh.get(mediaOf(id))?.fields.Asset);
+  const fresh = await lookupMap(client, [...new Set(wanted.flatMap((a) => [a.id, mediaOf(a.id)]))]);
+  return Promise.all(wanted.map(({ id, name, type }) => {
+    const att = fresh.get(id), own = parseAssetField(fresh.get(mediaOf(id))?.fields.Asset);
     const asset = own ?? parseAssetField(att?.fields.FallbackImage) ?? parseAssetField(att?.fields.FallbackPDF);
-    if (!asset) return { name, type, unavailable: "No downloadable file behind this attachment." };
-    // One slow file reports itself; the others still return.
-    const bytes = await client.download(asset.downloadURL).then(async (res) => (res.ok ? new Uint8Array(await res.arrayBuffer()) : `Download failed with ${res.status}.`), () => "Apple did not send this file in time. Pass its id alone in attachments to load it by itself.");
-    if (typeof bytes === "string") return { name, type, unavailable: bytes };
-    if (own) return { name, type, bytes };
-    if (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46) return { name: name.endsWith(".pdf") ? name : `${name}.pdf`, type: "com.adobe.pdf", bytes };
-    const picture = bytes[0] === 0x89 && bytes[1] === 0x50 ? "public.png" : "public.jpeg";
-    return { name: `${name.replace(/\.[^.]*$/, "")}.${extOf(picture)}`, type: picture, bytes };
+    return openFile({ ...how(id, type), id, name, type, url: asset?.downloadURL, own: !!own }, signal);
   }));
 }
 
@@ -476,10 +461,10 @@ type Plan = {
   /** The new id of each web address turned into a file, file copied and drawing replaced. */
   sources: [string, string][];
   /** Each drawing this write made, as a PNG at one pixel a point. */
-  pictures: Uint8Array[];
+  pictures: Picture[];
   /** Whether one of them is a new drawing. */
   drew: boolean;
-  /** What the service keeps once the write lands: each drawing's elements and svg. */
+  /** What the service keeps once the write lands: each drawing's elements and strokes. */
   keep: [string, unknown][];
 };
 
@@ -645,7 +630,7 @@ async function planWrite(client: AppleClient, index: AccountIndex, allowed: Set<
   const missed = [...fetched].flatMap(([u, got]) => (got.kind === "page" && (got.unreachable || fileNamed(u.url)) ? [[u, got.unreachable ?? "it serves a web page, not a file"] as const] : []));
   for (const d of drafts) for (const u of d.uses.toReversed()) if (missed.some(([m]) => m === u)) asLink(d, u as Use & { kind: "address" });
   if (missed.length) uses = drafts.flatMap((d) => d.uses);
-  const pictures: Promise<Uint8Array>[] = [];
+  const pictures: Promise<Picture>[] = [];
   let drew = false;
   const attached: string[] = [];
   const keep: [string, unknown][] = [];
@@ -788,7 +773,7 @@ async function planWrite(client: AppleClient, index: AccountIndex, allowed: Set<
         const own = drawingClaims.get(u), slot = own === undefined ? undefined : oldSlots[own];
         // A drawing removed by an earlier edit and sent back as it read comes back as itself, ink included.
         const sid = svgId(u.svg), gone = own === undefined && sid ? foreign.get(sid) : undefined;
-        if (gone && sid && (gone.fields.Note?.value as any)?.recordName === noteId && gone.fields.Deleted?.value === 1 && !revived.has(sid) && kept.get<string>(client.accountId, svgKey(gone.fields) ?? "")?.trim() === u.svg.trim()) {
+        if (gone && sid && (gone.fields.Note?.value as any)?.recordName === noteId && gone.fields.Deleted?.value === 1 && !revived.has(sid) && (await readDrawing(client, sid, gone))[1]?.trim() === u.svg.trim()) {
           revived.add(sid);
           old?.attachmentRecords.set(sid, gone);
           ops.push({ recordName: sid, recordType: gone.recordType, recordChangeTag: gone.recordChangeTag ?? "", fields: { Deleted: { value: 0 } }, parentRecordName: gone.parentRecordName });
@@ -808,14 +793,13 @@ async function planWrite(client: AppleClient, index: AccountIndex, allowed: Set<
         const { paper } = made, written = readPaper(paper.bytes)!, parts = made.kept;
         const svg = drawingSvg(id, written, parts).svg;
         uploads.push(paperRecord(client, id, paper, drawingPng(paper.picture), noteId, now, versionMap).then((record) => {
-          const key = svgKey(record.fields);
           const file = fileKey(record.fields);
-          keep.push([partsKey(id), parts], ...(key ? [[key, svg] as [string, string]] : []), ...(file ? [[file, Buffer.from(paper.bytes).toString("base64")] as [string, string]] : []));
+          keep.push([partsKey(id), parts], ...(file ? [[file, Buffer.from(paper.bytes).toString("base64")] as [string, string]] : []));
           return [record];
         }));
         slots.push(attachmentSlot(id, PAPER_UTI));
         displays.push(drawingLine(svg));
-        pictures.push(drawingPng(paper.view, 72));
+        pictures.push(drawingPng(paper.view, 72).then((png) => ({ id, png })));
         break;
       }
       case "address": {

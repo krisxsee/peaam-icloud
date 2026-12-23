@@ -1,11 +1,10 @@
-import { UA, absorbCookies, cookieHeader, type Jar } from "./session";
+import { ICLOUD, absorbCookies, cookieHeader, type Jar } from "./session";
 import { BASE_URL } from "../config";
 import { supportCode } from "../crypto";
 import { accounts, webVersion, type Account, type AppleState } from "../store";
 import { NOTES_ZONE, type CloudKitRecord, type RecordDelete, type RecordUpdate } from "./codec/cloudkit";
 
 const SETUP = "https://setup.icloud.com/setup/ws/1";
-const ICLOUD = { Origin: "https://www.icloud.com", Referer: "https://www.icloud.com/", "User-Agent": UA };
 const icloudJson = (jar: Jar) => ({ ...ICLOUD, Accept: "application/json", "Content-Type": "application/json", Cookie: cookieHeader(jar) });
 
 // The numbers iCloud's own Notes web app sends, so every call matches today's iCloud.
@@ -307,10 +306,5 @@ export class AppleClient {
     const failed = data?.assets?.find((a: any) => !a.receipt);
     if (failed || data?.assets?.length !== assets.length) throw new CloudKitError(200, failed?.serverErrorCode, `Asset reuse failed: ${failed?.reason ?? "no answer"}`);
     return data.assets;
-  }
-
-  // Asset downloads are signed URLs; no cookies, short expiry.
-  async download(url: string): Promise<Response> {
-    return fetch(url, { headers: ICLOUD, signal: AbortSignal.timeout(30_000) });
   }
 }

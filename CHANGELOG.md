@@ -7,6 +7,10 @@
 - AI sees lines a device changed right after its edit or undo, and can bring its version back in the same note.
 - Before sending a report, AI says exactly what goes in it.
 ### Fixed
+- AI reads a note's drawings, pictures, scans and PDFs together with its text, and long PDFs to the last page.
+- AI reads Word, Excel, PowerPoint and EPUB files.
+- AI tells drawings in one note apart.
+- A slow file no longer keeps AI from reading the note.
 - ChatGPT connection.
 - Settings shows each connected app by its own name, so ChatGPT and Codex read apart.
 - An app that reports its own removal leaves Settings.

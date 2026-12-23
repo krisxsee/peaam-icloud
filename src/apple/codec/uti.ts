@@ -83,11 +83,10 @@ export function sizesOf(uti: string): ViewSize[] {
 /** Apple's default size: a card shows small, a file large. */
 export const defaultSizeOf = (uti: string): ViewSize => (TYPES[uti]?.kind === "link" ? "small" : "large");
 
-/** Files a model can take: pictures, PDFs, scans, drawings and text. */
-export function isReadable(uti: string): boolean {
-  const type = TYPES[uti];
-  return !!type && (["image", "pdf", "scan", "drawing"].includes(type.kind) || /^text\/|\/json$/.test(type.mime ?? ""));
-}
+/** Files stored as plain text. */
+export const isPlainText = (uti: string) => /^text\/|\/(json|xml|yaml)$/.test(TYPES[uti]?.mime ?? "");
+/** Files a model can take: pictures, PDFs, scans, drawings, text, and the documents MuPDF opens. */
+export const isReadable = (uti: string) => ["image", "pdf", "scan", "drawing"].includes(kindOf(uti)) || isPlainText(uti) || /openxmlformats|epub/.test(TYPES[uti]?.mime ?? "");
 
 /** What an embed reads as when only its type is known. */
 export function labelOf(uti: string | undefined): string {

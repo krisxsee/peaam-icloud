@@ -141,7 +141,8 @@ export function sharedTags(index: AccountIndex, allowed: Set<string>): string[] 
 
 // One note in two lines: title, folder, date, tags and files, then how it starts.
 export function skimNote(n: NoteMeta, index: AccountIndex): string {
-  const body = n.body || n.snippet;
+  // A note of files alone opens with the words in them.
+  const body = n.body.trim() || (n.embeds ?? []).filter(isFile).map((e) => e.text.split("\n").slice(1).join(" ")).join(" ").trim() || n.snippet;
   const tags = [...new Set(body.match(HASHTAG_RE) ?? [])].slice(0, 6);
   const kinds = new Map<string, number>();
   for (const e of (n.embeds ?? []).filter(isFile)) { const k = kindOf(e.uti); kinds.set(k, (kinds.get(k) ?? 0) + 1); }

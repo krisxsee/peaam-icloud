@@ -10,6 +10,7 @@ Web and MCP call Core. Only Apple talks to Apple.
 | Web | Sign-in, consent, folder picker, settings. |
 | MCP | OAuth server, tools. |
 | Core | Sharing, index, read, write. |
+| Files | Opens PDFs, pictures and documents. |
 | Apple | Sign-in relay, session, CloudKit, codec. |
 | Store | Everything below. |
 ## Data
@@ -20,7 +21,7 @@ Everything is sealed with the account's key or hashed.
 | Apple ID, name, session, trust token | Account |
 | Shared folders | Until changed |
 | Index: all folders, tags, shared text | Text drops on untick |
-| Drawing svgs, folder order, replica maps, last call | Account |
+| Drawing strokes and the shapes the AI drew, folder order, replica maps, last call | Account |
 | Last 50 AI edits of each note, the note before and after | 7 days |
 | Last 10 copies of each note handed out, web file addresses | 1 day |
 | Create retry keys | 10 minutes |
@@ -66,6 +67,7 @@ One path for every change. Create edits an empty note.
 - Apple busy: resend up to three times, after the wait it names.
 - Writes to one account go to Apple one request at a time, waiting ones together. When Apple refuses a joined request, each goes alone.
 - The note changed meanwhile: refetch once, then refuse.
+- A file doesn't load: the read names it, and the note still arrives.
 - Round-trip check fails: the write stops and nothing changes.
 ## Codec
 Vendored from icloud-md `a5160cc` (MIT), plus highlights, inline code, dashed lists, native links and hashtags. The byte round-trip checks stay.

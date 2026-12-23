@@ -39,6 +39,8 @@ The choice, then why.
 - An AI app is trusted only by an address it alone receives at: Microsoft Copilot and VS Code share theirs with other developers, so they get the warning.
 - Tool text states facts: examples push agents into unasked acts.
 - Server instructions ask for the result alone: agents tell users about code and tool limits.
+- A read brings the files with the note, and only as many notes as fit with theirs: told to ask for them, agents answered without looking.
+- Files follow the text instead of sitting inside it: a whole rewrite would write their words into the note.
 - Reading one section is its own input: weaker models never tried a heading as the cursor.
 - A whole rewrite lists what it took out: the agent can't see what it dropped by accident.
 - SQLite's full-text engine ranks search: homemade ranking hides the right notes.

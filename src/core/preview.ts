@@ -5,7 +5,7 @@ import { mimeOf } from "../apple/codec/uti";
 // What current models see at full size: up to 2576 px on the long side and 3.75 megapixels, as JPEG or PNG up to 5 MB.
 const MAX_SIDE = 2576;
 const MAX_PIXELS = 3_750_000;
-export const MODEL_IMAGE_BYTES = 5 * 1024 * 1024;
+const MODEL_IMAGE_BYTES = 5 * 1024 * 1024;
 // Rows shared by slices of a tall picture, 120 points of a drawing, so every handwritten line is whole on one.
 export const OVERLAP = 240;
 
@@ -16,8 +16,8 @@ export async function drawingPng(svg: string, density = 144): Promise<Uint8Array
   return new Uint8Array(await sharp(Buffer.from(svg), { density }).png({ compressionLevel: 3 }).toBuffer());
 }
 
-// Copies the model can see at full resolution; the original bytes when they already fit.
-export async function previewImages(bytes: Uint8Array, uti: string): Promise<Preview[]> {
+// Copies the model can see at full resolution, up to `side` wide; the original bytes when they already fit.
+export async function previewImages(bytes: Uint8Array, uti: string, side = MAX_SIDE): Promise<Preview[]> {
   try {
     const mime = mimeOf(uti);
     let src: Uint8Array = bytes;
@@ -25,9 +25,9 @@ export async function previewImages(bytes: Uint8Array, uti: string): Promise<Pre
     const meta = await sharp(src).metadata();
     const width = meta.width ?? 0;
     const height = meta.height ?? 0;
-    const fits = (mime === "image/jpeg" || mime === "image/png") && (meta.orientation ?? 1) === 1 && bytes.length <= MODEL_IMAGE_BYTES && Math.max(width, height) <= MAX_SIDE && width * height <= MAX_PIXELS;
+    const fits = (mime === "image/jpeg" || mime === "image/png") && (meta.orientation ?? 1) === 1 && bytes.length <= MODEL_IMAGE_BYTES && width <= side && Math.max(width, height) <= MAX_SIDE && width * height <= MAX_PIXELS;
     if (fits) return [{ bytes, mime, width, height, original: true }];
-    return await slices(src, mime === "image/png" && !!meta.hasAlpha, meta);
+    return await slices(src, mime === "image/png" && !!meta.hasAlpha, meta, side);
   } catch (e) {
     console.error("[preview]", e instanceof Error ? e.message : e);
     return [];
@@ -35,10 +35,10 @@ export async function previewImages(bytes: Uint8Array, uti: string): Promise<Pre
 }
 
 // Turns a picture upright and fits its width; a wide one shrinks, a tall one is cut into slices.
-async function slices(src: Uint8Array, png: boolean, meta: Metadata): Promise<Preview[]> {
+async function slices(src: Uint8Array, png: boolean, meta: Metadata, side: number): Promise<Preview[]> {
   const { width: x = 1, height: y = 1, orientation = 1 } = meta;
   const [w, h] = orientation >= 5 ? [y, x] : [x, y];
-  const fit = Math.floor(Math.min(MAX_SIDE, h > w ? Infinity : Math.sqrt((MAX_PIXELS * w) / h)));
+  const fit = Math.floor(Math.min(side, MAX_SIDE, h > w ? Infinity : Math.sqrt((MAX_PIXELS * w) / h)));
   const { data, info } = await sharp(src).rotate().resize({ width: fit, withoutEnlargement: true }).raw().toBuffer({ resolveWithObject: true });
   const { width, height, channels } = info;
   const tall = Math.min(MAX_SIDE, Math.floor(MAX_PIXELS / width));

@@ -1,4 +1,3 @@
-import * as mupdf from "mupdf";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -8,13 +7,14 @@ import { AppleClient, CloudKitError, ReconnectError, reasonText } from "./apple/
 import { BASE_URL } from "./config";
 import { supportCode } from "./crypto";
 import { SECURITY, signInAgain } from "./oauth";
-import { isImage, kindOf, mimeOf } from "./apple/codec/uti";
+import { isReadable, kindOf } from "./apple/codec/uti";
 import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit";
 import { CANVAS } from "./core/drawing";
 import { changed, descendants, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, type AccountIndex } from "./core/index";
 import { dateOf as date, findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote } from "./core/search";
 import { brief, Conflict, createNote, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteVersion, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, readFiles, readNote } from "./core/notes";
-import { MODEL_IMAGE_BYTES, OVERLAP, previewImages } from "./core/preview";
+import { PICTURE } from "./core/files";
+import { previewImages } from "./core/preview";
 import { allowedFolders, defaultFolder, folderTree, type FolderNode } from "./core/scope";
 import { accounts, calls, kept } from "./store";
 import { addon, addonUser, alert, scrub } from "./addon";
@@ -131,7 +131,12 @@ function ago(at: number): string {
   const min = Math.round((Date.now() - at) / 60_000);
   return `${min < 60 ? `${min} min` : min < 48 * 60 ? `${Math.round(min / 60)} h` : `${Math.round(min / 1440)} days`} ago`;
 }
-const PDF_PICTURES = 10;
+// The room all files of one read share: pictures these pixels, documents one note part.
+const PIXELS = 12_000_000;
+// How long a read waits for files, in ms. AI apps give up on a call after a minute.
+const READ_TIME = 45_000;
+// Notes loaded at a time in a read of several.
+const BATCH = 8;
 // The drawing guide, read on request, so sessions that never draw spend no tokens on it.
 const GUIDE = "guide:drawing";
 const NOTE_FORMAT = `A note's first line is its title. Write a well-structured note, using headings from # to ###, markup, lists, checklists, tables and quotes wherever they help the reader. Empty lines only before headings and to break up long text. #word tags the note; add a new one only when asked or for a topic the user keeps returning to. + starts a dashed list. [[Title|note:id]] links a note, its id from search or read; [[Title]] links one made in the same call. On its own line, ![name](url "photo") attaches the main photo of the web page at that url, so a page about the subject is enough; a size may follow, as in "photo small". ![name](address) attaches a file of any type, up to 25 MB, from its own address, the one that downloads it; a smaller version saves faster. A dead address stays a link, and the rest of the note lands. ![name](url "small|large") shows a page as a preview card; ![name](attachment:id "small|large") shows an attachment in a preview size, copies it into another note or brings a removed one back; PDFs and scans also take "medium". ==text== highlights orange; <mark color="purple|pink|mint|blue"> picks another color. Let the reader see how each figure is reached: math with one = per line, using one-word variables name = value where suitable, each answer on its own line with its result, as name = result; currencies are supported. Draw when the user asks or the context requires it. An <svg> on its own lines becomes a drawing; read "${GUIDE}" first. The reply shows it as a picture.`
@@ -365,13 +370,13 @@ function buildServer(account: string | null): McpServer {
     "read",
     {
       title: "Read notes",
-      description: `A note as markdown, each file and drawing in place with its name and id. A folder lists every note in it in two lines: title, date, tags, files and first lines, ${SKIM_PAGE} per page.`,
+      description: `A note as markdown, each file in place with its name and id, then what its files hold: drawings, pictures and scans as pictures, documents as text. A long document names the page to read on from. A folder lists every note in it in two lines: title, date, tags, files and first lines, ${SKIM_PAGE} per page.`,
       inputSchema: {
         reference: z.string().optional().describe("note:<id>, folder:<id>, a note title or a folder path."),
         references: manyRefs.optional().describe("Several notes in one call."),
-        cursor: z.string().optional().describe("The cursor from the previous part of a long note or page of a folder."),
+        cursor: z.string().optional().describe("The cursor from the previous part of a long note, page of a folder or part of a file."),
         section: z.string().optional().describe("A heading, to read its part alone. For a question or change about one part of a note."),
-        attachments: z.preprocess((v) => (v === false || v === "false" ? undefined : typeof v === "string" ? (v === "true" || v === "all" ? true : [v]) : v), z.union([z.literal(true), z.array(z.string())]).optional()).describe("true for every file, or file ids from a previous read. Returns file contents, not the markdown: a drawing comes as its picture."),
+        attachments: z.preprocess((v) => (v === true || v === "true" || v === "all" ? undefined : v === "false" ? false : typeof v === "string" ? [v] : v), z.union([z.literal(false), z.array(z.string())]).optional()).describe("File ids from a read, for those files alone. false for the text alone, when you have seen the files already. A picture or document alone comes larger or longer."),
         svg: z.boolean().optional().describe("Drawings as svg code instead of pictures, all or those in attachments. Only to change a drawing or reuse its lines; to see one, its picture is enough."),
         history: z.preprocess((v) => (v === "true" ? true : v === false || v === "false" ? undefined : v), z.union([z.literal(true), z.string()]).optional()).describe("true for the note's versions from the last 7 days, with time and change; a version's time for that version whole."),
       },
@@ -417,8 +422,8 @@ function buildServer(account: string | null): McpServer {
           return { content: [{ type: "text", text: parts.join("\n\n---\n\n") }] };
         }
 
-        const one = refs.length === 1;
-        const reads = await Promise.all(refs.map(async (r) => {
+        const one = refs.length === 1, signal = AbortSignal.timeout(READ_TIME);
+        const load = async (r: string) => {
           try {
             const ref = await resolve(ctx, r);
             if (ref.kind !== "note") throw new EditRefused(`${r} is a folder; read it alone to list its notes.`);
@@ -427,13 +432,16 @@ function buildServer(account: string | null): McpServer {
             if (one) throw e;
             return { r, error: describeError(e) };
           }
-        }));
-        const content: any[] = [], left: string[] = [];
+        };
+        const blocks: any[][] = [], left: string[] = [];
         let room = NOTE_PART;
-        for (const got of reads) {
+        const holding: { note: Awaited<ReturnType<typeof readNote>>; files: string[]; block: any[] }[] = [];
+        // Notes load a few at a time until the reply is full; the rest are named to read next.
+        for (let i = 0; i < refs.length; i += BATCH) for (const got of left.length ? refs.slice(i, i + BATCH).map((r) => ({ r, later: true as const })) : await Promise.all(refs.slice(i, i + BATCH).map(load))) {
+          if ("later" in got) { left.push(got.r); continue; }
           // Clients join text blocks as they come, so a rule separates one note from the next.
-          if (content.length) content.push({ type: "text", text: "\n\n---\n\n" });
-          if (!("note" in got) || !got.note) { content.push({ type: "text", text: `${got.r}: ${got.error}` }); continue; }
+          const block: any[] = blocks.length ? [{ type: "text", text: "\n\n---\n\n" }] : [];
+          if (!("note" in got) || !got.note) { blocks.push([...block, { type: "text", text: `${got.r}: ${got.error}` }]); continue; }
           const note = got.note;
           const head = [
             `title: ${note.title}`,
@@ -443,29 +451,41 @@ function buildServer(account: string | null): McpServer {
             ...(note.editable ? [] : [`editable: no (${note.reason ?? "read-only"})`]),
             ...(note.merged ? [note.merged] : []),
           ];
-          // Says that file contents aren't loaded, so an agent never answers as if it saw them.
-          if (note.attachments.length && !attachments && !svg) head.push(`files: ${note.attachments.length}, contents not loaded; pass attachments to see them.`);
           if (attachments && !svg) {
-            const ids = new Set(note.attachments.map((a) => a.id));
-            const unknown = attachments === true ? [] : attachments.filter((id) => !ids.has(id));
-            const wanted = attachments === true ? note.attachments : note.attachments.filter((a) => (attachments as string[]).includes(a.id));
-            content.push({ type: "text", text: head.join("\n") + (unknown.length ? `\nNo file with id ${unknown.join(", ")} on this note.` : "") });
-            for (const att of await readFiles(client, note, wanted.map((a) => a.id))) {
-              if ("unavailable" in att) { content.push({ type: "text", text: `${att.name}: ${att.unavailable}` }); continue; }
-              content.push(...await attachmentContent(att));
-            }
+            const files = note.attachments.map((a) => a.id).filter((id) => attachments.includes(id)), unknown = attachments.filter((id) => !files.includes(id));
+            block.push({ type: "text", text: head.join("\n") + (unknown.length ? `\nNo file with id ${unknown.join(", ")} on this note.` : "") });
+            holding.push({ note, files, block });
           } else {
             // A long note comes in parts cut at a line break; the cursor reads on.
-            const drawn = svg ? drawingsOf(note.markdown).filter((s) => !Array.isArray(attachments) || attachments.includes(svgId(s)!)) : [];
-            const body = svg ? drawn.join("\n\n") || "No drawing here reads as svg. Pass attachments to see its picture." : sectionOf(note.markdown, section), start = one && cursor ? Number(cursor) || 0 : 0;
-            // The first note is cut to fit; a later one that doesn't fit whole waits for the next read.
-            if (room < NOTE_PART && body.length > room) { content.pop(); left.push(`${note.title} (${noteRef(note.id)})`); continue; }
+            const drawn = svg ? drawingsOf(note.markdown).filter((s) => !attachments || attachments.includes(svgId(s)!)) : [];
+            const body = svg ? drawn.join("\n\n") || "No drawing here reads as svg. Pass its id in attachments to see its picture." : sectionOf(note.markdown, section), start = one && cursor ? Number(cursor) || 0 : 0;
+            // The files shown are those in the text shown, so a part or section brings its own.
+            const filesIn = (text: string) => (svg ? [] : note.attachments.filter((a) => isReadable(a.type) && text.includes(`attachment:${a.id}`)).map((a) => a.id));
+            // The first note is cut to fit; a later one that doesn't fit whole with its files waits for the next read.
+            const need = body.length + (attachments === false ? 0 : filesIn(body).length * PICTURE);
+            if (blocks.length && need > room) { left.push(`${note.title} (${noteRef(note.id)})`); continue; }
             const cut = start + NOTE_PART >= body.length ? body.length : Math.max(body.lastIndexOf("\n", start + NOTE_PART), start + 1);
-            const more = cut < body.length ? `\n\nMore: read ${noteRef(note.id)} with cursor "${cut + 1}".` : "";
-            room -= cut - start;
-            content.push({ type: "text", text: `${head.join("\n")}${start ? `\nfrom character ${start}` : ""}\n\n${body.slice(start, cut)}${more}` });
+            const more = cut < body.length ? `\n\nMore: read ${noteRef(note.id)} with cursor "${cut + 1}".` : "", shown = body.slice(start, cut);
+            room -= need;
+            const files = filesIn(shown);
+            if (files.length && attachments === false) head.push(`files: ${files.length}, contents left out.`);
+            block.push({ type: "text", text: `${head.join("\n")}${start ? `\nfrom character ${start}` : ""}\n\n${shown}${more}` });
+            if (attachments !== false) holding.push({ note, files, block });
           }
+          blocks.push(block);
         }
+        // Every file comes with its note: the more there are, the smaller the pictures and the shorter each document's first part.
+        const kinds = holding.flatMap(({ note, files }) => note.attachments.filter((a) => files.includes(a.id)).map((a) => kindOf(a.type)));
+        const pictures = kinds.filter((k) => k === "image").length, documents = kinds.filter((k) => k !== "image" && k !== "drawing").length;
+        const side = Math.floor(Math.sqrt(PIXELS / (pictures || 1))), share = NOTE_PART / (documents || 1);
+        await Promise.all(holding.map(async ({ note, files, block }) => {
+          const from = attachments && files.length === 1 ? Number(cursor) || 1 : 1;
+          // Every drawing is named Drawing, so a file is told apart by its number and id. A drawing keeps its full size.
+          block.push(...(await readFiles(client, note, files, signal, (id, type) => ({
+            at: `File ${note.attachments.findIndex((a) => a.id === id) + 1} of ${note.attachments.length}`, side: kindOf(type) === "drawing" ? undefined : side, room: share, from,
+          }))).flat());
+        }));
+        const content = blocks.flat();
         if (left.length) content.push({ type: "text", text: `\n\n---\n\nThis reply is full. Not shown, read next: ${left.join(", ")}.` });
         return { content };
       })();
@@ -495,7 +515,8 @@ function buildServer(account: string | null): McpServer {
   // Replies with a picture of each drawing written; one that fails is left out.
   const reply = async (text: string, results: (WriteResult | Error)[] = []): Promise<ToolResult> => {
     // Only a new drawing gets the line saying it shows as saved.
-    const shots = await Promise.all(results.flatMap((r) => (r instanceof Error ? [] : r.pictures ?? [])).map(async (png) => [
+    const shots = await Promise.all(results.flatMap((r) => (r instanceof Error ? [] : r.pictures ?? [])).map(async ({ id, png }) => [
+      { type: "text" as const, text: `Drawing (attachment:${id}):` },
       ...(await previewImages(png, "public.png")).map((p) => ({ type: "image" as const, data: Buffer.from(p.bytes).toString("base64"), mimeType: p.mime })),
     ]));
     return { content: [{ type: "text", text }, ...shots.flat(), ...(results.some((r) => !(r instanceof Error) && r.drew) ? [{ type: "text", text: SAVED }] : [])] };
@@ -701,55 +722,6 @@ function buildServer(account: string | null): McpServer {
   );
 
   return server;
-}
-
-
-
-// A page's text, one line per printed line: a PDF can store a word in pieces, so pieces that stand side by side join.
-function pageText(page: mupdf.Page): string {
-  type Line = { text: string; bbox: { x: number; y: number; w: number; h: number } };
-  const blocks = JSON.parse(page.toStructuredText("preserve-whitespace").asJSON()).blocks as { lines?: Line[] }[];
-  let out = "", last: Line["bbox"] | undefined;
-  for (const { text, bbox: b } of blocks.flatMap((x) => x.lines ?? [])) {
-    if (!text.trim()) continue;
-    const level = last && Math.abs(b.y + b.h / 2 - last.y - last.h / 2) < Math.min(b.h, last.h) / 2, gap = level ? b.x - last!.x - last!.w : -Infinity;
-    out += (gap < -b.h / 2 ? "\n" : gap > b.h / 4 ? " " : "") + text;
-    last = b;
-  }
-  return out.replace(/[ \t]+/g, " ").replace(/ ?\n ?/g, "\n").trim();
-}
-
-// A file as the model takes it: pictures as images, PDFs as text, text as text, anything else by name.
-async function attachmentContent(att: { name: string; type: string; bytes: Uint8Array }): Promise<any[]> {
-  const mime = mimeOf(att.type) ?? "application/octet-stream";
-  const label = `${att.name} (${mime}, ${att.bytes.length} bytes)`;
-  if (isImage(att.type)) {
-    const parts = await previewImages(att.bytes, att.type);
-    if (!parts.length) return [{ type: "text", text: `${att.name}: image could not be decoded.` }];
-    // A tall picture comes in slices top to bottom, each at full resolution.
-    return parts.flatMap((p, i) => [
-      { type: "text", text: `${att.name}${parts.length > 1 ? `, part ${i + 1} of ${parts.length} from the top${i ? `, its top ${OVERLAP} px repeat the end of part ${i}` : ""}` : p.original ? "" : ` (${p.width}x${p.height} copy)`}` },
-      { type: "image", data: Buffer.from(p.bytes).toString("base64"), mimeType: p.mime },
-    ]);
-  }
-  // A PDF reads as text page by page; a page without text comes as a picture.
-  if (mime === "application/pdf") {
-    const doc = mupdf.Document.openDocument(att.bytes, "application/pdf"), total = doc.countPages();
-    const parts: any[] = [{ type: "text", text: `${att.name} (${total} pages)` }];
-    let room = NOTE_PART, pictures = PDF_PICTURES;
-    for (let i = 0; i < total; i++) {
-      const page = doc.loadPage(i), t = pageText(page);
-      if (t) { const cut = t.slice(0, room); room -= cut.length; parts.push({ type: "text", text: `Page ${i + 1}\n${cut}` }); }
-      else if (pictures-- > 0) {
-        const [x0, , x1] = page.getBounds(), zoom = 1400 / (x1 - x0);
-        parts.push({ type: "text", text: `Page ${i + 1}, a picture:` }, { type: "image", data: Buffer.from(page.toPixmap(mupdf.Matrix.scale(zoom, zoom), mupdf.ColorSpace.DeviceRGB).asJPEG(80)).toString("base64"), mimeType: "image/jpeg" });
-      }
-      if (room <= 0 || pictures < 0) { parts.push({ type: "text", text: `Pages after ${i + 1} are cut.` }); break; }
-    }
-    return parts;
-  }
-  if (att.bytes.length > MODEL_IMAGE_BYTES) return [{ type: "text", text: `${label}\nToo large to inline.` }];
-  return [{ type: "text", text: label }, { type: "text", text: new TextDecoder().decode(att.bytes) }];
 }
 
 // Stateless: one server per request, bound to the bearer's account, or to none once access has ended.

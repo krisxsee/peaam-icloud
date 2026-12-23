@@ -1,5 +1,6 @@
 export const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15";
+export const ICLOUD = { Origin: "https://www.icloud.com", Referer: "https://www.icloud.com/", "User-Agent": UA };
 
 export type Jar = Record<string, string>;
 

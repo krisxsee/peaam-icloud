@@ -35,13 +35,16 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 `{reference | references, section?, attachments?, svg?, history?, cursor?}`
 - A note as markdown, files in place with name and id.
 - `section` with a heading returns that part alone, under its parent headings.
-- `attachments` returns file contents: pictures as images, PDFs as text with words whole and no empty lines, scanned pages as pictures.
+- The note's files follow its text, each with its number, name and id: drawings, pictures, scanned pages and pages of few words as pictures, PDFs, Word, Excel, PowerPoint, EPUB and text files as text. A part or section brings its own files.
+- One read brings every file. The more there are, the smaller the photos; drawings keep full quality. Documents share about 40,000 characters, each from its first page, and name the page to read on from.
+- A read waits up to 45 seconds for files, 8 at a time across the server. A file that comes later is named, and the note still arrives.
+- `attachments` with ids returns those files alone. With one id, `cursor` is the page to go on from. `false` leaves files out.
 - `svg` returns drawings as code.
 - `history: true` lists the note's versions, with time and change. `history` with a time returns that version whole.
 - When a device changes a note within a minute after the AI's last write, the read lists those lines and the time that undoes them.
 - A long note comes in parts of about 40,000 characters, each with the cursor for the next.
-- Several notes share one part. Those that don't fit are named to read next.
-- A folder lists its notes, 100 per page.
+- Several notes share one part, each file counting as 6,000 characters. Notes that don't fit whole with their files are named to read next.
+- A folder lists its notes, 100 per page. A note of files alone opens with the words Apple read in them.
 - `guide:drawing` returns the drawing guide, with no sign-in.
 ### create
 `{markdown? | notes?, folder?}`
@@ -102,7 +105,7 @@ The guide in `src/mcp.ts` teaches the agent to draw. This is the contract:
 - Text becomes editable text boxes.
 - Shapes, gradients as their first color, patterns, clip paths and masks draw. Filters, style blocks and images draw nothing.
 - Over 100,000 points, a drawing lands coarser.
-- It reads as a file, as a picture with `attachments`, as code with `svg`. The agent's own shapes read as written, a person's strokes as paths.
+- It reads as a file, with its picture, as code with `svg`. The agent's own shapes read as written, a person's strokes as paths.
 - An edit lands in the same spot under a new id, and unchanged elements keep their strokes.
 - A drawing with strokes the service can't place reads as a file and stays untouched.
-- Create and edit reply with a picture of each new drawing.
+- Create and edit reply with a picture of each new drawing, under its id.
