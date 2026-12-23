@@ -27,7 +27,7 @@ Everything is sealed with the account's key or hashed.
 | Create retry keys | 10 minutes |
 | OAuth tokens, browser sign-in | Until they expire |
 | Failed sign-in counts | 1 day |
-| Each tool call's time, tool, duration and outcome | 90 days |
+| Each tool call's time, tool, duration and outcome, with the reason when it failed, cut before any quoted text | 90 days |
 
 An account and all of this lives until sign out or 30 idle days.
 ## Keys

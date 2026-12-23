@@ -218,6 +218,8 @@ function remember(accountId: string, line: string) {
   l.push(`${new Date().toISOString().slice(0, 19)}Z ${line}`);
   if (l.length > RECENT) l.shift();
 }
+/** Why a call failed, in one line: quotes hold a note's words, titles and paths, so the text from a quote on is dropped. A quote that opens the line is dropped alone. */
+const reason = (reply: string) => scrub(reply.split("\n", 1)[0]!.replace(/^".*"|".*/, '"…"')).slice(0, 160);
 /** Names a refusal by its kind only, so a report carries no titles, paths or words the AI sent. */
 function refusalKind(reply: string): string {
   const apple = reply.match(/^Apple (?:is busy right now|refused this) \(([A-Z0-9_]+)/);
@@ -263,23 +265,23 @@ function buildServer(account: string | null): McpServer {
       ...(addon?.report ? [`When Peaam keeps failing or the user is unhappy with it, offer to send a report with report_problem, and send it only after they say yes.`] : []),
     ].join("\n\n"),
   });
-  // Logs one line per call: the user's support code, the tool, its time and the note and folder ids, never their text. A refusal adds the reply's first line without quoted text.
+  // Logs one line per call: the user's support code, the tool, its time and the note and folder ids, never their text. A refusal adds its reason.
   const code = supportCode(accountId);
   const register = server.registerTool.bind(server);
   server.registerTool = ((name: string, config: any, handler: (...a: any[]) => Promise<ToolResult>) => register(name, { ...config, annotations: { title: config.title, ...config.annotations }, _meta: { ...config._meta, securitySchemes: SECURITY } }, async (...a: any[]) => {
     if (!account) return signInAgain();
     const t0 = performance.now();
     const refusal = accessRefusal(accountId) ?? callRefusal(accountId);
-    const result = refusal ? fail(refusal) : await calling.run(code, () => Promise.resolve().then(() => handler(...a)).catch((e) => { console.error(`[call] ${code} ${name} ${Math.round(performance.now() - t0)}ms crashed ${e instanceof Error ? e.message.slice(0, 120) : e}`); alert(`call ${name}`, e); throw e; }));
+    const result = refusal ? fail(refusal) : await calling.run(code, () => Promise.resolve().then(() => handler(...a)).catch((e) => { const ms = Math.round(performance.now() - t0), why = `crashed ${reason(e instanceof Error ? e.message : String(e))}`; console.error(`[call] ${code} ${name} ${ms}ms ${why}`); calls.add(accountId, name, ms, why); alert(`call ${name}`, e); throw e; }));
     const input = a[0] ?? {}, reply = String(result.content[0]?.text ?? "");
     if (!refusal) noteOutcome(accountId, result.isError ? `${name} ${JSON.stringify(input)} ${reply}` : null);
     const named = [input.reference, ...(Array.isArray(input.references) ? input.references : []), input.folder].filter((r) => typeof r === "string").map((r: string) => (/^(note|folder|guide):/i.test(r) ? r : "title"));
     const ids = [...new Set([...named, ...(reply.match(/\b(?:note|folder):[0-9A-F-]{36}\b/gi) ?? [])])].slice(0, 6).join(" ");
     const ms = Math.round(performance.now() - t0);
-    calls.add(accountId, name, ms, !result.isError);
+    const why = result.isError ? reason(reply) : null;
+    calls.add(accountId, name, ms, why);
     const line = `[call] ${code} ${name} ${ms}ms ${result.isError ? "refused" : "ok"} ${ids}`.trimEnd();
-    const why = result.isError ? scrub(reply.split("\n", 1)[0]!).slice(0, 120) : "";
-    if (result.isError) console.warn(`${line} ${why}`);
+    if (why !== null) console.warn(`${line} ${why}`);
     else console.info(line);
     if (name !== "report_problem") remember(accountId, `${name} ${ms}ms ${result.isError ? `refused (${refusalKind(reply)})` : "ok"} ${ids}`.trimEnd());
     return result;

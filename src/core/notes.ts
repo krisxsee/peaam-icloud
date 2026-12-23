@@ -1383,7 +1383,7 @@ function resolveFolder(index: AccountIndex, allowed: Set<string>, ref: string): 
   const id = ref.trim().replace(/^folder:/, "");
   const found = allowed.has(id) ? id : findFolder(index, allowed, ref);
   if (!found || !allowed.has(found)) throw new Gone("Folder not found.");
-  if (fixedFolder(found)) throw new EditRefused(`${index.folders.get(found)?.title} is Apple's own folder and stays as it is.`);
+  if (fixedFolder(found)) throw new EditRefused(`"${index.folders.get(found)?.title}" is Apple's own folder and stays as it is.`);
   return found;
 }
 

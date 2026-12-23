@@ -108,10 +108,13 @@ CREATE TABLE IF NOT EXISTS calls (
   at INTEGER NOT NULL,
   tool TEXT NOT NULL,
   ms INTEGER NOT NULL,
-  ok INTEGER NOT NULL
+  ok INTEGER NOT NULL,
+  why TEXT
 );
 CREATE INDEX IF NOT EXISTS calls_at ON calls (at);
 `);
+// Calls saved before reasons were kept have none.
+if (!db.query("SELECT 1 FROM pragma_table_info('calls') WHERE name = 'why'").get()) db.exec("ALTER TABLE calls ADD COLUMN why TEXT");
 // The shape of each note's text; an older one is fetched again, while versions and everything else stay.
 const TEXT_SCHEMA = "2";
 if (metaGet("text_schema") !== TEXT_SCHEMA) {
@@ -257,10 +260,10 @@ export const signinFails = {
   },
 };
 
-// One row per tool call, without its content, kept 90 days.
+// One row per tool call, with the reason when it failed and without its content, kept 90 days.
 export const calls = {
-  add(accountId: string, tool: string, ms: number, ok: boolean) {
-    db.run("INSERT INTO calls (account_id, at, tool, ms, ok) VALUES (?, ?, ?, ?, ?)", [accountId, now(), tool, ms, ok ? 1 : 0]);
+  add(accountId: string, tool: string, ms: number, why: string | null) {
+    db.run("INSERT INTO calls (account_id, at, tool, ms, ok, why) VALUES (?, ?, ?, ?, ?, ?)", [accountId, now(), tool, ms, why === null ? 1 : 0, why]);
   },
   sweep() {
     db.run("DELETE FROM calls WHERE at < ?", [now() - 90 * 24 * 60 * 60 * 1000]);
