@@ -442,6 +442,9 @@ export async function readFiles(client: AppleClient, note: ReadNote, ids: string
 
 // ---- write planning ---------------------------------------------------------
 
+// The text a device's note list shows: tags and links as their text, files left out.
+const listText = (plan: Plan) => { let i = 0; return plan.text.replace(/\uFFFC/g, () => { const s = plan.slots[i++]; return s?.kind === "attachment" && kindOf(s.ref.typeUti) === "other" ? plan.embeds.find((e) => e.id === s.ref.attachmentIdentifier)?.text ?? "" : ""; }); };
+
 /** Everything a write sends: paragraphs, embeds, the records behind them, and what the next read shows. */
 type Plan = {
   paragraphs: FormatParagraph[];
@@ -1223,7 +1226,7 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
     return finish(d.classified.titleLine);
   }
   const payload = seal(doc, plan);
-  const fields = buildNoteUpdateFields(record, payload, plan.text, Date.now());
+  const fields = buildNoteUpdateFields(record, payload, listText(plan), Date.now());
   const ops = [...plan.ops, ...sizes, { recordName: noteId, recordType: "Note", recordChangeTag: record.recordChangeTag ?? "", fields, parentRecordName: record.parentRecordName }];
   // Kept for a second run, should Apple save this write yet answer "busy".
   sent.after = plan.after;
@@ -1260,7 +1263,7 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
   const payload = seal(doc, plan);
 
   const now = Date.now();
-  const note: RecordCreate = { recordName, recordType: "Note", parentRecordName: input.folderId, fields: buildNoteCreateFields(payload, plan.text, now, input.folderId, replicaMaps(client.accountId)) };
+  const note: RecordCreate = { recordName, recordType: "Note", parentRecordName: input.folderId, fields: buildNoteCreateFields(payload, listText(plan), now, input.folderId, replicaMaps(client.accountId)) };
   const owner = plan.sizes.size ? await accountOwner(client, index) : undefined;
   const ops = [note, ...plan.ops, ...(owner ? sizeOps(owner, recordName, plan.sizes, new Map()) : [])];
   // Apple can save a batch yet answer "busy" or too late; a note that landed is a success.
