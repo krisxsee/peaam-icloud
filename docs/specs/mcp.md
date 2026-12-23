@@ -16,7 +16,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - Many items answer one by one. Edits to one note land as one write.
 - A refusal names the fix.
 - Every tool sets a title, `readOnlyHint` and `destructiveHint`. `openWorldHint` is true for create and edit, which fetch web pages and files, and for report_problem. search and read only read. edit and delete are destructive.
-- Server instructions name what the tools do, the shared folders and the settings link, and ask to delete only what the user asks.
+- Server instructions name what the tools do, the shared folders and the settings link, ask to read a note again before answering about it, and to delete only what the user asks.
 ## Limits
 Per account:
 - 120 calls at once, refilling at 60 a minute, at most 1,000 an hour.
