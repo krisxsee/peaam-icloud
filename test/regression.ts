@@ -82,7 +82,7 @@ euro = 266,000 / 180 = 1,477.78
 ![Himeji Castle](https://en.wikipedia.org/wiki/Himeji_Castle "photo small")
 ![Paper.pdf](https://bitcoin.org/bitcoin.pdf)
 ![Phrases.ogg](https://upload.wikimedia.org/wikipedia/commons/c/c8/Example.ogg)
-![Todai-ji](https://en.wikipedia.org/wiki/T%C5%8Ddai-ji "small")
+![Tōdai-ji](https://en.wikipedia.org/wiki/T%C5%8Ddai-ji "small")
 [Tickets](https://www.japan-guide.com/)
 ![Gone.jpg](https://www.w3.org/this-file-is-not-there-4471.jpg)`;
 // What the note reads as: files by name and id, everything else as sent.
@@ -135,6 +135,7 @@ try {
     ["- [ ] Power bank", "- [x] Power bank\n- [ ] Sunscreen"],
     ["| 2 | Asakusa | 58,000 | ==busy== |", "| 2 | Asakusa, Skytree | 61,000 | ==busy== |\n| 2b | Ueno | 0 | slow |"],
     ["| 3 | Shibuya | 60,000 | loud |\n", ""],
+    ["```ts\nconst days = 28;", "```js\nconst days = 14;"],
     ["hotels = 7 × 38,000 = 266,000", "hotels = 7 × 40,000 = 280,000"],
     [photo, photo.replace('"small"', '"large"')],
     ["[Tickets](https://www.japan-guide.com/)", '![Tickets](https://www.japan-guide.com/ "small")'],

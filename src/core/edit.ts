@@ -243,10 +243,7 @@ export function normalize(markdown: string, keep: ReadonlySet<string> = new Set(
     const block = scan(raw);
     if (held.length && (block || !isRowLine(raw))) push(false, ...held.splice(0));
     if (block && block.at !== "in") {
-      // Notes code has no language: one on the opening fence becomes the block's first line.
-      const lang = block.at === "closes" || keep.has(raw) ? null : /^((?:\s*>)*\s*)(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})\s*(\S.*?)\s*$/.exec(raw);
-      if (lang) push(true, lang[1]! + lang[2]!, lang[1]! + lang[3]!);
-      else push(true, raw);
+      push(true, raw);
       continue;
     }
     // Code and lines already in the note stay as they are.

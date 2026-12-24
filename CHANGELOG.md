@@ -38,6 +38,9 @@
 - Drawings take arrowheads, repeated shapes, percent sizes and offsets, and the reply names what ink can't draw.
 - Your own strokes stay whole when AI draws a shape over them.
 - AI sees a drawn shape you moved, recolored or relabeled as it is now.
+- Code blocks keep their language, and three dashes stay a divider.
+- A note deleted and asked for again is made again.
+- AI opens one file by the id shown in the note.
 - A file from the web lands also from a slow site, and an address that turns AI away is named in the reply.
 - One broken page no longer hides the rest of a PDF, and AI says when a file is locked with a password.
 - A file AI copies back from Recently Deleted shows again.

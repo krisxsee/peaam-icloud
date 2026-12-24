@@ -1,7 +1,7 @@
 import { diffComm, diffPatch } from "node-diff3";
 import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "../apple/codec/noteAttachments";
 import type { FormatParagraph } from "../apple/codec/noteFormat";
-import { codeScanner } from "../apple/codec/parseNoteMarkdown";
+import { codeScanner, isLanguage } from "../apple/codec/parseNoteMarkdown";
 import { ROW, SEPARATOR } from "./edit";
 
 // What the reader never sees: control characters, zero-width and direction marks. Joiners shape emoji and letters, so they stay.
@@ -25,7 +25,8 @@ export function layoutNote(paragraphs: readonly FormatParagraph[], rendered: str
   paragraphs.forEach((p, i) => {
     const code = p.kind === "monospaced";
     const sameCode = (q?: FormatParagraph) => q?.kind === "monospaced" && q.blockQuoteLevel === p.blockQuoteLevel;
-    if (code && !sameCode(paragraphs[i - 1])) owners.push(null);
+    // A language shares its fence's line.
+    if (code && !sameCode(paragraphs[i - 1]) && !(sameCode(paragraphs[i + 1]) && isLanguage(p.text))) owners.push(null);
     owners.push(i);
     if (code && !sameCode(paragraphs[i + 1])) owners.push(null);
   });

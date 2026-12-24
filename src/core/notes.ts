@@ -1360,13 +1360,15 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
 
 // ---- create -----------------------------------------------------------------
 
+// Gone, or in Recently Deleted.
+const isDeleted = (r: CloudKitRecord) => isGone(r) || refName(r.fields.Folder) === TRASH_FOLDER_RECORD_NAME;
 const pendingKey = (requestId: string) => `pending:${requestId}`, reservedKey = (title: string) => `reserved:${titleKey(title)}`;
 const firstLine = (markdown: string) => markdown.trim().split("\n", 1)[0]!.replace(/^#+\s*/, "");
 /** Gives notes made in one call their ids ahead: the ones a resend already has, new ones for the rest. */
 export async function reserveNotes(client: AppleClient, notes: { requestId: string; markdown: string }[]): Promise<Peer[]> {
   const known = notes.map((n) => kept.get<string>(client.accountId, pendingKey(n.requestId)));
   const sent = known.filter((id): id is string => !!id);
-  const gone = new Set((sent.length ? await client.lookup(sent) : []).filter(isGone).map((r) => r.recordName));
+  const gone = new Set((sent.length ? await client.lookup(sent) : []).filter(isDeleted).map((r) => r.recordName));
   // The same note given twice is one note.
   const ids = new Map<string, string>();
   return notes.map((n, i) => {
@@ -1387,7 +1389,7 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
   const pending = sent ?? kept.get<string>(client.accountId, reservedKey(firstLine(input.markdown)));
   // A resend finds the live note it made; after a delete it makes a new one.
   const [existing] = pending ? await client.lookup([pending]) : [];
-  if (sent && existing && !isGone(existing)) return { id: existing.recordName, changed: false, summary: "Already created.", title: titleOf(decodeField(existing.fields.TitleEncrypted?.value)) };
+  if (sent && existing && !isDeleted(existing)) return { id: existing.recordName, changed: false, summary: "Already created.", title: titleOf(decodeField(existing.fields.TitleEncrypted?.value)) };
   const recordName = pending && !existing ? pending : newId();
   if (recordName !== sent) kept.put(client.accountId, key, recordName, RETRY_MS);
 
@@ -1641,7 +1643,7 @@ export async function moveNotes(client: AppleClient, index: AccountIndex, ids: s
 export async function trashNotes(client: AppleClient, index: AccountIndex, ids: string[], allowed: Set<string>): Promise<Map<string, WriteResult | Error>> {
   const known = new Map(ids.map((id) => [id, index.notes.get(id)]));
   const moved = await relocate(client, index, ids, (r) => {
-    if (isGone(r) || refName(r.fields.Folder) === TRASH_FOLDER_RECORD_NAME) return null;
+    if (isDeleted(r)) return null;
     // Kept before the note goes, so whatever happens after, it can come back.
     kept.put(client.accountId, deletedKey(r.recordName), visibleFolder(client, index, r), 30 * DAY);
     return { fields: buildNoteMoveFields(r, TRASH_FOLDER_RECORD_NAME, Date.now()), parentRecordName: TRASH_FOLDER_RECORD_NAME };

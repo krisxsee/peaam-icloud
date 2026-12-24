@@ -424,7 +424,8 @@ function buildServer(account: string | null): McpServer {
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     ({ reference, references, section, attachments: chosen, svg, history, cursor }) => {
-      const attachments = Array.isArray(chosen) && !chosen.length ? undefined : chosen;
+      // The note's text names a file attachment:<id>.
+      const attachments = Array.isArray(chosen) ? (chosen.length ? chosen.map((id) => id.replace(/^attachment:/, "")) : undefined) : chosen;
       const refs = refsOf(reference, references), guides = refs.map((r) => (r.trim().toLowerCase() === GUIDE ? DRAWING_GUIDE : undefined));
       return refs.length && guides.every(Boolean) ? { content: [{ type: "text" as const, text: guides.join("\n\n") }] } : withAccount(async (ctx) => {
         const { client, index, allowed } = ctx;

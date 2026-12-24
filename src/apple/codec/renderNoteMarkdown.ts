@@ -16,7 +16,7 @@ import {
   type ParagraphKind,
 } from "./noteFormat.js";
 import { ListLayout } from "./listLayout.js";
-import { markdown, parseNoteMarkdown } from "./parseNoteMarkdown.js";
+import { isLanguage, markdown, parseNoteMarkdown } from "./parseNoteMarkdown.js";
 
 // remark-stringify escapes every symbol that could be syntax somewhere. These are plain text where they stand:
 const INERT = new RegExp(
@@ -92,7 +92,9 @@ function renderLines(paragraphs: readonly FormatParagraph[], tagged: readonly bo
       const code = paragraphs.slice(i, end).map((p) => p.text);
       // The fence outgrows every run of backticks inside it.
       const fence = "`".repeat(Math.max(3, ...code.flatMap((text) => text.match(/`+/g) ?? []).map((run) => run.length + 1)));
-      [fence, ...code, fence].forEach(push);
+      if (code.length > 1 && isLanguage(code[0]!)) code[0] = fence + code[0]!;
+      else code.unshift(fence);
+      [...code, fence].forEach(push);
       lists.close();
       i = end - 1;
       continue;
@@ -105,7 +107,8 @@ function renderLines(paragraphs: readonly FormatParagraph[], tagged: readonly bo
       continue;
     }
 
-    const text = paragraph.text && inline({ type: "paragraph", children: [] });
+    // A divider is a line of three dashes.
+    const text = paragraph.text === "---" && !tagged[i] ? paragraph.text : paragraph.text && inline({ type: "paragraph", children: [] });
     if (!isListKind(kind)) {
       push(text);
       lists.unnumbered();

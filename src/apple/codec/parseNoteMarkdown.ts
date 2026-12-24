@@ -49,13 +49,17 @@ function highlightMarks(this: Processor) {
 type ParseNoteMarkdownResult = { paragraphs: FormatParagraph[]; text: string; /** 0-based source line of each paragraph. */ lines: number[] };
 
 // A line's kind from its start, after any quote markers; the text may hold Apple's soft line breaks.
-const FENCE = /^([ \t]*)(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(`{3,}(?=[^`]*$)|~{3,})/;
+const FENCE = /^([ \t]*)(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(`{3,}(?=[^`]*$)|~{3,})[ \t]*(.*?)[ \t]*$/s;
 const HEADING = /^[ \t]*(#{1,6})(?:[ \t]+(.*?))??(?:[ \t]+#+)?[ \t]*$/s;
 const DIVIDER = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const LIST = /^([ \t]*)([-+*]|(\d{1,9})[.)])(?:[ \t]+(.*))?$/s;
 const CHECKBOX = /^\[([ xX])\](?:[ \t]+(.*))?$/s;
 
-/** What a line is to a code block, with its text as code. */
+// Notes code has no language, so a block's first line holds it. Only these names read back as one: any other first line is code.
+const LANGUAGES = new Set("bash c c# c++ clojure cpp cs csharp css csv dart diff docker dockerfile elixir erlang fish fortran go graphql groovy haskell html ini java javascript js json json5 jsonc jsx julia kotlin kt latex lisp lua makefile markdown matlab md mermaid nginx objc objective-c ocaml perl php plaintext powershell proto protobuf ps1 py python r rb rs ruby rust sass scala scss sh shell sql svelte svg swift terraform tex toml ts tsx typescript vb vim vue xml yaml yml zig zsh".split(" "));
+export const isLanguage = (line: string) => LANGUAGES.has(line.trimEnd().toLowerCase());
+
+/** What a line is to a code block, with its text as code; the line that opens one has its language. */
 type CodeLine = { at: "opens" | "in" | "closes"; text: string };
 /** Follows a note's code blocks line by line, for every reader of markdown: null for a line outside them. */
 export function codeScanner(): (raw: string) => CodeLine | null {
@@ -74,7 +78,7 @@ export function codeScanner(): (raw: string) => CodeLine | null {
     if (!opens) return null;
     const mark = opens[2]!;
     fence = { close: new RegExp(`^[ \\t]*${mark[0]}{${mark.length},}[ \\t]*$`), indent: new RegExp(`^[ \\t]{0,${opens[1]!.length}}`), quote: count };
-    return { at: "opens", text: "" };
+    return { at: "opens", text: opens[3]! };
   };
 }
 
@@ -142,7 +146,8 @@ function readLines(lines: readonly string[]): NoteLine[] {
     quote = count;
     if (block) {
       lists.close();
-      empty = line;
+      if (block.text) code(block.text, line);
+      else empty = line;
       return;
     }
     const heading = HEADING.exec(rest);
