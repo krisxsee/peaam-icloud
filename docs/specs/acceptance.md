@@ -1,5 +1,18 @@
 # Acceptance
 How we check [requirements.md](../requirements.md). A request passes when it lands first try, exactly as asked.
+## Core run
+`bun run check`: every main use case on real Apple Notes, before each release and after each group of changes. No AI takes part, so a failure is Peaam's or Apple's.
+- It runs on the local service, with the folder Notes unshared, in one folder it empties at the end: two notes, about 15 writes, under a minute.
+- Create: a note with the main formats, a drawing, a photo, a PDF, a card, a dead address and a link to the second note reads back as sent. The same create sent again makes nothing.
+- Edit: one call changes text, styles, a tick, table rows, math, a photo's size, a link and a drawing, and every other line stays. The same edit sent again changes nothing.
+- Undo: the note and its drawing are exactly as before.
+- Three chats edit at the same moment: every change lands.
+- Rewrite: the reply names what left the note.
+- Search: a misspelled word, a word in a table, a tag and a file type each find the note first.
+- Move and rename: the note stays the same, and the link to it takes the new name.
+- Refuse: an unshared folder reads as not found, and an edit of missing text changes nothing.
+- Delete and bring back: the note comes back whole.
+- A new check counts once it catches a planted bug.
 ## Run
 - One agent, one chat (except parallel tests), one note.
 - Sonnet leads the journeys as a real user in an incognito Cowork chat: the real connector through the Claude app in a browser, no scripts, no knowledge of the repo. It replies as soon as Cowork is done.

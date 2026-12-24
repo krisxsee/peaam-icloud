@@ -1,0 +1,220 @@
+// The core run of docs/specs/acceptance.md: every main use case through the connector on real Apple Notes, with two notes.
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { version } from "../package.json";
+import { sign } from "../src/crypto";
+
+const FOLDER = process.argv[2] ?? "Trip/Archive/Core";
+const stamp = new Date().toISOString().slice(5, 19).replace(/\D/g, "");
+const TRIP = `Core trip ${stamp}`, BAGS = `Core bags ${stamp}`;
+
+const client = new Client({ name: "core", version });
+await client.connect(new StreamableHTTPClientTransport(new URL(`http://localhost:${process.env.PORT ?? 3000}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${sign("dev-mcp")}` } } }));
+
+type Reply = { text: string; pictures: number; error: boolean };
+let calls = 0;
+async function call(name: string, args: Record<string, unknown>): Promise<Reply> {
+  calls++;
+  const { content, isError } = await client.callTool({ name, arguments: args }) as { content: { type: string; text?: string }[]; isError?: boolean };
+  return { text: content.map((c) => c.text ?? "").join("\n"), pictures: content.filter((c) => c.type === "image").length, error: !!isError };
+}
+// The note alone, from its title line to the first file.
+const noteIn = (reply: string) => reply.slice(Math.max(0, reply.search(/^# /m))).split(/\n+File 1 of /)[0]!.trimEnd();
+const read = async (reference: string) => noteIn((await call("read", { reference, attachments: false })).text);
+const drawing = async (reference: string) => { const { text } = await call("read", { reference, svg: true }); return text.slice(Math.max(0, text.indexOf("<svg"))).trimEnd(); };
+const undoTime = (reply: Reply) => /to undo: (\S+)\. /.exec(reply.text)?.[1];
+const masked = (note: string) => note.replace(/(attachment:|note:|id=")[0-9A-F-]{36}/g, "$1*");
+
+const failures: string[] = [];
+let step = "", began = 0;
+const start = (name: string) => { step = name; began = performance.now(); };
+const done = () => console.log(`${failures.some((f) => f.startsWith(step)) ? "FAIL" : "pass"}  ${step}  ${((performance.now() - began) / 1000).toFixed(1)} s`);
+const expect = (ok: boolean, what: string) => { if (!ok) failures.push(`${step}: ${what}`); };
+/** Two notes line by line, or the first lines that differ. */
+function same(got: string, want: string, what: string) {
+  if (got === want) return;
+  const a = got.split("\n"), b = want.split("\n"), at = b.findIndex((l, i) => l !== a[i]);
+  const i = at < 0 ? b.length : at;
+  failures.push(`${step}: ${what}, line ${i + 1}\n    want ${JSON.stringify(b.slice(i, i + 2))}\n    got  ${JSON.stringify(a.slice(i, i + 2))}`);
+}
+const has = (reply: Reply, ...words: string[]) => { for (const w of words) expect(reply.text.includes(w), `the reply lacks "${w}": ${reply.text.slice(0, 300)}`); };
+
+const SVG = `<svg viewBox="0 0 768 300" ink="pen">
+<path id="rail" d="M60 220 L700 220" fill="none" stroke="#222222"/>
+<circle id="sun" cx="600" cy="90" r="40" fill="none" stroke="#222222"/>
+<text id="label" x="60" y="60" font-size="32">Tokyo</text>
+</svg>`;
+const NOTE = `# ${TRIP}
+Route: Tokyo, then Kanazawa. Pack from [[${BAGS}]]. #coretrip
+
+${SVG}
+
+## Plan
+### Tokyo
+Plain, **bold**, *italic*, ~~struck~~, <u>underlined</u>, ==orange==, <mark color="blue">blue</mark> and \`code\`.
+> Soak before dinner.
+- Senso-ji
+  - Nakamise street
+- Zefirka cafe 👩‍💻
++ Dashed item
+1. Land
+2. Sleep
+- [x] Passports
+- [ ] Power bank
+
+---
+
+| Day | Plan | ¥ |
+| - | - | - |
+| 1 | Arrive, **rest** | 62,000 |
+| 2 | Asakusa | 58,000 |
+| 3 | Shibuya | 60,000 |
+
+\`\`\`ts
+const days = 28; # not a title
+\`\`\`
+
+## Budget
+hotels = 7 × 38,000 = 266,000
+euro = 266,000 / 180 = 1,477.78
+
+## Files
+![Himeji Castle](https://en.wikipedia.org/wiki/Himeji_Castle "photo small")
+![Paper.pdf](https://bitcoin.org/bitcoin.pdf)
+![Todai-ji](https://en.wikipedia.org/wiki/T%C5%8Ddai-ji "small")
+[Tickets](https://www.japan-guide.com/)
+![Gone.jpg](https://www.w3.org/this-file-is-not-there-4471.jpg)`;
+// What the note reads as: files by name and id, everything else as sent.
+const SHAPES = SVG.split("\n").slice(1, -1);
+const READ = NOTE.replace(`[[${BAGS}]]`, `[[${BAGS}|note:*]]`).replace(SVG, "![Drawing](attachment:*)")
+  .replace('![Himeji Castle](https://en.wikipedia.org/wiki/Himeji_Castle "photo small")', '![Himeji Castle.jpg](attachment:* "small")')
+  .replace("![Paper.pdf](https://bitcoin.org/bitcoin.pdf)", '![Paper.pdf](attachment:* "large")')
+  .replace("![Gone.jpg]", "[Gone.jpg]")
+  // A divider is a line of dashes that Notes draws as one, so it reads as text.
+  .replace("\n---\n", "\n\\---\n")
+  // Notes code has no language, so it stays as the block's first line.
+  .replace("```ts\n", "```\nts\n");
+const untitled = (note: string) => note.replace(/!\[[^\]]*\]\(https:\/\/www\.japan-guide\.com/, "![](https://www.japan-guide.com");
+const create = { folder: FOLDER, notes: [NOTE, `# ${BAGS}\nFor [[${TRIP}]].\n- [ ] Rain jackets`] };
+
+try {
+  start("create a note with everything");
+  const made = await call("create", create);
+  has(made, "2 of 2 created", "this-file-is-not-there-4471.jpg", "404");
+  expect(made.pictures === 1, `${made.pictures} drawing pictures, 1 expected`);
+  const [trip, bags] = [...made.text.matchAll(/\(note:([0-9A-F-]{36})\)/g)].map((m) => `note:${m[1]}`);
+  if (!trip || !bags) throw new Error(`No notes to go on with: ${made.text}`);
+  done();
+
+  start("send the same create again");
+  const again = await call("create", create);
+  expect(again.text.split("Already created").length === 3, `made again: ${again.text.slice(0, 300)}`);
+  done();
+
+  start("read it back whole");
+  const whole = await call("read", { reference: trip });
+  const before = noteIn(whole.text), sketch = await drawing(trip);
+  same(masked(before), READ, "the note differs from the one sent");
+  expect(SHAPES.every((l) => sketch.includes(l)), `the drawing lost a shape: ${sketch}`);
+  has(whole, "Peer-to-Peer Electronic Cash");
+  expect(whole.pictures >= 2, `${whole.pictures} pictures came, the photo and the drawing expected`);
+  const bagsBefore = await read(bags);
+  same(masked(bagsBefore), `# ${BAGS}\nFor [[${TRIP}|note:*]].\n- [ ] Rain jackets`, "the second note differs");
+  expect(before.includes(`|${bags}]]`) && bagsBefore.includes(`|${trip}]]`), "the notes link elsewhere");
+  done();
+
+  start("edit every kind of content in one call");
+  const photo = /!\[Himeji Castle[^\n]*"small"\)/.exec(before)?.[0] ?? "no photo";
+  const changes: [string, string][] = [
+    ["Tokyo, then Kanazawa", "Tokyo, then Hiroshima"],
+    ["**bold**", "bold"],
+    ['<mark color="blue">blue</mark>', '<mark color="pink">blue</mark>'],
+    ["- [ ] Power bank", "- [x] Power bank\n- [ ] Sunscreen"],
+    ["| 2 | Asakusa | 58,000 |", "| 2 | Asakusa, Skytree | 61,000 |\n| 2b | Ueno | 0 |"],
+    ["| 3 | Shibuya | 60,000 |\n", ""],
+    ["hotels = 7 × 38,000 = 266,000", "hotels = 7 × 40,000 = 280,000"],
+    [photo, photo.replace('"small"', '"large"')],
+    ["[Tickets](https://www.japan-guide.com/)", '![Tickets](https://www.japan-guide.com/ "small")'],
+  ];
+  const edit = { reference: trip, edits: [...changes.map(([old, fresh]) => ({ old, new: fresh })), { old: '<circle id="sun" cx="600"', new: '<circle id="sun" cx="500"' }] };
+  const edited = await call("edit", edit);
+  expect(!edited.error, edited.text.slice(0, 400));
+  const after = await read(trip), redrawn = await drawing(trip);
+  // The card takes the page's own title.
+  same(untitled(masked(after)), untitled(masked(changes.reduce((note, [old, fresh]) => note.replace(old, () => fresh), before))), "more or less than asked changed");
+  same(masked(redrawn), masked(sketch.replace('cx="600"', 'cx="500"')), "the drawing changed elsewhere");
+  done();
+
+  start("send the same edit again");
+  const twice = await call("edit", edit);
+  has(twice, "Already in");
+  same(await read(trip), after, "the note changed");
+  done();
+
+  start("undo, exactly");
+  const undone = await call("edit", { reference: trip, restore: undoTime(edited) });
+  has(undone, "Taken out:", "Back in the note:");
+  const restored = await read(trip);
+  same(restored, before, "undo left a difference");
+  same(await drawing(trip), sketch, "undo left the drawing different");
+  done();
+
+  // The first write goes out alone, and the two behind it as one.
+  start("three chats edit at the same moment");
+  const three: [string, string][] = [["+ Dashed item", "+ Dashed item, first chat"], ["2. Sleep", "2. Sleep, second chat"], ["- [ ] Power bank", "- [x] Power bank"]];
+  const answers = await Promise.all(three.map(([old, fresh]) => call("edit", { reference: trip, edits: [{ old, new: fresh }] })));
+  expect(answers.every((r) => !r.error), answers.map((r) => r.text.slice(0, 200)).join(" | "));
+  const joined = await read(trip);
+  same(joined, three.reduce((note, [old, fresh]) => note.replace(old, fresh), restored), "a change was lost");
+  done();
+
+  start("rewrite the whole note, dropping things");
+  const less = joined.replace(`${photo}\n`, "").replace("> Soak before dinner.\n", "");
+  const rewritten = await call("edit", { reference: trip, markdown: less });
+  has(rewritten, "Taken out:", "Himeji Castle", "Soak before dinner");
+  same(await read(trip), less, "the note differs from the rewrite");
+  done();
+
+  start("find it");
+  const finds = await Promise.all([{ query: "zefrika" }, { query: "asakusa", folder: FOLDER }, { query: "#coretrip" }, { type: "pdf", folder: FOLDER }].map((q) => call("search", q)));
+  finds.forEach((r, i) => expect(/note:([0-9A-F-]{36})/.exec(r.text)?.[0] === trip, `search ${i + 1} put another note first: ${r.text.slice(0, 300)}`));
+  done();
+
+  start("rename and move into a new folder");
+  const moved = await call("move", { reference: trip, name: `${TRIP} moved`, folder: `${FOLDER}/Sub ${stamp}` });
+  expect(!moved.error, moved.text);
+  const there = await call("read", { reference: `${TRIP} moved`, attachments: false });
+  has(there, `folder: ${FOLDER}/Sub ${stamp}`);
+  const renamed = less.replace(TRIP, `${TRIP} moved`);
+  same(noteIn(there.text), renamed, "the note changed on the way");
+  same(await read(bags), bagsBefore.replace(TRIP, `${TRIP} moved`), "the link lost the new name");
+  done();
+
+  start("refuse what isn't shared or isn't there");
+  // Every account has the folder Notes, and the test account keeps it unshared.
+  const [unshared, unknown, missing] = await Promise.all([
+    call("search", { folder: "Notes" }), call("search", { folder: `Nowhere ${stamp}` }),
+    call("edit", { reference: trip, edits: [{ old: "a line nobody wrote", new: "Senso-ji" }] }),
+  ]);
+  expect(unshared.error && unshared.text.replace("Notes", "") === unknown.text.replace(`Nowhere ${stamp}`, ""), `an unshared folder doesn't read as not found: ${unshared.text.slice(0, 200)}`);
+  expect(missing.error, `an edit of missing text answered: ${missing.text.slice(0, 200)}`);
+  done();
+
+  start("delete and bring back");
+  has(await call("delete", { reference: trip }), "Recently Deleted");
+  expect((await call("read", { reference: trip })).error, "a deleted note still opens");
+  const back = await call("move", { reference: trip, folder: FOLDER });
+  expect(!back.error, back.text);
+  same(await read(trip), renamed, "the note came back different");
+  done();
+} catch (e) { failures.push(`${step}: stopped, ${e instanceof Error ? e.message : e}`); done(); }
+
+start("clean up");
+const left = [...((await call("read", { reference: FOLDER })).text).matchAll(/Core (?:trip|bags) \d+[^\n]*?\((note:[0-9A-F-]{36})\)/g)].map((m) => m[1]!);
+if (left.length) has(await call("delete", { references: left }), "Recently Deleted");
+await call("delete", { reference: `${FOLDER}/Sub ${stamp}` });
+expect(!/\(note:/.test((await call("read", { reference: FOLDER })).text), "a note stayed");
+done();
+await client.close();
+console.log(failures.length ? `\n${failures.join("\n")}\n\n${failures.length} failed.` : `\nEverything holds, in ${calls} calls.`);
+process.exit(failures.length ? 1 : 0);
