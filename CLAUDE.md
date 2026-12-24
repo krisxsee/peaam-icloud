@@ -29,12 +29,12 @@ All lowercase. type: what was done in 1-7 words. Types: feat, fix, refactor, per
 Test only on the deployed service, and only when the user asks for a test. Never ask the user to sign in, open a session or check anything.
 - Haiku and Sonnet do every test as the `notes-user` agent, which holds only Apple Notes and the web, never the codebase. They get only a folder and plain, brief messages as a user would write them, with no hint about tools, search or formatting. A hint hides the fault the test should find. Your own hand-written calls prove nothing.
 - Judge only by requirements.md, mcp.md and what the Notes app shows. Anything else about Apple Notes is a guess: ask the user, never state it.
-- Judge by `data/dev-mcp.log.jsonl` first; the agent's summary can overstate. Then check each note in the Notes app with background app tools only. Never take over the screen.
+- Judge by rereading each whole chat with every tool call and reply, as docs/test/agent-native.md "Run" says; the agent's summary can overstate. `data/dev-mcp.log.jsonl` adds times and errors. Check each note in the Notes app with background app tools only. Never take over the screen.
 - Dev server not running: `bun run dev`. `.mcp.json` runs `.claude/mcp-proxy.ts`; code changes apply on the next call, with no sign-in or restart. New tool wording reaches agents only in a new session, never through a reconnect, so test new wording from a fresh session.
 - No scripts, unit tests or curl on internal modules (`AppleClient`, store, core, codec) to check behavior: scripts know the syntax that agents must guess.
 - Each agent works in one folder, Test/haiku or Test/sonnet, and leaves its notes there. Notes outside them are read-only.
-- Test once, when the change is finished, as docs/test/journeys.md "Run" says.
-- The journeys in docs/test/journeys.md set the messages. The first note must read well as it lands; fix a flaw there in the service, never with another message.
+- Test once, when the change is finished, as docs/test/agent-native.md "Run" says.
+- Chat 1 and Chat 2 in docs/test/agent-native.md set the messages. The first note must read well as it lands; fix a flaw there in the service, never with another message.
 - A copy proves only copying. Send many items in one call rather than one call each.
 ### Git
 All lowercase. type: what was done in 1-7 words. Types: feat, fix, refactor, perf, docs, chore. One line only, nothing else.
@@ -53,6 +53,6 @@ All lowercase. type: what was done in 1-7 words. Types: feat, fix, refactor, per
 - [architecture.md](docs/specs/architecture.md): how and where.
 - [apple.md](docs/specs/apple.md): Apple's side.
 - [acceptance.md](docs/test/acceptance.md): what a user sees pass.
-- [journeys.md](docs/test/journeys.md): what a user asks.
+- [agent-native.md](docs/test/agent-native.md): what a user asks, and how well AI does it.
 - [regression.md](docs/test/regression.md): what must keep working.
 - [CHANGELOG.md](CHANGELOG.md): what changed, per version.
