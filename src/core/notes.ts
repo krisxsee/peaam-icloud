@@ -48,6 +48,8 @@ type ReadNote = {
   editable: boolean; reason?: string; attachments: AttachmentInfo[]; files: Map<string, CloudKitRecord>;
   /** Lines devices changed since this service's last write. */
   merged?: string;
+  /** For a version: the files the note still has now. */
+  still?: Set<string>;
 };
 /** A drawing just written, as a PNG. */
 export type WriteResult = { id: string; changed: boolean; summary: string; title: string; /** The version this edit made, and the one before it. */ at?: number; before?: number; /** [[Titles]] that name no shared note and stay plain text. */ unlinked?: string[]; /** Each drawing this write made, as PNG. */ pictures?: Uint8Array[] };
@@ -432,11 +434,6 @@ export async function noteVersions(client: AppleClient, index: AccountIndex, not
     return [{ at, made: v.made, removed: solid(linesLost(was, v.note)), added: solid(linesLost(v.note, was)) }];
   }).reverse();
 }
-/** One version of a shared note, whole. */
-export async function noteVersion(client: AppleClient, index: AccountIndex, noteId: string, time: string) {
-  await visibleNote(client, index, noteId);
-  return versionBy(client.accountId, noteId, time);
-}
 // The folder a note was in when this service deleted it: move may bring the note back while that folder is shared or gone.
 const deletedKey = (noteId: string) => `deleted:${noteId}`;
 // Web addresses turned into files and drawings replaced by an edit, kept a day per note, so an agent can still use the old address or id.
@@ -450,20 +447,23 @@ function bySource(accountId: string, noteId: string, note: string): (text: strin
   return (text) => known.reduce((t, [url, id]) => !url.startsWith("http") ? (note.includes(url) ? t : t.replaceAll(url, id)) : t.replace(new RegExp(`(!\\[[^\\]\\n]*\\]\\()${escape(url)}(?=[\\s)])`, "g"), `$1attachment:${id}`), text);
 }
 
-export async function readNote(client: AppleClient, index: AccountIndex, noteId: string, drawn = false): Promise<ReadNote> {
+export async function readNote(client: AppleClient, index: AccountIndex, noteId: string, drawn = false, time?: string): Promise<ReadNote> {
   const { record, folderId, related } = await visibleNote(client, index, noteId);
-  const d = await decode(client, index, record, related, drawn);
-  handOut(client.accountId, record.recordName, d.markdown);
-  const merged = changedSince(client.accountId, record.recordName, d.markdown);
+  const then = time ? versionBy(client.accountId, noteId, time) : null, now = classifyNoteRecord(record);
+  // A version's files keep their own records, so its text finds them. It is not what the next edit starts from.
+  const d = await decode(client, index, then?.text ? { ...record, fields: { ...record.fields, TextDataEncrypted: { ...record.fields.TextDataEncrypted!, value: then.text } } } : record, then ? new Map(related) : related, drawn);
+  if (!then) handOut(client.accountId, record.recordName, d.markdown);
+  const merged = then ? "" : changedSince(client.accountId, record.recordName, d.markdown);
   return {
     ...(merged ? { merged } : {}),
+    ...(then ? { still: new Set((now.status === "ok" ? now.embedSlots : []).flatMap((s) => (s.kind === "attachment" ? [s.ref.attachmentIdentifier] : []))) } : {}),
     id: record.recordName,
     title: titleOf(d.classified.titleLine),
     folderId,
     folder: folderPath(index, folderId),
-    modified: stamp(record, "modified"),
+    modified: then?.at ?? stamp(record, "modified"),
     created: stamp(record, "created"),
-    markdown: d.markdown,
+    markdown: then && !drawn ? then.note : d.markdown,
     editable: !d.readOnly,
     reason: d.readOnly,
     attachments: d.attachments,

@@ -12,7 +12,7 @@ import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit"
 import { CANVAS } from "./core/drawing";
 import { BEHIND, changed, STILL_READING, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, type AccountIndex } from "./core/index";
 import { dateOf as date, findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote } from "./core/search";
-import { brief, Conflict, createNote, reserveNotes, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersion, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, Partly, readFiles, readNote } from "./core/notes";
+import { brief, Conflict, createNote, reserveNotes, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, Partly, readFiles, readNote } from "./core/notes";
 import { PICTURE } from "./core/files";
 import { previewImages } from "./core/preview";
 import { allowedFolders, defaultFolder, folderTree, type FolderNode } from "./core/scope";
@@ -167,7 +167,7 @@ function historyText(ref: string, list: Awaited<ReturnType<typeof noteVersions>>
   const all = list.map((v, i) => [`${isoTime(v.at)}, ${ago(v.at)}, ${v.made}${i === list.length - 1 ? ", oldest kept" : ""}:`, ...some("-", v.removed), ...some("+", v.added)].join("\n"));
   let room = NOTE_PART;
   const fit = all.filter((v) => (room -= v.length) > 0), left = all.length - fit.length;
-  return [`${ref}, versions newest first, each with what it changed from the one below it. To go back to before a change, pass edit restore and the time of the version below it; later changes leave and stay here as versions. history with a time returns that version whole. When several fit the request, ask the user which, by when it was and what changed.`,
+  return [`${ref}, versions newest first, each with what it changed from the one below it. To go back to before a change, pass edit restore and the time of the version below it; later changes leave and stay here as versions. history with a time reads that version whole, with the files the note no longer has, so look there before you restore. When several fit the request, ask the user which, by when it was and what changed.`,
     ...fit, ...(left ? [`${left} older version(s) not shown: ${list.slice(fit.length).map((v) => isoTime(v.at)).join(", ")}.`] : [])].join("\n");
 }
 // A version's age, since the user's time zone is unknown.
@@ -417,7 +417,7 @@ function buildServer(account: string | null): McpServer {
         section: manyRefs.optional().describe("A heading or several, to read those parts alone. For a question or change about some parts of a note."),
         attachments: z.preprocess((v) => (v === true || v === "true" || v === "all" ? undefined : v === "false" ? false : typeof v === "string" ? [v] : v), z.union([z.literal(false), z.array(z.string())]).optional()).describe("File ids from a read, for those files alone. false for the text alone, when you have seen the files already. A picture or document alone comes larger or longer."),
         svg: z.boolean().optional().describe("Drawings as svg code instead of pictures, all or those in attachments. Only to change a drawing or reuse its lines; to see one, its picture is enough."),
-        history: z.preprocess((v) => (v === "true" ? true : v === false || v === "false" ? undefined : v), z.union([z.literal(true), z.string()]).optional()).describe("true for the note's versions from the last 7 days, with time and change; a version's time for that version whole."),
+        history: z.preprocess((v) => (v === "true" ? true : v === false || v === "false" ? undefined : v), z.union([z.literal(true), z.string()]).optional()).describe("true for the note's versions from the last 7 days, with time and change; a version's time to read that version whole, with the files the note no longer has."),
       },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
@@ -449,15 +449,12 @@ function buildServer(account: string | null): McpServer {
           }
         }
 
-        if (history) {
+        if (history === true) {
           const parts = await Promise.all(refs.map(async (r) => {
             try {
               const ref = await resolve(ctx, r);
               if (ref.kind !== "note") throw new EditRefused(`"${r}" is a folder; only notes have a history.`);
-              if (history === true) return historyText(noteRef(ref.id), await noteVersions(client, index, ref.id));
-              const version = await noteVersion(client, index, ref.id, history);
-              const { shown, next } = partOf(version.note, refs.length === 1 ? Number(cursor) || 0 : 0);
-              return `${noteRef(ref.id)} as it was at ${isoTime(version.at)}:\n\n${shown}${next === undefined ? "" : `\n\nMore: read ${noteRef(ref.id)} with history "${history}" and cursor "${next}".`}`;
+              return historyText(noteRef(ref.id), await noteVersions(client, index, ref.id));
             } catch (e) {
               if (refs.length === 1) throw e;
               return `${r}: ${describeError(e)}`;
@@ -471,7 +468,7 @@ function buildServer(account: string | null): McpServer {
           try {
             const ref = await resolve(ctx, r);
             if (ref.kind !== "note") throw new EditRefused(`"${r}" is a folder; read it alone to list its notes.`);
-            return { r, note: await readNote(client, index, ref.id, svg) };
+            return { r, note: await readNote(client, index, ref.id, svg, history) };
           } catch (e) {
             if (one) throw e;
             return { r, error: describeError(e) };
@@ -491,7 +488,7 @@ function buildServer(account: string | null): McpServer {
             `title: ${note.title}`,
             `reference: ${noteRef(note.id)}`,
             `folder: ${note.folder}`,
-            `modified: ${date(note.modified)}`,
+            ...(history ? [`version: the note as it was at ${isoTime(note.modified)}`] : [`modified: ${date(note.modified)}`]),
             ...(note.editable ? [] : [`editable: no (${note.reason ?? "read-only"})`]),
             ...(note.merged ? [note.merged] : []),
           ];
@@ -507,14 +504,16 @@ function buildServer(account: string | null): McpServer {
             if (part.unfit.length && !svg) head.push(`section: no heading fits ${part.unfit.map((s) => `"${s}"`).join(", ")}${part.text === note.markdown ? ", so this is the whole note" : ""}.`);
             const body = svg ? drawn.join("\n\n") || "No drawing here reads as svg. Pass its id in attachments to see its picture." : part.text, start = one && cursor ? Number(cursor) || 0 : 0;
             // The files shown are those in the text shown, so a part or section brings its own.
-            const filesIn = (text: string) => (svg ? [] : note.attachments.filter((a) => isReadable(a.type) && text.includes(`attachment:${a.id}`)).map((a) => a.id));
+            const filesIn = (text: string) => (svg ? [] : note.attachments.filter((a) => isReadable(a.type) && text.includes(`attachment:${a.id}`) && !note.still?.has(a.id)).map((a) => a.id));
+            const still = note.attachments.filter((a) => note.still?.has(a.id) && body.includes(`attachment:${a.id}`));
+            if (still.length && !svg) head.push(`files still in the note now, not repeated here: ${still.map((a) => `${a.name} (attachment:${a.id})`).join(", ")}`);
             // The first note is cut to fit; a later one that doesn't fit whole with its files waits for the next read.
             const need = body.length + (attachments === false ? 0 : filesIn(body).length * PICTURE);
             if (blocks.length && need > room) { left.push(`${note.title} (${noteRef(note.id)})`); continue; }
             const { shown, next } = partOf(body, start);
-            const same = [...(section?.length ? [`section ${JSON.stringify(section)}`] : []), ...(svg ? ["svg true"] : []), ...(attachments === undefined ? [] : [`attachments ${JSON.stringify(attachments)}`])];
+            const same = [...(history ? [`history "${history}"`] : []), ...(section?.length ? [`section ${JSON.stringify(section)}`] : []), ...(svg ? ["svg true"] : []), ...(attachments === undefined ? [] : [`attachments ${JSON.stringify(attachments)}`])];
             const more = next === undefined ? "" : `\n\nMore: read ${noteRef(note.id)} with ${[...same, `cursor "${next}"`].join(", ")}.`;
-            if (!svg && body === note.markdown) noteShown(client.accountId, note, start, next ?? body.length);
+            if (!svg && !history && body === note.markdown) noteShown(client.accountId, note, start, next ?? body.length);
             const files = filesIn(shown);
             room -= shown.length + (attachments === false ? 0 : files.length * PICTURE);
             if (files.length && attachments === false) head.push(`files: ${files.length}, contents left out.`);

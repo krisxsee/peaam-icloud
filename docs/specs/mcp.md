@@ -39,7 +39,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - A read waits up to 45 seconds for files. A file that comes later is named, and the note still arrives.
 - `attachments` with ids returns those files alone. With one id, `cursor` is the page to go on from. `false` leaves files out.
 - `svg` returns drawings as code.
-- `history: true` lists the note's versions, with time and change. `history` with a time returns that version whole.
+- `history: true` lists the note's versions, with time and change. `history` with a time reads that version as any note, with the files the note no longer has. Files still in the note are named, and load by id.
 - When a device changed a note since the AI's last write, the read lists those lines, so the AI keeps them and parts texts that ran together.
 - A long note comes in parts of about 40,000 characters, each with the cursor for the next.
 - Several notes share one part with their files. Notes that don't fit whole with their files are named to read next.
