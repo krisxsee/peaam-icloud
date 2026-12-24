@@ -17,7 +17,7 @@ type Clip = { areas: Area[]; slack: number; tile?: boolean };
 type Mark = ({ points: Point[]; ink: Ink; color: Color; width: number; sway: boolean; dash?: number[] } | (Area & { color: Color; sway: boolean; ink: Ink })) & { part: number; cut: Eraser[]; clip: Clip[] };
 /** A dark part of a mask: an area, or a line with the half width it erases on each side. */
 type Eraser = { points: Point[]; reach: number };
-type Style = { fill: string; stroke: string; strokeWidth: number; opacity: number; fillOpacity: number; strokeOpacity: number; ink: Ink; weight: Weight | null; named: boolean; sway: boolean; dash: number[]; matrix: Matrix; fontSize: number; anchor: string; baseline: string; odd: boolean; tips: [string, string]; mask: Eraser[]; clip: Clip[] };
+type Style = { fill: string; stroke: string; strokeWidth: number; opacity: number; fillOpacity: number; strokeOpacity: number; ink: Ink; weight: Weight | null; sway: boolean; dash: number[]; matrix: Matrix; fontSize: number; anchor: string; baseline: string; odd: boolean; tips: [string, string]; mask: Eraser[]; clip: Clip[] };
 
 /** The width of an Apple Notes drawing canvas, in points. */
 export const CANVAS = 768;
@@ -498,19 +498,19 @@ function readSvg(written: string, capped = true): Read {
   const paint = (s: Style, kind: "fill" | "stroke") => colorOf(s[kind], s.opacity * s[`${kind}Opacity` as const]);
 
   const marks: Mark[] = [], labels: Label[] = [], parts: Part[] = [];
-  const base: Style = { fill: "", stroke: "", strokeWidth: widthOf(DEFAULT.ink, DEFAULT.weight), opacity: 1, fillOpacity: 1, strokeOpacity: 1, ink: DEFAULT.ink, weight: DEFAULT.weight, named: false, sway: true, dash: [], matrix: IDENTITY, fontSize: 16, anchor: "start", baseline: "", odd: false, tips: ["", ""], mask: [], clip: [] };
+  const base: Style = { fill: "", stroke: "", strokeWidth: widthOf(DEFAULT.ink, DEFAULT.weight), opacity: 1, fillOpacity: 1, strokeOpacity: 1, ink: DEFAULT.ink, weight: DEFAULT.weight, sway: true, dash: [], matrix: IDENTITY, fontSize: 16, anchor: "start", baseline: "", odd: false, tips: ["", ""], mask: [], clip: [] };
   // Inside a definition, shapes start from svg's own defaults.
   const bare = { fill: "", stroke: "none", strokeWidth: 1, weight: null, fillOpacity: 1, strokeOpacity: 1, dash: [], tips: ["", ""] as [string, string] };
   // An element's own ink, weight or stroke-width wins over its parent's; children inherit.
   const styleOf = (a: Record<string, string>, up: Style): Style => {
     const number = (name: string, inherited: number) => attr(a, name) ?? inherited;
-    const own = inkOf(a.ink ?? a["data-ink"]), tool = own ?? up.ink;
+    const tool = inkOf(a.ink ?? a["data-ink"]) ?? up.ink;
     const weight = weightOf(a.weight) ?? (attr(a, "stroke-width") === undefined ? up.weight : null);
     const rule = a["fill-rule"] ?? a["clip-rule"];
     const style: Style = {
       fill: a.fill ?? up.fill, stroke: a.stroke ?? up.stroke, strokeWidth: number("stroke-width", weight ? widthOf(tool, weight) : up.strokeWidth),
       opacity: up.opacity * number("opacity", 1), fillOpacity: number("fill-opacity", up.fillOpacity), strokeOpacity: number("stroke-opacity", up.strokeOpacity),
-      ink: tool, weight, named: up.named || !!own, sway: a.sway === undefined ? up.sway : !/^(false|0|no|off)$/i.test(a.sway), dash: a["stroke-dasharray"] === undefined ? up.dash : numbers(a["stroke-dasharray"]), matrix: a.transform ? multiply(up.matrix, transformOf(a.transform)) : up.matrix,
+      ink: tool, weight, sway: a.sway === undefined ? up.sway : !/^(false|0|no|off)$/i.test(a.sway), dash: a["stroke-dasharray"] === undefined ? up.dash : numbers(a["stroke-dasharray"]), matrix: a.transform ? multiply(up.matrix, transformOf(a.transform)) : up.matrix,
       fontSize: attr(a, "font-size", up.fontSize, up.fontSize) ?? up.fontSize, anchor: a["text-anchor"] ?? up.anchor, baseline: a["dominant-baseline"] ?? up.baseline, odd: rule === undefined ? up.odd : rule === "evenodd",
       tips: [a["marker-start"] ?? a.marker ?? up.tips[0], a["marker-end"] ?? a.marker ?? up.tips[1]], mask: up.mask, clip: up.clip,
     };
@@ -606,7 +606,7 @@ function readSvg(written: string, capped = true): Read {
     if (pattern?.tag === "pattern") tile(pattern, own, shapes, style, part, depth);
     const fill = tag === "line" ? null : paint(style, "fill");
     // A shape is an outline unless it names a fill. One naming neither draws in black, and so does a line with an ink and no color; fill="none" alone draws nothing.
-    const stroke = style.strokeWidth > 0 ? paint(style, "stroke") ?? (!style.fill || (style.fill === "none" && !style.stroke && style.named) ? colorOf("black", style.opacity * style.strokeOpacity) : null) : null;
+    const stroke = style.strokeWidth > 0 ? paint(style, "stroke") ?? (!style.fill || (style.fill === "none" && !style.stroke) ? colorOf("black", style.opacity * style.strokeOpacity) : null) : null;
     // Every ink draws by hand unless sway="false" straightens it.
     const { ink, sway, odd, mask: cut, clip } = style, scale = scaleOf(style.matrix);
     // A fill is colored in with the shape's own tool.
