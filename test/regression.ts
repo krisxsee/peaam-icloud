@@ -1,4 +1,4 @@
-// The regression run of docs/specs/regression.md: every main use case through the connector on real Apple Notes, with three notes.
+// The regression run of docs/specs/regression.md: every main use case through the connector on real Apple Notes, with four notes.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { version } from "../package.json";
@@ -6,7 +6,7 @@ import { sign } from "../src/crypto";
 
 const FOLDER = process.argv[2] ?? "Trip/Archive/Core";
 const stamp = new Date().toISOString().slice(5, 19).replace(/\D/g, "");
-const TRIP = `Core trip ${stamp}`, BAGS = `Core bags ${stamp}`;
+const TRIP = `Core trip ${stamp}`, BAGS = `Core bags ${stamp}`, CHATS = `Core chats ${stamp}`;
 
 const client = new Client({ name: "core", version });
 await client.connect(new StreamableHTTPClientTransport(new URL(`http://localhost:${process.env.PORT ?? 3000}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${sign("dev-mcp")}` } } }));
@@ -46,6 +46,7 @@ const SVG = `<svg viewBox="0 0 768 300" ink="pen">
 </svg>`;
 const NOTE = `# ${TRIP}
 Route: Tokyo, then Kanazawa. Pack from [[${BAGS}]]. #coretrip
+Ask [[No such note ${stamp}]].
 
 ${SVG}
 
@@ -92,6 +93,38 @@ const READ = NOTE.replace(`[[${BAGS}]]`, `[[${BAGS}|note:*]]`).replace(SVG, "![D
   .replace("![Paper.pdf](https://bitcoin.org/bitcoin.pdf)", '![Paper.pdf](attachment:* "large")')
   .replace("![Gone.jpg]", "[Gone.jpg]")
   .replace("![Phrases.ogg](https://upload.wikimedia.org/wikipedia/commons/c/c8/Example.ogg)", "![Phrases.ogg](attachment:*)");
+const CARD = '![Tōdai-ji](https://en.wikipedia.org/wiki/T%C5%8Ddai-ji "small")';
+const SHARED = `# ${CHATS}
+## Rows
+| Dish | Price |
+| - | - |
+| Ramen | 900 |
+| Udon | 700 |
+## Past a table
+Book early.
+| Train | Time |
+| - | - |
+| Nozomi | 2 h |
+## Same line moved
+- Alps
+- Bridge
+- Castle
+- Dunes
+## Same line
+Dinner at 19:00.
+## Link
+[Tickets](https://www.japan-guide.com/) for two.
+## Numbers
+1. Land
+2. Sleep
+3. Eat
+## Two cards
+Day one
+${CARD}
+Day two
+${CARD}`;
+/** What stands under one heading. */
+const under = (note: string, heading: string) => (note.split(`## ${heading}\n`)[1] ?? "nothing").split(/\n+## /)[0]!.trimEnd();
 const untitled = (note: string) => note.replace(/!\[[^\]]*\]\(https:\/\/www\.japan-guide\.com/, "![](https://www.japan-guide.com");
 const create = { folder: FOLDER, notes: [NOTE, `# ${BAGS}\nFor [[${TRIP}]].\n- [ ] Rain jackets`] };
 
@@ -180,6 +213,31 @@ try {
   same(await read(trip), less, "the note differs from the rewrite");
   done();
 
+  // The second chat writes from what it read before the first chat's change. The first change stands, as a user's would.
+  start("two chats change the same places");
+  const shared = `note:${/\(note:([0-9A-F-]{36})\)/.exec((await call("create", { folder: FOLDER, markdown: SHARED })).text)?.[1]}`;
+  await read(shared);
+  const chat = async (...edits: [string, string][]) => { const r = await call("edit", { reference: shared, edits: edits.map(([old, fresh]) => ({ old, new: fresh })) }); expect(!r.error, r.text.slice(0, 300)); return r; };
+  await chat(["| Udon | 700 |", "| Udon | 750 |\n| Soba | 800 |"], ["| Nozomi | 2 h |", "| Nozomi | 2 h 15 |"], ["- Alps\n- Bridge\n", "- Bridge\n- Alps\n"], ["19:00", "20:00"], ["[Tickets]", "[Passes]"]);
+  const late = await chat(["| Udon | 700 |", "| Udon | 700 |\n| Tempura | 1,200 |"], ["Book early.\n| Train | Time |\n| - | - |\n| Nozomi | 2 h |", "| Train | Time |\n| - | - |\n| Nozomi | 2 h |\nBook early."], ["- Alps\n- Bridge\n- Castle\n- Dunes", "- Bridge\n- Castle\n- Dunes\n- Alps"], ["Dinner at 19:00.", "Dinner at 18:00."]);
+  const link = await chat(["[Tickets](https://www.japan-guide.com/) for two.", "[Tickets](https://www.japan-guide.com/) for four."]);
+  const both = await read(shared);
+  same(under(both, "Rows"), "| Dish | Price |\n| - | - |\n| Ramen | 900 |\n| Udon | 750 |\n| Soba | 800 |\n| Tempura | 1,200 |", "a table row was lost");
+  same(under(both, "Past a table"), "| Train | Time |\n| - | - |\n| Nozomi | 2 h 15 |\nBook early.", "a line moved past a changed table");
+  same(under(both, "Same line moved").split("\n").sort().join("\n"), "- Alps\n- Bridge\n- Castle\n- Dunes", "a line both moved");
+  same(under(both, "Same line"), "Dinner at 20:00.", "the first change to a line gave way");
+  has(late, "20:00", "18:00");
+  same(under(both, "Link"), "[Passes](https://www.japan-guide.com/) for two.", "a renamed link");
+  has(link, "Passes", "for four");
+  done();
+
+  start("take out the first number and the second card");
+  await chat(["1. Land\n", ""], [`Day two\n${CARD}`, "Day two"]);
+  const fewer = await read(shared);
+  same(under(fewer, "Numbers"), "1. Sleep\n2. Eat", "the list");
+  same(under(fewer, "Two cards"), `Day one\n${CARD}\nDay two`, "the cards");
+  done();
+
   start("find it");
   const finds = await Promise.all([{ query: "zefrika" }, { query: "asakusa", folder: FOLDER }, { query: "#coretrip" }, { type: "pdf", folder: FOLDER }, { query: "phrases", folder: FOLDER }].map((q) => call("search", q)));
   finds.forEach((r, i) => expect(/note:([0-9A-F-]{36})/.exec(r.text)?.[0] === trip, `search ${i + 1} put another note first: ${r.text.slice(0, 300)}`));
@@ -231,7 +289,7 @@ try {
 } catch (e) { failures.push(`${step}: stopped, ${e instanceof Error ? e.message : e}`); done(); }
 
 start("clean up");
-const left = [...((await call("read", { reference: FOLDER })).text).matchAll(/Core (?:trip|bags) \d+[^\n]*?\((note:[0-9A-F-]{36})\)/g)].map((m) => m[1]!);
+const left = [...((await call("read", { reference: FOLDER })).text).matchAll(/Core (?:trip|bags|chats) \d+[^\n]*?\((note:[0-9A-F-]{36})\)/g)].map((m) => m[1]!);
 if (left.length) has(await call("delete", { references: left }), "Recently Deleted");
 for (const sub of [`Sub ${stamp}`, `Sub ${stamp} done`]) await call("delete", { reference: `${FOLDER}/${sub}` });
 expect(!/\(note:/.test((await call("read", { reference: FOLDER })).text), "a note stayed");
