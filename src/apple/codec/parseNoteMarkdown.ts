@@ -10,6 +10,7 @@ import remarkParse from "remark-parse";
 import { unified, type Processor } from "unified";
 import {
   highlightIndex,
+  holdsIndent,
   MARK_OPEN,
   PLAIN_STYLE,
   pushSpan,
@@ -19,6 +20,7 @@ import {
   type InlineStyle,
 } from "./noteFormat.js";
 import { ListLayout } from "./listLayout.js";
+import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "./noteAttachments.js";
 
 // The one markdown dialect, read and written: only ~~two tildes~~ strike through.
 export const markdown = unified().use(remarkParse).use(remarkGfm, { tablePipeAlign: false, singleTilde: false }).use(highlightMarks).freeze();
@@ -99,7 +101,7 @@ export function parseNoteMarkdown(source: string): ParseNoteMarkdownResult {
   for (const { inline: marked, code, line, ...at } of noteLines) {
     const push = (from: LineStart, text: string, spans: InlineSpan[]) => {
       // Trailing whitespace is outside the projection, so an edit deletes it instead of failing verification.
-      const paragraph = trimTrailingWhitespace({ ...from, text, spans, start });
+      const paragraph = trimTrailingWhitespace({ ...from, indent: holdsIndent(from.kind, text) ? from.indent : 0, text, spans, start });
       paragraphs.push(paragraph);
       lines.push(line);
       start += paragraph.text.length + 1;
@@ -160,7 +162,10 @@ function readLines(lines: readonly string[]): NoteLine[] {
     const list = DIVIDER.test(rest) ? null : LIST.exec(rest);
     if (!list) {
       lists.unnumbered();
-      out.push({ ...body(quote), inline: DIVIDER.test(rest) ? "---" : rest.replace(/^[ \t]+/, ""), line });
+      const words = rest.replace(/^[ \t]+/, ""), column = columns(rest.slice(0, rest.length - words.length));
+      // One space is a slip; two stand a plain line in, as in a list.
+      const indent = column > 1 && words && words !== FFFC && !DIVIDER.test(rest) ? lists.indentAt(column) : 0;
+      out.push({ ...body(quote), indent, inline: DIVIDER.test(rest) ? "---" : words, line });
       return;
     }
     const [, space, marker, number, text = ""] = list;

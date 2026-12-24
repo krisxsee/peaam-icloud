@@ -21,7 +21,7 @@ import { grants, kept, noteIndex, replicaId } from "../store";
 import { applyEdits, CARD_LINES, cardDisplay, drawingLine, EditRefused, Fault, fileDisplay, formatEmbedMarker, fromMarkdown, LIST_ITEM, Missing, normalize, ROW, SEPARATOR, svgId, toMarkdown, withDrawings, withSize, withSvgs, type Edit } from "./edit";
 import { asLink, draft, linkPin, linkTitle, type Draft, type DraftContext, type Use } from "./draft";
 import { INVISIBLE_RE, layoutNote, merge, tableRuns, type Kept, type Layout } from "./layout";
-import { QUICK_NOTES, descendants, fixedFolder, isTrash, titleKey, titleOf, placement, stamp, embedText, folderPath, noteById, refreshIndex, rememberFolder, sharedTitle, rememberMaps, rememberNote, rememberPlacement, rememberTag, replicaMaps, syncIndex, type AccountIndex, type Embed, type NoteMeta, type ReplicaMaps, type Seen } from "./index";
+import { DEFAULT_FOLDER, QUICK_NOTES, STILL_READING, UNPLACED, descendants, fixedFolder, isTrash, titleKey, titleOf, placement, stamp, embedText, folderPath, noteById, refreshIndex, rememberFolder, sharedTitle, rememberMaps, rememberNote, rememberPlacement, rememberTag, replicaMaps, syncIndex, type AccountIndex, type Embed, type NoteMeta, type ReplicaMaps, type Seen } from "./index";
 import { allowedFolders, defaultFolder } from "./scope";
 import { findFolder } from "./search";
 import type { DrawJob, DrawReply, KeptDrawing } from "./drawing";
@@ -148,6 +148,7 @@ async function fill(client: AppleClient, related: Map<string, CloudKitRecord | n
 // A live note's folder inside the grant as it stands now; anything else reads as not found.
 function visibleFolder(client: AppleClient, index: AccountIndex, record: CloudKitRecord): string {
   const folderId = placement(index, record.recordName, refName(record.fields.Folder));
+  if (folderId === UNPLACED && allowedFolders(client.accountId, index).has(DEFAULT_FOLDER)) throw new EditRefused(STILL_READING);
   if (isGone(record) || !allowedFolders(client.accountId, index).has(folderId)) throw new Gone("Note not found.");
   return folderId;
 }
@@ -1521,6 +1522,13 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
 
 // ---- folder -----------------------------------------------------------------
 
+// The Notes app shows folders five levels deep and lists deeper ones side by side.
+const LEVELS = 5;
+function fits(index: AccountIndex, parentId: string, levels: number) {
+  const depth = (id: string | null | undefined): number => (id ? 1 + depth(index.folders.get(id)?.parentId) : 0);
+  if (depth(parentId) + levels > LEVELS) throw new EditRefused(`Nothing was changed: Apple Notes nests folders ${LEVELS} levels deep, and this would make ${depth(parentId) + levels}. Use a shorter path, or a folder higher up.`);
+}
+
 async function createFolder(client: AppleClient, index: AccountIndex, name: string, parentId: string, allowed: Set<string>): Promise<string> {
   if (!allowed.has(parentId)) throw new EditRefused("Parent folder is not shared. Name a path inside a shared folder.");
   const recordName = newId();
@@ -1544,11 +1552,12 @@ async function syncAllowed(client: AppleClient, index: AccountIndex, allowed: Se
 }
 
 // Resolves a folder by reference, path or name, creating missing parts under the nearest shared parent. One at a time per path, so two writes make one folder.
-export function resolveOrCreateFolder(client: AppleClient, index: AccountIndex, folderInput: string, allowed: Set<string>): Promise<{ id: string; made: boolean }> {
-  return withLock(`${client.accountId}:folder:${folderInput.trim().toLowerCase()}`, () => createPath(client, index, folderInput, allowed));
+// `under` is how many levels of folders are to go inside it.
+export function resolveOrCreateFolder(client: AppleClient, index: AccountIndex, folderInput: string, allowed: Set<string>, under = 0): Promise<{ id: string; made: boolean }> {
+  return withLock(`${client.accountId}:folder:${folderInput.trim().toLowerCase()}`, () => createPath(client, index, folderInput, allowed, under));
 }
 
-async function createPath(client: AppleClient, index: AccountIndex, folderInput: string, allowed: Set<string>): Promise<{ id: string; made: boolean }> {
+async function createPath(client: AppleClient, index: AccountIndex, folderInput: string, allowed: Set<string>, under: number): Promise<{ id: string; made: boolean }> {
   // Syncs folders first, so one made on a device is found and one deleted there takes no note.
   if (index.ready) await syncAllowed(client, index, allowed);
   if (isTrash(index, folderInput)) throw new EditRefused("Nothing was changed: only the delete tool puts notes and folders in Recently Deleted. Call delete with the same reference.");
@@ -1568,6 +1577,7 @@ async function createPath(client: AppleClient, index: AccountIndex, folderInput:
     // A new folder with no shared parent named goes where a note with no folder goes.
     if (!parentId) parentId = defaultFolder(index, allowed);
     if (!parentId || !allowed.has(parentId)) throw new EditRefused(`Cannot create "${segments[i]}": ${i ? `"${segments.slice(0, i).join("/")}" is` : "the top level is"} not shared. Leave folder out for the default, or name a path inside a shared folder.`);
+    if (!made) fits(index, parentId, segments.length - i + under);
     parentId = await createFolder(client, index, segments[i]!, parentId, allowed);
     made = true;
   }
@@ -1612,9 +1622,11 @@ export async function moveFolder(client: AppleClient, index: AccountIndex, folde
   // Checked along the path first, so a refused move makes no folder.
   const parts = targetInput.split("/");
   if (parts.some((_, i) => findFolder(index, allowed, parts.slice(0, i + 1).join("/")) === folderId)) throw inside;
-  const targetId = (await resolveOrCreateFolder(client, index, targetInput, allowed)).id;
+  const levels = (id: string): number => 1 + Math.max(0, ...[...index.folders.values()].filter((f) => f.parentId === id).map((f) => levels(f.id)));
+  const targetId = (await resolveOrCreateFolder(client, index, targetInput, allowed, levels(folderId))).id;
   if (descendants(index, folderId).has(targetId)) throw inside;
   if (index.folders.get(folderId)?.parentId === targetId) return { id: folderId, changed: false, summary: `Already in ${folderPath(index, targetId)}.`, title: index.folders.get(folderId)?.title ?? "" };
+  fits(index, targetId, levels(folderId));
   await writeFolder(client, folderId, buildFolderMoveFields(targetId, Date.now()), targetId);
   const title = index.folders.get(folderId)?.title ?? "";
   rememberFolder(client.accountId, index, { id: folderId, title, parentId: targetId });

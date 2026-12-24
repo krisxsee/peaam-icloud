@@ -89,6 +89,7 @@ A note is one markdown document, and each line break is a paragraph. Beyond stan
 | `name = value`, one per line | Math with its result |
 | `<svg>` on its own lines | Drawing |
 
+- Two spaces before a line, plain or in a list, stand it one level in.
 - Headings deeper than ### land as ###.
 - A `[[Title]]` with no matching note stays text.
 - Table column alignment is left out, and the reply says so.

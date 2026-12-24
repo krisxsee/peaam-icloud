@@ -18,7 +18,7 @@ import {
   decodeNoteFormat,
   effectiveStart,
   inlineStylesEqual,
-  isListKind,
+  holdsIndent,
   KIND_TO_STYLE,
   normalizeSpans,
   overlayInlineStyle,
@@ -315,7 +315,7 @@ function overlayParagraphStyle(piece: AttributeRun, plan: ParagraphPlan): void {
     return;
   }
 
-  const needIndent = isListKind(desired.kind) && current.indent !== desired.indent;
+  const needIndent = holdsIndent(desired.kind, desired.text) && (piece.paragraphStyle?.indent ?? 0) !== desired.indent;
   const needQuote = current.blockQuoteLevel !== desired.blockQuoteLevel;
   const needDone = desired.kind === "todoList" && (current.done ?? false) !== (desired.done ?? false);
   const needStart = desired.kind === "numberedList" && effectiveStart(current.startNumber) !== effectiveStart(desired.startNumber);
@@ -361,7 +361,7 @@ function freshParagraphStyle(desired: FormatParagraph, piece: AttributeRun, plan
     ...(desired.kind === "bulletList" || desired.kind === "numberedList" || desired.kind === "dashList" ? { alignment: 0 } : {}),
     ...(was?.alignment ? { alignment: was.alignment } : {}),
     writingDirection: was?.writingDirection || 1,
-    ...(isListKind(desired.kind) && desired.indent > 0 ? { indent: desired.indent } : {}),
+    ...(desired.indent > 0 ? { indent: desired.indent } : {}),
     ...(desired.kind === "todoList"
       ? {
           todo: create(TodoSchema, {

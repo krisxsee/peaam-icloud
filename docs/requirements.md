@@ -54,12 +54,12 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - When the request fits several versions, the AI asks which one, by time and change.
 - The reply shows what left the note and what came back.
 ## Organize
-- Create, rename, move and delete notes and folders, nested too.
+- Create, rename, move and delete notes and folders, nested up to five levels, as Notes shows them.
 - Merge and split into new notes. Originals stay until the user asks.
 - Deleted notes go to Recently Deleted and can come back. An AI deletes nothing for good.
 ## Format
 What Peaam can't handle stays untouched, or the reply names it. Read and write what Apple Notes has:
-- **Text:** headings H1 to H3, **bold**, *italic*, ~~strikethrough~~, <u>underline</u>, quote, divider (iOS 27+).
+- **Text:** headings H1 to H3, **bold**, *italic*, ~~strikethrough~~, <u>underline</u>, quote, divider (iOS 27+), indented lines.
 - **Lists:** bullet, dashed, numbered, checklist with done state.
 - **Color and code:** five highlight colors, orange by default, code block that keeps its language, inline code.
 - **Tables:** inline styles in cells, rows and columns added and removed.

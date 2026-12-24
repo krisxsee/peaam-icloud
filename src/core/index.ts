@@ -192,8 +192,8 @@ function apply(accountId: string, index: AccountIndex, record: any) {
     if (paper) index.paper.add(noteId);
     else index.paper.delete(noteId);
     const note = index.notes.get(noteId);
-    const folderId = note && (note.folderId === QUICK_NOTES || note.folderId === DEFAULT_FOLDER) ? placement(index, noteId, DEFAULT_FOLDER) : note?.folderId;
-    if (note && folderId && note.folderId !== folderId) { note.folderId = folderId; noteIndex.upsertNote(accountId, note); }
+    const folderId = note && [QUICK_NOTES, DEFAULT_FOLDER, UNPLACED].includes(note.folderId) ? placement(index, noteId, DEFAULT_FOLDER) : note?.folderId;
+    if (note && folderId !== undefined && note.folderId !== folderId) { note.folderId = folderId; noteIndex.upsertNote(accountId, note); }
   } else if (EMBED_TYPES.includes(record.recordType)) {
     // A file changed elsewhere, such as a photo a device has just read: its note's text is fetched again.
     const note = index.notes.get(ref(f.Note) ?? "");
@@ -224,8 +224,15 @@ function apply(accountId: string, index: AccountIndex, record: any) {
   }
 }
 
+/** A note Apple files in Notes while the first sync runs: its Quick Notes mark may still come, so no share covers it. */
+export const UNPLACED = "";
 /** The folder a note shows in: a quick note shows in Quick Notes until it moves to another folder. */
-export const placement = (index: AccountIndex, noteId: string, folder: string | null | undefined): string => (folder ?? DEFAULT_FOLDER) === DEFAULT_FOLDER && index.paper.has(noteId) ? QUICK_NOTES : folder ?? DEFAULT_FOLDER;
+export function placement(index: AccountIndex, noteId: string, folder: string | null | undefined): string {
+  if (folder && folder !== DEFAULT_FOLDER) return folder;
+  if (index.paper.has(noteId)) return QUICK_NOTES;
+  // One this service just wrote is known to be in Notes.
+  return index.ready || index.notes.get(noteId)?.folderId === DEFAULT_FOLDER ? DEFAULT_FOLDER : UNPLACED;
+}
 
 // How a title matches: case and outer spaces aside.
 export const titleKey = (title: string) => title.trim().toLowerCase();
@@ -383,6 +390,8 @@ async function walk(client: AppleClient, index: AccountIndex, fromScratch: boole
     db.transaction(() => {
       for (const r of page.records) { apply(accountId, index, r); unlisted?.delete(r.recordName); }
       if (!more) for (const id of unlisted ?? []) forgetFolder(accountId, index, id);
+      // Every mark has arrived: the notes held back take their folder.
+      if (building && !more) for (const n of index.notes.values()) if (n.folderId === UNPLACED) { n.folderId = placement(index, n.id, DEFAULT_FOLDER); noteIndex.upsertNote(accountId, n); }
       index.syncToken = page.syncToken ?? index.syncToken;
       if (index.syncToken) noteIndex.saveSyncToken(accountId, index.syncToken, index.ready);
       if (page.records.some((r) => r.recordType === "Hashtag" || !r.recordType)) saveTags(accountId, index);
@@ -480,10 +489,11 @@ export async function refreshIndex(client: AppleClient, text = false): Promise<A
   return index;
 }
 
+export const STILL_READING = "Still reading the user's folders from Apple after sign-in, about a minute. Try again shortly.";
 /** The index with every change Apple has, however long it takes, for a write that must see every note, like a folder delete. */
 export async function syncIndex(client: AppleClient): Promise<AccountIndex> {
   const index = loadIndex(client.accountId);
-  if (!index.ready) throw new EditRefused("Still reading the user's folders from Apple after sign-in, about a minute. Try again shortly.");
+  if (!index.ready) throw new EditRefused(STILL_READING);
   await sync(client, index);
   return index;
 }

@@ -10,7 +10,7 @@ import { isReadable, kindOf } from "./apple/codec/uti";
 import { codeScanner } from "./apple/codec/parseNoteMarkdown";
 import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit";
 import { CANVAS } from "./core/drawing";
-import { changed, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, type AccountIndex } from "./core/index";
+import { changed, STILL_READING, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, type AccountIndex } from "./core/index";
 import { dateOf as date, findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote } from "./core/search";
 import { brief, Conflict, createNote, reserveNotes, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersion, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, Partly, readFiles, readNote } from "./core/notes";
 import { PICTURE } from "./core/files";
@@ -344,7 +344,7 @@ function buildServer(account: string | null): McpServer {
       }
       const [afterMs, beforeMs] = days as [number, number];
       return withAccount(async ({ index, allowed }) => {
-        if (!index.ready && allowed.size === 0) return fail("Still reading the user's folders from Apple after sign-in, about a minute. Try again shortly.");
+        if (!index.ready && allowed.size === 0) return fail(STILL_READING);
         if (allowed.size === 0) return fail(notShared(index, allowed));
         let scope = allowed;
         if (folder) {

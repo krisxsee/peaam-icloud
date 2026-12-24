@@ -38,8 +38,8 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - Note: `TitleEncrypted` and `SnippetEncrypted` are base64 UTF-8. `TextDataEncrypted` is gzip over `versioned_document.Document` wrapping `topotext.String`. `TextDataAsset` marks huge read-only notes.
 - Note text ends with a newline, or a Mac adds one and saves the note.
 - Recently Deleted: folder `TrashFolder-CloudKit`. Notes stay live and move out to restore.
-- Quick Notes: `Note_UserSpecific.IsSystemPaper` 1, shown as folder `SystemPaper-CloudKit` from its `Folder_UserSpecific` record. The note's `Folder` stays Notes, so read both. Only devices move notes in or out.
-- Folder: title, optional `ParentFolder`. One deleted while a device still syncs it can come back empty.
+- Quick Notes: `Note_UserSpecific.IsSystemPaper` 1, shown as folder `SystemPaper-CloudKit` from its `Folder_UserSpecific` record. The note's `Folder` stays Notes, so read both. The mark can arrive long after the note. Only devices move notes in or out.
+- Folder: title, optional `ParentFolder`. A Mac shows five levels and lists deeper folders side by side. One deleted while a device still syncs it can come back empty.
 - Folder order: `AccountData.MergeableDataEncrypted` for top folders, the parent's `Folder.MergeableDataEncrypted` for subfolders: ids with sort keys, smallest first. Unlisted folders sit above, by name.
 ## Text
 - Highlight: `AttributeRun.emphasis` 1 purple, 2 pink, 3 orange, 4 mint, 5 blue. Inline code is Courier plus mint.

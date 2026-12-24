@@ -11,7 +11,7 @@ import { bearerAccountId } from "../src/oauth";
 import { grants } from "../src/store";
 
 const seed = Number(process.argv[2]) || Math.floor(Math.random() * 1e6), stamp = new Date().toISOString().slice(5, 19).replace(/\D/g, "");
-const HOME = "Trip/Archive/Core", FOLDER = `${HOME}/Run ${stamp}`;
+const HOME = "Trip/Archive", FOLDER = `${HOME}/Run ${stamp}`;
 const TRIP = `Core trip ${stamp}`, BAGS = `Core bags ${stamp}`;
 
 const client = new Client({ name: "core", version });
@@ -59,7 +59,7 @@ async function opens(reference: string, note: string) {
 }
 const undoTime = (reply: Reply) => /to undo: (\S+)\. /.exec(reply.text)?.[1];
 // Ids differ each run. The docs leave open a new document's preview size and the ending of a page photo's name. A device names a card after its page.
-const masked = (note: string) => note.replace(/(attachment:|note:|id=")[0-9A-F-]{36}/g, "$1*").replace(/(!\[Paper\.pdf\]\(attachment:\*) "\w+"\)/, "$1)").replace(/!\[Cover\.\w+\]/, "![Cover]").replace("![Privacy Policy]", "![Privacy]");
+const masked = (note: string) => note.replace(/(attachment:|note:|id=")[0-9A-F-]{36}/g, "$1*").replace(/(!\[Paper\.pdf\]\(attachment:\*) "\w+"\)/, "$1)").replace(/!\[Cover\.\w+\]/, "![Cover]");
 
 // Unticks one folder, as the user does in Settings, for the time of a check.
 async function unshared(parent: string, name: string, check: () => Promise<void>) {
@@ -78,6 +78,8 @@ const done = () => console.log(`${failures.some((f) => f.startsWith(step)) ? "FA
 const expect = (ok: boolean, what: string) => { if (!ok) failures.push(`${step}: ${what}`); };
 /** Two notes line by line, with every line that is missing or extra. */
 function same(got: string, want: string, what: string) {
+  // A device renames a card after its page.
+  [got, want] = [got, want].map((note) => note.replace("![Privacy Policy]", "![Privacy]")) as [string, string];
   if (got === want) return;
   const without = (lines: string[], others: string[]) => { const left = [...others]; return lines.filter((l) => { const i = left.indexOf(l); if (i >= 0) left.splice(i, 1); return i < 0; }); };
   const a = got.split("\n"), b = want.split("\n"), missing = without(b, a), extra = without(a, b);
@@ -121,6 +123,8 @@ const SECTIONS = [`## Plan
 ### Tokyo
 Plain, **bold**, *italic*, ~~struck~~, <u>underlined</u>, ==orange==, <mark color="blue">blue</mark> and \`code\`.
 > Soak before dinner.
+  Towels are at the desk.
+    Ask for **two**.
 - Senso-ji
   - Nakamise street
 - Zefirka cafe 👩‍💻
@@ -357,11 +361,11 @@ try {
   done();
 
   start("make folders, empty and nested");
-  const PLACES = `${FOLDER}/Places`, FOOD = `${PLACES}/Japan/Food`, folders = async () => (await call("search", {})).text;
+  const PLACES = `${FOLDER}/Places`, FOOD = `${PLACES}/Food`, folders = async () => (await call("search", {})).text;
   for (const path of [`${FOLDER}/Someday`, FOOD]) { const { error, text } = await call("create", { folder: path }); expect(!error, text); }
   const tree = await folders(), run = tree.slice(tree.indexOf(`- Run ${stamp} (`));
   expect(/- Someday \([^\n]*\b0 notes/.test(run), `the empty folder isn't listed: ${run.slice(0, 500)}`);
-  expect(/- Places \([^\n]*\n +- Japan \([^\n]*\n +- Food \(/.test(run), `the folders aren't nested: ${run.slice(0, 500)}`);
+  expect(/- Places \([^\n]*\n +- Food \(/.test(run), `the folders aren't nested: ${run.slice(0, 500)}`);
   done();
 
   start("move several notes at once");
@@ -395,10 +399,10 @@ try {
   done();
 
   start("move a folder that holds an unshared one");
-  const box = `Box ${stamp}`, secret = idIn(await call("create", { folder: `${FOLDER}/${box}/Closed`, markdown: `# Core secret ${stamp}\nHidden` }));
+  const box = `Box ${stamp}`, secret = idIn(await call("create", { folder: `${HOME}/${box}/Closed`, markdown: `# Core secret ${stamp}\nHidden` }));
   await unshared(box, "Closed", async () => {
     expect((await call("read", { reference: secret })).error, "an unshared note opens");
-    const put = await call("move", { reference: `${FOLDER}/${box}`, folder: `${FOLDER}/Sub done` });
+    const put = await call("move", { reference: `${HOME}/${box}`, folder: FOLDER });
     expect(!put.error, put.text);
     expect((await call("read", { reference: secret })).error, "the move opened the unshared folder");
   });
@@ -413,6 +417,9 @@ try {
     call("edit", { reference: bags, edits: [{ old: "a line nobody wrote", new: "- [ ] Rain jackets" }] }),
   ]);
   expect(closed.error && closed.text.replace("Notes", "") === unknown.text.replace(`Nowhere ${stamp}`, ""), `an unshared folder doesn't read as not found: ${closed.text.slice(0, 200)}`);
+  // Notes shows five levels of folders.
+  const deep = await call("create", { folder: `${FOLDER}/Deep/Deep 5/Deep 6` });
+  expect(deep.error && !(await call("search", {})).text.includes("- Deep ("), `a sixth level of folders was made: ${deep.text.slice(0, 200)}`);
   for (const r of [missing, astray]) expect(r.error, `an edit of missing text answered: ${r.text.slice(0, 200)}`);
   done();
 

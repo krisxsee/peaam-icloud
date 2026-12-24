@@ -69,7 +69,7 @@ export interface InlineSpan extends InlineStyle {
 
 export interface FormatParagraph {
   kind: ParagraphKind;
-  /** List nesting depth; compared only on list kinds. */
+  /** How far the line stands in, on list items and plain lines with text; 0 on the rest. */
   indent: number;
   blockQuoteLevel: number;
   /** Checklist state; only present on `todoList`. */
@@ -237,7 +237,7 @@ export function decodeNoteFormat(text: string, attributeRuns: readonly Attribute
 
     paragraphs.push({
       kind,
-      indent: ps?.indent ?? 0,
+      indent: holdsIndent(kind, line) ? ps?.indent ?? 0 : 0,
       blockQuoteLevel: ps?.blockQuoteLevel ?? 0,
       ...(kind === "todoList" ? { done: ps?.todo?.done === 1 } : {}),
       startNumber: ps?.startingListItemNumber ?? 0,
@@ -353,6 +353,9 @@ export function isListKind(kind: ParagraphKind): boolean {
   return LIST_KINDS.has(kind);
 }
 
+/** Whether a line's indent shows in markdown: a list item, or a plain line with text. */
+export const holdsIndent = (kind: ParagraphKind, text: string): boolean => isListKind(kind) || (kind === "body" && text.trim() !== "");
+
 /** A numbered list's first number: 0 means Apple's default, 1. */
 export const effectiveStart = (startNumber: number): number => (startNumber === 0 ? 1 : startNumber);
 
@@ -372,7 +375,7 @@ export function paragraphProjectionsEqual(
   if (a.blockQuoteLevel !== b.blockQuoteLevel) {
     return false;
   }
-  if (isListKind(a.kind) && a.indent !== b.indent) {
+  if (a.indent !== b.indent) {
     return false;
   }
   if (a.kind === "todoList" && (a.done ?? false) !== (b.done ?? false)) {

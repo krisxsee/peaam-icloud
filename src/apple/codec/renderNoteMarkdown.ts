@@ -16,6 +16,7 @@ import {
   type ParagraphKind,
 } from "./noteFormat.js";
 import { ListLayout } from "./listLayout.js";
+import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "./noteAttachments.js";
 import { isLanguage, markdown, parseNoteMarkdown } from "./parseNoteMarkdown.js";
 
 // remark-stringify escapes every symbol that could be syntax somewhere. These are plain text where they stand:
@@ -110,7 +111,8 @@ function renderLines(paragraphs: readonly FormatParagraph[], tagged: readonly bo
     // A divider is a line of three dashes.
     const text = paragraph.text === "---" && !tagged[i] ? paragraph.text : paragraph.text && inline({ type: "paragraph", children: [] });
     if (!isListKind(kind)) {
-      push(text);
+      // A divider or a file alone on its line stands at the edge.
+      push((indent && text !== "---" && text.trim() !== FFFC ? " ".repeat(lists.columnFor(indent)) : "") + text);
       lists.unnumbered();
       continue;
     }

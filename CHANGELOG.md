@@ -9,6 +9,9 @@
 - Before sending a report, AI says exactly what goes in it.
 - AI changes as many notes as Apple allows.
 ### Fixed
+- Quick Notes you didn't share stay closed to AI while Peaam first loads your notes.
+- AI sees and writes indents on plain lines, not only in lists.
+- AI nests folders up to five levels, as Notes shows them, so none land side by side.
 - AI reads a note's drawings, pictures, scans and PDFs together with its text, and long PDFs to the last page.
 - AI reads Word, Excel, PowerPoint and EPUB files.
 - AI tells drawings in one note apart.

@@ -53,7 +53,7 @@ function sortedFolders(index: AccountIndex): Map<string | null, FolderMeta[]> {
 
 export function folderTree(index: AccountIndex, allowed?: Set<string>): FolderNode[] {
   const counts = new Map<string, number>();
-  for (const n of index.notes.values()) counts.set(n.folderId, (counts.get(n.folderId) ?? 0) + 1);
+  for (const n of index.notes.values()) { const id = n.folderId || DEFAULT_FOLDER; counts.set(id, (counts.get(id) ?? 0) + 1); }
   const kids = sortedFolders(index);
   const build = (f: FolderMeta): FolderNode => ({ ...f, path: folderPath(index, f.id), noteCount: counts.get(f.id) ?? 0, children: (kids.get(f.id) ?? []).map(build) });
   const roots = (kids.get(null) ?? []).map(build);
