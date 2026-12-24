@@ -13,6 +13,7 @@ export type Session = {
   phoneId: number | null;
   trustToken: string | null;
   signinStarted: boolean;
+  startRefused: boolean;
   expires: number;
 };
 
@@ -32,6 +33,7 @@ export function createSession(accountName: string): { sid: string; session: Sess
     phoneId: null,
     trustToken: null,
     signinStarted: false,
+    startRefused: false,
     expires: Date.now() + TTL,
   };
   store.set(sid, session);

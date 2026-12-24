@@ -2,7 +2,7 @@
 Apple's unofficial web API and the rules Notes expects, each checked against real notes. Breaking one loses text or crashes a device.
 ## Sign-in
 1. `idmsa.apple.com/appleauth/auth`: `/authorize/signin`, `/federate`, `/signin/init`, `/signin/complete`. The browser runs SRP, the service relays and holds the cookie jar in memory 30 minutes.
-2. 2FA: page load pushes a code to devices, or SMS when boot args route to `auth/bridge/step`. `/2sv/trust` returns trust and session tokens.
+2. 2FA: `PUT /verify/trusteddevice/securitycode` shows a code on devices. `PUT /verify/phone` texts it when boot args say `hasTrustedDevices: false`. `/2sv/trust` returns trust and session tokens.
 3. `setup.icloud.com/setup/ws/1/accountLogin` with session token, `extended_login` and trust token. Connected only with `X-APPLE-WEBAUTH-TOKEN` set and `termsUpdateNeeded` false.
 
 - Honor Apple's cookie deletions, or every later call fails.
@@ -30,7 +30,7 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - `changes/zone`: the only source of folders and placement. Pages come in sequence. A rejected sync token is `BAD_REQUEST` inside HTTP 200: walk again.
 - `records/query`: Note and Folder are not indexable. `SearchIndexes` with `indexName` "recents" lists notes with folders but hides empty folders.
 - `records/lookup`: 200 per call, honors `desiredKeys`. Fetches note text.
-- `records/modify`: atomic batch, `recordChangeTag` per update. `CONFLICT` means a stale tag, `TRY_AGAIN_LATER` a device syncing the record. Saves about 7 notes a second. `forceUpdate` saves over any tag. `parent` may point only at a record the batch leaves alone.
+- `records/modify`: atomic batch, `recordChangeTag` per update. `CONFLICT` means a stale tag, `ATOMIC_ERROR` another record in the batch refused, even with `atomic` off, `TRY_AGAIN_LATER` a device syncing the record. Saves about 7 notes a second. `forceUpdate` saves over any tag. `parent` may point only at a record the batch leaves alone.
 - Assets: signed `cvws.icloud-content.com` URLs, no cookies.
 - HTTP 421, 450 or 401 means a dead session: renew, keys, retry once.
 - Client identity: `clientBuildNumber` and `clientMasteringNumber` from `data-cw-private-build-number` on www.icloud.com, `ckjsBuildVersion` and `ckjsVersion` from `/applications/notes3/current/en-us/index.html`. Records carry device id "2".

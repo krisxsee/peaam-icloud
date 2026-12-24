@@ -100,8 +100,11 @@ async function startSignIn(form) {
       return guest.ok ? go(page.next) : stop(guest.error || "Sign-in failed.");
     }
 
-    const client = await AppleSRP.generateClient();
-    const srpInit = await post("/auth/signin-init", { a: client.aBase64 });
+    let client, srpInit;
+    do {
+      client = await AppleSRP.generateClient();
+      srpInit = await post("/auth/signin-init", { a: client.aBase64 });
+    } while (srpInit.again);
     if (!srpInit.ok) return stop(srpInit.error || "Apple rejected the sign-in start.");
 
     const [proof, key] = await Promise.all([AppleSRP.computeProof(email, password, client, srpInit.body), AppleSRP.vaultKey(password, srpInit.body.salt)]);
@@ -111,11 +114,9 @@ async function startSignIn(form) {
     if (complete.needsMfa) {
       const disc = await post("/auth/discover-2fa", {});
       if (!disc.ok) return stop(disc.error);
-      if (disc.route === "sms") {
-        const sms = await post("/auth/request-sms", {});
-        if (!sms.ok) return stop(sms.error || "Apple could not send the SMS.");
-        $("code-sent").textContent = "Apple sent it to " + (disc.phoneLabel || "your phone") + ".";
-      }
+      const sent = await post("/auth/send-code", {});
+      if (!sent.ok) return stop(sent.error);
+      if (disc.route === "sms") $("code-sent").textContent = "Apple sent it to " + (disc.phoneLabel || "your phone") + ".";
       $("password").value = "";
       show("code");
       return stop();

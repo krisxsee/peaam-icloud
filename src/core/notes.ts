@@ -1724,7 +1724,8 @@ async function relocate(client: AppleClient, index: AccountIndex, ids: string[],
       if (r.ok) out.set(r.recordName, { record, tag: r.record.recordChangeTag ?? "", changed: true });
       else {
         const refused = r.code === "CONFLICT" ? new Conflict("Apple rejected the write because the note changed. Send it again.") : new CloudKitError(200, r.code, r.reason);
-        if (!attempt && (refused instanceof Conflict || busyAnswer(refused))) again.push(r.recordName);
+        // Apple can turn down a whole batch over one changed note: the others go again too.
+        if (!attempt && (refused instanceof Conflict || r.code === "ATOMIC_ERROR" || busyAnswer(refused))) again.push(r.recordName);
         else out.set(r.recordName, busyAnswer(refused) ? new Unsure() : refused);
       }
     }

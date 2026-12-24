@@ -165,7 +165,14 @@ authRoutes.post("/signin-init", async (c) => {
   });
   const json: any = await res.json().catch(() => null);
   if (!res.ok) {
-    refused("start", `${res.status} ${json?.serviceErrors?.[0]?.code ?? ""}`);
+    const code = json?.serviceErrors?.[0]?.code;
+    // Apple can refuse the first start and take a second one with a new key, as iCloud.com sends it.
+    if (String(code) === "-900007" && !s.startRefused) {
+      s.startRefused = true;
+      s.signinStarted = false;
+      return c.json({ ok: false, again: true });
+    }
+    refused("start", `${res.status} ${code ?? ""}`);
     return c.json({ ok: false, error: json?.serviceErrors?.[0]?.message ?? `Apple refused the sign-in (${res.status}). Wait a minute and try again.` });
   }
   return c.json({ ok: true, body: json });
@@ -199,9 +206,10 @@ authRoutes.post("/discover-2fa", async (c) => {
       const boot = JSON.parse(bootMatch[1]);
       const direct = boot?.direct ?? {};
       const twoSV = direct.twoSV ?? {};
-      if (direct.authInitialRoute === "auth/bridge/step") s.mfaRoute = "sms";
+      if (direct.hasTrustedDevices === false) s.mfaRoute = "sms";
       const phone = twoSV.phoneNumberVerification?.trustedPhoneNumber
-        ?? twoSV.phoneNumberVerification?.trustedPhoneNumbers?.[0];
+        ?? twoSV.phoneNumberVerification?.trustedPhoneNumbers?.[0]
+        ?? twoSV.bridgeInitiateData?.phoneNumberVerification?.trustedPhoneNumber;
       if (phone) {
         s.phoneId = phone.id ?? null;
         phoneLabel = phone.numberWithDialCode ?? phone.obfuscatedNumber ?? "";
@@ -216,13 +224,16 @@ authRoutes.post("/discover-2fa", async (c) => {
   return c.json({ ok: true, route: s.mfaRoute, phoneLabel });
 });
 
-authRoutes.post("/request-sms", async (c) => {
+// Apple shows the code on the person's devices, or texts it when the account has none.
+authRoutes.post("/send-code", async (c) => {
   const { s } = ctx(c);
-  const res = await appleFetch(s, "/verify/phone", {
+  const sms = s.mfaRoute === "sms";
+  const res = await appleFetch(s, sms ? "/verify/phone" : "/verify/trusteddevice/securitycode", {
     method: "PUT",
-    body: { phoneNumber: { id: s.phoneId }, mode: "sms" },
+    body: sms ? { phoneNumber: { id: s.phoneId }, mode: "sms" } : undefined,
   });
-  return c.json({ ok: res.ok });
+  if (!res.ok) refused("send code", res.status);
+  return c.json({ ok: res.ok, error: res.ok ? null : `Apple could not send the code (${res.status}). Try again.` });
 });
 
 authRoutes.post("/verify-code", async (c) => {
