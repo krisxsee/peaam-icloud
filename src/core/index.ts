@@ -45,6 +45,8 @@ export type AccountIndex = {
   syncToken: string | undefined;
   ready: boolean;
   syncedAt: number;
+  /** Apple's latest changes didn't come in time, so a list may show notes as they were. */
+  behind: boolean;
   /** A failed walk waits until then before the next attempt. */
   retryAt: number;
   usedAt: number;
@@ -416,7 +418,7 @@ async function walk(client: AppleClient, index: AccountIndex, fromScratch: boole
 export function loadIndex(accountId: string): AccountIndex {
   let index = cache.get(accountId);
   if (!index) {
-    index = { folders: new Map(), notes: new Map(), syncToken: undefined, ready: false, syncedAt: 0, retryAt: 0, usedAt: 0, inflight: null, tags: new Map(Object.entries(kept.get<Record<string, string>>(accountId, "tags") ?? {})), paper: new Set(kept.get<string[]>(accountId, "paper") ?? []), order: new Map(Object.entries(kept.get<Record<string, string[]>>(accountId, "order") ?? {})), blocked: null, hydrating: null, hydrateAgain: false, recent: [], progress: null, seen: new Map() };
+    index = { folders: new Map(), notes: new Map(), syncToken: undefined, ready: false, syncedAt: 0, behind: false, retryAt: 0, usedAt: 0, inflight: null, tags: new Map(Object.entries(kept.get<Record<string, string>>(accountId, "tags") ?? {})), paper: new Set(kept.get<string[]>(accountId, "paper") ?? []), order: new Map(Object.entries(kept.get<Record<string, string[]>>(accountId, "order") ?? {})), blocked: null, hydrating: null, hydrateAgain: false, recent: [], progress: null, seen: new Map() };
     cache.set(accountId, index);
     const stored = noteIndex.syncState(accountId);
     if (stored) {
@@ -469,23 +471,25 @@ function buildInBackground(client: AppleClient, index: AccountIndex) {
   sync(client, index).catch((e) => failed(client.accountId, "first sync", e));
 }
 
-// The index, partial while building. Once built, it syncs changes first, waiting at most `SYNC_WAIT_MS`. `text` also
-// waits for notes with no text yet, which search and folder lists need.
-const SYNC_WAIT_MS = 900;
+// The index, partial while building. Once built, it syncs changes first, waiting at most `SYNC_WAIT_MS`; `behind` tells
+// when they didn't come. `text` also waits up to `TEXT_WAIT_MS` for notes with no text yet, which search and folder lists need.
+const SYNC_WAIT_MS = 10_000, TEXT_WAIT_MS = 900;
+export const BEHIND = "Apple hasn't sent the latest changes yet, so notes just added, changed or deleted on a device may be missing or shown as they were. Try again in a moment.";
 export async function refreshIndex(client: AppleClient, text = false): Promise<AccountIndex> {
   const index = loadIndex(client.accountId);
   if (!index.ready) {
     buildInBackground(client, index);
     return index;
   }
-  const until = Date.now() + SYNC_WAIT_MS;
-  const wait = (p: Promise<void> | null) => p && Promise.race([p.catch(() => {}), Bun.sleep(Math.max(0, until - Date.now()))]);
-  if (Date.now() - index.syncedAt >= FRESH_MS && Date.now() >= index.retryAt) {
+  const began = Date.now(), stale = () => began - index.syncedAt >= FRESH_MS;
+  const wait = (p: Promise<void> | null, ms: number) => p && Promise.race([p.catch(() => {}), Bun.sleep(ms)]);
+  if (stale() && began >= index.retryAt) {
     const run = sync(client, index);
     run.catch((e) => failed(client.accountId, "sync", e));
-    await wait(run);
+    await wait(run, SYNC_WAIT_MS);
   }
-  if (text && textPending(index, allowedFromGrants(grants.list(client.accountId), index))) await wait(index.hydrating);
+  index.behind = stale();
+  if (text && textPending(index, allowedFromGrants(grants.list(client.accountId), index))) await wait(index.hydrating, TEXT_WAIT_MS);
   return index;
 }
 

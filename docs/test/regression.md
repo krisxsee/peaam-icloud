@@ -10,6 +10,7 @@ Everything a user or an AI can do, on every piece of the note:
 - Edit from several chats at the same moment, on different lines, on the same line, and during a rewrite.
 - Undo, redo and bring back an older version.
 - Rename, move, copy, split, merge, delete and bring back the note, and its folder.
+- Change and delete notes elsewhere, then search: the first answer shows it.
 - Find it by any word, tag, date, file, text in a photo, and by a related note.
 - Send the same request twice, ask for what isn't there, and ask for what isn't shared.
 ## What must hold after every step

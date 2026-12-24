@@ -38,6 +38,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - Covers titles, text, tables, tags, file names and text in images, with typos.
 - Finds notes related to a note by shared words and tags.
 - Skims a whole folder in one call.
+- A search or folder list shows what just changed on the user's devices. When Apple takes over 10 seconds to send it, the reply says so.
 ## Write
 - Only what was asked changes. Writing a note back as read changes nothing.
 - A change lands whole or not at all, and once, even when resent.

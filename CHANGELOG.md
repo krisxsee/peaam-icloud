@@ -10,6 +10,7 @@
 - AI changes as many notes as Apple allows.
 - While Peaam first loads your notes, it says this might take a few minutes.
 ### Fixed
+- Search shows what you just changed or deleted in Apple Notes, and AI says so when Apple hasn't sent it yet.
 - Quick Notes you didn't share stay closed to AI while Peaam first loads your notes.
 - AI sees and writes indents on plain lines, not only in lists.
 - AI nests folders up to five levels, as Notes shows them, so none land side by side.

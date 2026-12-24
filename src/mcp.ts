@@ -10,7 +10,7 @@ import { isReadable, kindOf } from "./apple/codec/uti";
 import { codeScanner } from "./apple/codec/parseNoteMarkdown";
 import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit";
 import { CANVAS } from "./core/drawing";
-import { changed, STILL_READING, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, type AccountIndex } from "./core/index";
+import { BEHIND, changed, STILL_READING, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, type AccountIndex } from "./core/index";
 import { dateOf as date, findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote } from "./core/search";
 import { brief, Conflict, createNote, reserveNotes, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersion, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, Partly, readFiles, readNote } from "./core/notes";
 import { PICTURE } from "./core/files";
@@ -388,6 +388,7 @@ function buildServer(account: string | null): McpServer {
             ? `Index build paused: ${index.blocked ? reasonText(index.blocked) : err} Results below are partial.`
             : `Still finding the user's folders in Apple (${index.progress?.pages ?? 0} pages so far). Results are partial; search again in a few minutes for the rest.`);
         }
+        if (index.behind) lines.push(BEHIND);
         if (loading) lines.push("Some notes in the shared folders are still being fetched; results are partial. Search again in a moment.");
         lines.push(`${notes.length} note(s)${query ? ` matching "${query}"` : ""}${start ? `, from ${start + 1}` : ""}${page.length ? ". Excerpts only; read a note for the rest:" : "."}`);
         for (const { note: n, excerpt, files } of page) {
@@ -436,6 +437,7 @@ function buildServer(account: string | null): McpServer {
             const [at, last = ""] = (cursor ?? "").split(":"), next = notes.findIndex((n) => !cursor || n.created < Number(at) || (n.created === Number(at) && n.id > last));
             const start = next < 0 ? notes.length : next, page = notes.slice(start, start + SKIM_PAGE);
             const lines = [`${notes.length} note(s) in ${folderPath(index, ref.id)}${start ? `, from ${start + 1}` : ""}:`];
+            if (index.behind) lines.push(BEHIND);
             if (textPending(index, scope)) lines.push("Some notes are still being fetched; their lines may be short. Read the folder again in a moment.");
             for (const n of page) lines.push(skimNote(n, index));
             if (start + SKIM_PAGE < notes.length) lines.push(`${notes.length - start - SKIM_PAGE} more note(s): read the folder with cursor "${page.at(-1)!.created}:${page.at(-1)!.id}".`);

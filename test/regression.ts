@@ -11,19 +11,28 @@ import { bearerAccountId } from "../src/oauth";
 import { grants } from "../src/store";
 
 const seed = Number(process.argv[2]) || Math.floor(Math.random() * 1e6), stamp = new Date().toISOString().slice(5, 19).replace(/\D/g, "");
-const HOME = "Trip/Archive", FOLDER = `${HOME}/Run ${stamp}`;
+const HOME = "Projects/Peaam test", FOLDER = `${HOME}/Run ${stamp}`;
 const TRIP = `Core trip ${stamp}`, BAGS = `Core bags ${stamp}`;
 
-const client = new Client({ name: "core", version });
-await client.connect(new StreamableHTTPClientTransport(new URL(`http://localhost:${process.env.PORT ?? 3000}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${sign("dev-mcp")}` } } }));
+const connected = async (port: number) => {
+  const to = new Client({ name: "core", version });
+  await to.connect(new StreamableHTTPClientTransport(new URL(`http://localhost:${port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${sign("dev-mcp")}` } } }));
+  return to;
+};
+const port = Number(process.env.PORT ?? 3000), client = await connected(port);
+// A second service, idle during the run: to it, every change of the run was made elsewhere, as on a device.
+const idle = Bun.spawn(["bun", "src/server.ts"], { env: { ...process.env, PORT: String(port + 10) }, stdout: "ignore", stderr: "ignore" });
+process.on("exit", () => idle.kill());
+while (!(await fetch(`http://localhost:${port + 10}/healthz`).catch(() => null))?.ok) await Bun.sleep(100);
+const elsewhere = await connected(port + 10);
 
 const account = bearerAccountId(new Request("http://localhost", { headers: { Authorization: `Bearer ${sign("dev-mcp")}` } }))!;
 
 type Reply = { text: string; pictures: number; error: boolean };
 let calls = 0;
-async function call(name: string, args: Record<string, unknown>): Promise<Reply> {
+async function call(name: string, args: Record<string, unknown>, to = client): Promise<Reply> {
   calls++;
-  const { content, isError } = await client.callTool({ name, arguments: args }) as { content: { type: string; text?: string }[]; isError?: boolean };
+  const { content, isError } = await to.callTool({ name, arguments: args }) as { content: { type: string; text?: string }[]; isError?: boolean };
   return { text: content.map((c) => c.text ?? "").join("\n"), pictures: content.filter((c) => c.type === "image").length, error: !!isError };
 }
 // The note alone, from its title line.
@@ -205,7 +214,8 @@ console.log(`Note ${seed}: ${NOTE.split("\n").length} lines, ${NOTE.length} char
 try {
   start("create a note with everything, while the last run's notes go");
   // By the folder tree, so an empty one goes too.
-  const runs = [...(await call("search", {})).text.matchAll(/- Run \d+ \((folder:[0-9A-F-]{36})/g)].map((m) => m[1]!);
+  const [listed] = await Promise.all([call("search", {}), call("search", {}, elsewhere)]);
+  const runs = [...listed.text.matchAll(/- Run \d+ \((folder:[0-9A-F-]{36})/g)].map((m) => m[1]!);
   const [made, cleared] = await Promise.all([call("create", create), runs.length ? call("delete", { references: runs }) : undefined]);
   expect(!cleared?.error, `the last run stayed: ${cleared?.text.slice(0, 300)}`);
   has(made, "this-file-is-not-there.jpg");
@@ -436,8 +446,15 @@ try {
   const remade = await call("create", create);
   expect(!(await call("read", { reference: BAGS })).error && remade.text.includes(trip), `the note isn't back, or the other came twice: ${remade.text.slice(0, 300)}`);
   done();
+
+  start("show what changed elsewhere, on the first search");
+  await call("delete", { reference: one });
+  const { text: fresh } = await call("search", { query: stamp, folder: FOLDER }, elsewhere);
+  expect(fresh.includes(BAGS) && fresh.includes(`${TRIP} moved`), `a note made elsewhere is missing: ${fresh.slice(0, 300)}`);
+  expect(!fresh.includes(`Core merged ${stamp}`), `a note deleted elsewhere is listed: ${fresh.slice(0, 300)}`);
+  done();
 } catch (e) { failures.push(`${step}: stopped, ${e instanceof Error ? e.message : e}`); done(); }
 
-await client.close();
+await Promise.all([client.close(), elsewhere.close()]);
 console.log(`${failures.length ? `\n${failures.join("\n")}\n\n${failures.length} failed` : "Everything holds"} in ${calls} calls and ${Math.round((performance.now() - started) / 1000)} s. Notes are in ${FOLDER}. Same note again: bun run check ${seed}`);
 process.exit(failures.length ? 1 : 0);
