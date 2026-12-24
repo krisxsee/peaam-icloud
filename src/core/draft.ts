@@ -6,7 +6,7 @@ import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "../apple/codec/noteAttachm
 import { effectiveStart, isListKind, PLAIN_STYLE, type FormatParagraph, type InlineSpan } from "../apple/codec/noteFormat";
 import { HASHTAG_RE, parseNoteMarkdown, plainAt } from "../apple/codec/parseNoteMarkdown";
 import { CARD_EMBED, DRAWING_EMBED, DRAWING_LINE, EditRefused, evenRows, Fault, FILE_EMBED, MARKER_EMBED, markerType } from "./edit";
-import { blocks, carry, carryRange, isTable, sameRuns, tableRuns, type Line } from "./layout";
+import { blocks, carry, carryRange, isTable, sameRuns, tableRuns, versionOf, type Line } from "./layout";
 import type { LinkTarget } from "./records";
 
 /** The embed behind one U+FFFC of a drafted paragraph. */
@@ -70,9 +70,6 @@ function gridOf(block: string): FormattedCell[][] | undefined {
 // What a line shows with each embed's display replaced by `fill(its length)`.
 const withEmbeds = (line: Line, fill: (length: number) => string) => [...line.atoms].reverse().reduce((t, a) => t.slice(0, a.start) + fill(a.end - a.start) + t.slice(a.end), line.text);
 
-// How much of two lines stayed the same, 0 to 1.
-const likeness = (a: string, b: string) => (a.length || b.length ? (2 * sameRuns(a, b).reduce((n, r) => n + r.length, 0)) / (a.length + b.length) : 1);
-
 // Pairs old items with new blocks: equal ones first, then in each changed stretch the most similar lines in order, and tables with tables.
 function pairItems(olds: OldItem[], news: string[]): (Pair | undefined)[] {
   const pairs: (Pair | undefined)[] = new Array(news.length);
@@ -90,16 +87,8 @@ function pairItems(olds: OldItem[], news: string[]): (Pair | undefined)[] {
       const text = news[j + k]!;
       // A changed drawing is a new one: nothing carries over, and diffing its long line would be slow.
       if (DRAWING_LINE.test(text)) continue;
-      let best = -1;
-      let score = 0;
-      for (let o = from; o < part.buffer1.length; o++) {
-        const old = olds[i + o]!;
-        if (isTable(old.text) !== isTable(text)) continue;
-        const s = isTable(text) ? 1 : likeness(old.text, text);
-        if (s > score) { score = s; best = o; }
-        if (isTable(text)) break;
-      }
-      if (best >= 0 && (isTable(text) || score >= 0.3)) { pairs[j + k] = { old: olds[i + best]!, equal: false }; from = best + 1; }
+      const best = versionOf(text, part.buffer1, from);
+      if (best >= 0) { pairs[j + k] = { old: olds[i + best]!, equal: false }; from = best + 1; }
     }
     i += part.buffer1.length;
     j += part.buffer2.length;

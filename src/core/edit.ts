@@ -168,7 +168,10 @@ function ranges(note: string, needle: string): Range[] {
     for (let k = 0; k < after && haystack[end] === "\n"; k++) end++;
     out.push({ start, end });
   }
-  return out;
+  // Two cards of one page are told apart by name.
+  const names = (text: string) => [...text.matchAll(/\[([^\]\n]*)\]\(/g)].map((m) => m[1]).join("\n");
+  const named = out.length > 1 ? out.filter((r) => names(haystack.slice(r.start, r.end)) === names(needle)) : [];
+  return named.length ? named : out;
 }
 
 // The first line of the old text that differs and the note's line in its place, so a retry needs no read.
@@ -199,13 +202,12 @@ function nearest(note: string, sent: string): string | undefined {
 const escaped = (s: string, at: number): boolean => { let k = at; while (s[k - 1] === "\\") k--; return (at - k) % 2 === 1 && ESCAPABLE.test(s[at] ?? ""); };
 
 // Applies edits in order, each to the text the ones before it left. Without old text, the new text goes after the last line,
-// before the closing line breaks. An edit whose old text is gone and whose new text is there as whole lines has nothing left to do.
+// before the closing line breaks.
 export function applyEdits(markdown: string, edits: Edit[]): string {
   let out = markdown;
   for (const e of edits) {
     if (!e.old) { out = out.replace(/\n*$/, (tail) => `\n${e.new.replace(/^\n/, "")}${tail}`); continue; }
     const hits = ranges(out, e.old);
-    if (!hits.length && e.new.trim() && `\n${out}\n`.includes(`\n${e.new.trim()}\n`)) continue;
     if (!hits.length) { const { sent, reads } = mismatch(out, e.old); throw new Missing(`Not found: ${JSON.stringify(sent.slice(0, 300))}.${reads === undefined ? "" : ` The note's line there reads: ${JSON.stringify(reads.slice(0, 300))}.`} Copy it from the note as read.`); }
     if (hits.length > 1 && !e.all) throw new EditRefused(`${JSON.stringify(e.old.slice(0, 80))} occurs ${hits.length} times. Include more of its line, or set all.`);
     for (const { start, end } of hits.reverse()) {

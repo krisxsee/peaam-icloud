@@ -1,3 +1,4 @@
+import { diffComm } from "node-diff3";
 import { busyAnswer, CloudKitError, Unsure, type AppleClient, type ModifyResult, type RecordCreate } from "../apple/client";
 import type { CloudKitRecord, RecordDelete, RecordUpdate } from "../apple/codec/cloudkit";
 import { classifyNoteRecord, classifyNoteText, isGone, type OkNoteDecodeResult } from "../apple/codec/decodeNoteRecord";
@@ -6,7 +7,7 @@ import { b64, buildFolderCreateFields, buildFolderMoveFields, buildFolderRenameF
 import { reconcileNoteFormat } from "../apple/codec/formatReconcile";
 import { renderMarkdownTable } from "../apple/codec/markdownTable";
 import { attachEmbedRun, decodeAttachmentFilename, OBJECT_REPLACEMENT_CHARACTER as FFFC, parseAssetField, placeholderOffsets, renderPlaceholders, type EmbedSlot } from "../apple/codec/noteAttachments";
-import { applyTextEdit, buildInitialNoteDocument, computeSplices, encodeNoteDocument, noteDocumentRoundTrips, parseNoteDocument, validateDocumentInvariants, type NoteDocument } from "../apple/codec/noteDocument";
+import { applyTextEdit, buildInitialNoteDocument, computeSplices, encodeNoteDocument, noteDocumentRoundTrips, parseNoteDocument, putStyles, validateDocumentInvariants, type NoteDocument } from "../apple/codec/noteDocument";
 import { formatsRoundTripEqual, PLAIN_STYLE, type FormatParagraph } from "../apple/codec/noteFormat";
 import { codeScanner, HASHTAG_RE } from "../apple/codec/parseNoteMarkdown";
 import { compressNoteDocument, decompressNoteDocument } from "../apple/codec/noteText";
@@ -115,10 +116,12 @@ async function readDrawing(client: AppleClient, id: string, att: CloudKitRecord 
   // A missing, failed or unreadable file reads as a file this time; a later read tries again.
   const bytes = await strokeFile(client, att);
   if (!bytes) { console.warn(`[paper] ${id} stroke file missing or not downloaded`); return [id, null]; }
-  const reply = await drawn({ id, bytes, kept: kept.get<KeptDrawing>(client.accountId, partsKey(id)) }).catch((e): DrawReply => { console.warn(`[paper] ${id} not read:`, e instanceof Error ? e.message : e); return { svg: null }; });
+  const reply = await drawn(client.accountId, { id, bytes, kept: kept.get<KeptDrawing>(client.accountId, partsKey(id)) }).catch((e): DrawReply => { console.warn(`[paper] ${id} not read:`, e instanceof Error ? e.message : e); return { svg: null }; });
   return [id, "svg" in reply ? reply.svg : null];
 }
-const drawn = inWorker<DrawJob, DrawReply>("./draw.ts", 10_000);
+// One drawing at a time for each account, so a heavy one holds up only its owner.
+const inDrawer = inWorker<DrawJob, DrawReply>("./draw.ts", 10_000);
+const drawn = (accountId: string, job: DrawJob) => withLock(`${accountId}:draw`, () => inDrawer(job));
 // An address whose path ends like a file other than a web page is fetched even when the note already links it. A site's
 // own name doesn't count: obsidian.md serves a page.
 const fileNamed = (url: string) => { const uti = utiOfName(url.replace(/^https?:\/\/[^/?#]*|[?#].*/g, "")); return !!uti && mimeOf(uti) !== "text/html"; };
@@ -221,6 +224,9 @@ function updatedTable(att: CloudKitRecord, grid: FormattedCell[][], replica: Uin
   if (!roundTrippedTable(encoded)) throw new Fault("Table change: the edited table failed its round-trip gate.");
   return encoded.toString("base64");
 }
+
+const tableSummary = (grid: FormattedCell[][]) => grid.flat().map((c) => c.text).join("\n") + "\n";
+const tableFields = (data: string, grid: FormattedCell[][]) => ({ MergeableDataEncrypted: { value: data }, SummaryEncrypted: { value: b64(tableSummary(grid)) } });
 
 // What a cell reads as to the AI: no invisible characters, no padding.
 const cellSeen = (c: FormattedCell) => JSON.stringify({ text: c.text.replace(INVISIBLE_RE, "").trim(), spans: c.text.trim() === c.text ? c.spans : [] });
@@ -330,22 +336,32 @@ const COPIES = 10;
 const copiesKey = (noteId: string) => `copies:${noteId}`;
 const handedOut = (accountId: string, noteId: string) => kept.get<string[]>(accountId, copiesKey(noteId)) ?? [];
 const handOut = (accountId: string, noteId: string, markdown: string) => kept.put(accountId, copiesKey(noteId), [markdown, ...handedOut(accountId, noteId).filter((m) => m !== markdown)].slice(0, COPIES), DAY);
-// A note's versions, each the whole note under its time to the second: after every edit, and before one when the note had changed elsewhere.
-type Version = { note: string; made: string };
+// A note's versions, each under its time to the second: after every edit, and before one when the note had changed elsewhere.
+// Each keeps the note as Apple stores it: its text, its tables and its preview sizes. Files keep their own records.
+type Stored = { text: string; tables: Record<string, string>; sizes: Record<string, ViewSize> };
+type Version = Partial<Stored> & { note: string; made: string };
+const storedAs = ({ record, related }: Seen): Stored => {
+  const all = [...related.values()].flatMap((r) => r ?? []);
+  return {
+    text: record.fields.TextDataEncrypted!.value as string,
+    tables: Object.fromEntries(all.flatMap((r) => (r.fields.UTI?.value === TABLE_UTI && typeof r.fields.MergeableDataEncrypted?.value === "string" ? [[r.recordName, r.fields.MergeableDataEncrypted.value]] : []))),
+    sizes: Object.fromEntries(parseViewSizeRecords(all)),
+  };
+};
 const OUTSIDE = "changed outside this service";
 const VERSION_DAYS = 7, SECOND = 1000, HOUR = 3_600_000;
 const versionKey = (noteId: string) => `version:${noteId}:`;
 const versionTimes = (accountId: string, noteId: string) => kept.keys(accountId, versionKey(noteId)).map((k) => Number(k.slice(versionKey(noteId).length)));
 const versionAt = (accountId: string, noteId: string, at: number) => kept.get<Version>(accountId, versionKey(noteId) + at);
 // Keeps the note as it is, and returns its version's time. Versions within one second take the next one, so a time names one.
-function keepVersion(accountId: string, noteId: string, markdown: string, made: string): number {
-  const times = versionTimes(accountId, noteId), last = times.at(-1) ?? 0, note = toMarkdown(markdown);
-  const same = last ? versionAt(accountId, noteId, last) : null;
-  if (same?.note === note) { kept.put(accountId, versionKey(noteId) + last, same, VERSION_DAYS * DAY); return last; }
+function keepVersion(accountId: string, noteId: string, markdown: string, made: string, seen: Seen): number {
+  const times = versionTimes(accountId, noteId), last = times.at(-1) ?? 0, now = { note: toMarkdown(markdown), ...storedAs(seen) };
+  const was = last ? versionAt(accountId, noteId, last) : null;
+  if (was && Bun.deepEquals({ ...now, made: was.made }, was)) { kept.put(accountId, versionKey(noteId) + last, was, VERSION_DAYS * DAY); return last; }
   // Past a day only the last version of each hour stays, and the oldest, which is the note before the first edit.
   times.forEach((t, i) => { if (i && t < Date.now() - DAY && Math.floor(t / HOUR) === Math.floor((times[i + 1] ?? 0) / HOUR)) kept.delete(accountId, versionKey(noteId) + t); });
   const at = Math.max(Math.floor(Date.now() / SECOND) * SECOND, last + SECOND);
-  kept.put(accountId, versionKey(noteId) + at, { note, made }, VERSION_DAYS * DAY);
+  kept.put(accountId, versionKey(noteId) + at, { ...now, made } satisfies Version, VERSION_DAYS * DAY);
   return at;
 }
 // The markdown an agent has seen whole, kept a day: only that much may be replaced whole. A note read in parts counts once
@@ -355,7 +371,11 @@ export function noteShown(accountId: string, note: ReadNote, start: number, end:
   const of = String(Bun.hash(note.markdown)), part = kept.get<{ of: string; to: number }>(accountId, partKey(note.id));
   const from = start ? (part?.of === of ? part.to : 0) : end;
   if (start > from) return;
-  if (Math.max(from, end) >= note.markdown.length) kept.put(accountId, wholeKey(note.id), note.markdown, DAY);
+  if (Math.max(from, end) >= note.markdown.length) {
+    kept.put(accountId, wholeKey(note.id), note.markdown, DAY);
+    // A rewrite sent after a new read is a new change.
+    for (const ask of kept.keys(accountId, askKey(note.id, REWRITE))) kept.delete(accountId, ask);
+  }
   else kept.put(accountId, partKey(note.id), { of, to: Math.max(from, end) }, DAY);
 }
 // A link shows its note's id only while that note is there and shared, so texts are compared without it.
@@ -392,7 +412,14 @@ const linesLost = (from: string, to: string) => {
 const solid = (lines: string[]) => lines.filter((l) => l.trim() && !SEPARATOR.test(l));
 /** A line short enough to recognize. */
 export const brief = (line: string) => (line.length > 100 ? `${line.slice(0, 100)}…` : line);
-const takenOut = (before: string, after: string, head = "Taken out:") => listed(head, solid(linesLost(before, after)).map(brief), 20);
+// A list's lines without their numbers, which shift when another line comes or goes.
+const unnumbered = (text: string) => text.replace(/^(\s*)\d+\. /gm, "$11. ");
+const takenOut = (before: string, after: string, head = "Taken out:") => {
+  // A line pushed deeper or shallower is still there.
+  const bare = (text: string) => unnumbered(text).split("\n").map((l) => l.trim()).join("\n");
+  const gone = linesLost(bare(before), bare(after));
+  return listed(head, solid(before.split("\n").filter((l) => { const i = gone.indexOf(bare(l)); if (i >= 0) gone.splice(i, 1); return i >= 0; })).map(brief), 20);
+};
 /** A shared note's versions, newest first: when each came, how, and what it changed from the one before. */
 export async function noteVersions(client: AppleClient, index: AccountIndex, noteId: string) {
   await visibleNote(client, index, noteId);
@@ -414,8 +441,6 @@ export async function noteVersion(client: AppleClient, index: AccountIndex, note
 const deletedKey = (noteId: string) => `deleted:${noteId}`;
 // Web addresses turned into files and drawings replaced by an edit, kept a day per note, so an agent can still use the old address or id.
 const sourcesKey = (noteId: string) => `sources:${noteId}`;
-// Cards an edit removed, by web address, kept as long as versions.
-const cardsKey = (noteId: string) => `cards:${noteId}`;
 function rememberSources(accountId: string, noteId: string, sources: [string, string][]) {
   if (sources.length) kept.put(accountId, sourcesKey(noteId), { ...kept.get<Record<string, string>>(accountId, sourcesKey(noteId)), ...Object.fromEntries(sources) }, DAY);
 }
@@ -509,8 +534,6 @@ type Plan = {
   warnings: string[];
   /** The new id of each web address turned into a file, file copied and drawing replaced. */
   sources: [string, string][];
-  /** The id of each card this write removes, by web address. */
-  removed: Record<string, string>;
   /** Each drawing this write made, as a PNG at one pixel a point. */
   pictures: Picture[];
   /** Whether one of them is a new drawing. */
@@ -618,17 +641,6 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
   const oldSlots = old?.classified.embedSlots ?? [];
   const ownSlot = new Map<string, number>();
   oldSlots.forEach((s, i) => { if (s.kind === "attachment") ownSlot.set(s.ref.attachmentIdentifier, i); });
-  // A card an earlier edit removed comes back as itself, so a version returns exact.
-  const cards = kept.get<Record<string, string>>(client.accountId, cardsKey(noteId)) ?? {};
-  const wanted = drafts.flatMap((d) => d.uses.flatMap((u) => (u.kind === "address" && !u.photo && cards[u.url]) || []));
-  const back = wanted.length ? await lookupMap(client, [...new Set(wanted)]) : new Map<string, CloudKitRecord>();
-  for (const d of drafts) d.uses = d.uses.map((u) => {
-    if (u.kind !== "address" || u.photo) return u;
-    const id = cards[u.url], att = id ? back.get(id) : undefined;
-    if (!id || att?.fields.Deleted?.value !== 1 || refName(att.fields.Note) !== noteId) return u;
-    back.delete(id);
-    return { kind: "file", id, size: u.size };
-  });
   let uses = drafts.flatMap((d) => d.uses);
   const claimed = new Set<number>();
   for (const u of uses) if ((u.kind === "old" || u.kind === "table") && u.slot !== undefined) claimed.add(u.slot);
@@ -761,7 +773,6 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
         break;
       }
       case "table": {
-        const summary = u.grid.flat().map((c) => c.text).join("\n") + "\n";
         if (u.slot !== undefined) {
           const s = oldSlots[u.slot]!;
           const att = s.kind === "attachment" ? old!.attachmentRecords.get(s.ref.attachmentIdentifier) : undefined;
@@ -777,13 +788,13 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
           if (grid.some((row, r) => row.some((cell, c) => cell !== current[r]?.[c])) || grid.length !== current.length || grid[0]?.length !== current[0]?.length) {
             const table = updatedTable(att, grid, replica);
             if (table) {
-              ops.push({ recordName: att.recordName, recordType: "Attachment", recordChangeTag: att.recordChangeTag, fields: { MergeableDataEncrypted: { value: table }, SummaryEncrypted: { value: b64(summary) } }, parentRecordName: att.parentRecordName });
+              ops.push({ recordName: att.recordName, recordType: "Attachment", recordChangeTag: att.recordChangeTag, fields: tableFields(table, u.grid), parentRecordName: att.parentRecordName });
             }
           }
           slots.push(s);
         } else {
           const id = newId();
-          ops.push(tableRecord(id, noteId, buildTableDocument(u.grid.map((row) => row.map((cell) => cellFor(cell))), replica).toString("base64"), now, summary, versionMap));
+          ops.push(tableRecord(id, noteId, buildTableDocument(u.grid.map((row) => row.map((cell) => cellFor(cell))), replica).toString("base64"), now, tableSummary(u.grid), versionMap));
           slots.push(attachmentSlot(id, TABLE_UTI));
         }
         displays.push(renderMarkdownTable(u.grid).replace(INVISIBLE_RE, ""));
@@ -808,13 +819,14 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
           // A file removed by an earlier edit comes back as itself, so a version is exact.
           revived.add(u.id);
           old?.attachmentRecords.set(u.id, att);
-          ops.push({ recordName: u.id, recordType: att.recordType, recordChangeTag: att.recordChangeTag ?? "", fields: { Deleted: { value: 0 } }, parentRecordName: att.parentRecordName });
+          ops.push(revive(att));
           slots.push(attachmentSlot(u.id, uti));
           const name = decodeAttachmentFilename(att.fields.TitleEncrypted, u.id, uti);
           const size = newFileSize(u.id, name, uti, u.size);
           if (size) sizes.set(u.id, size); // its old size record stays at Apple
           const url = uti === URL_PREVIEW_UTI ? decodeField(att.fields.URLStringEncrypted?.value) : "";
           displays.push(url ? cardDisplay(decodeField(att.fields.TitleEncrypted?.value) || url, url, size!) : fileDisplay(name, u.id, size));
+          if (!url) attached.push(`${name} (attachment:${u.id})`);
           break;
         }
         const src = await sources.get(u.id)!;
@@ -849,7 +861,7 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
         if (att && !bytes) throw new Conflict("A drawing in this note did not load. Read the note again.");
         // The old drawing goes to the note's trash once its successor holds the spot.
         if (own !== undefined) claimed.delete(own);
-        const reply = await drawn({ id, svg: u.svg, bytes, replica, kept: att ? kept.get<KeptDrawing>(client.accountId, partsKey(att.recordName)) : null }).catch((e) => { throw e instanceof Late ? new EditRefused("The drawing takes too long to draw. Use fewer or simpler shapes.") : e; });
+        const reply = await drawn(client.accountId, { id, svg: u.svg, bytes, replica, kept: att ? kept.get<KeptDrawing>(client.accountId, partsKey(att.recordName)) : null }).catch((e) => { throw e instanceof Late ? new EditRefused("The drawing takes too long to draw. Use fewer or simpler shapes.") : e; });
         if ("refused" in reply) throw new EditRefused(reply.refused);
         if (!("made" in reply)) throw new Fault("The drawing did not draw.");
         const { paper, kept: parts, svg, left } = reply.made;
@@ -914,18 +926,15 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
   ops.push(...(await Promise.all(uploads)).flat());
   // Embeds no paragraph keeps go to the note's trash; an older version brings them back under their own ids.
   const live = new Set(slots.flatMap((s) => (s.kind === "attachment" ? [s.ref.attachmentIdentifier] : [])));
-  const removed: Record<string, string> = {};
   oldSlots.forEach((s, i) => {
     if (s.kind !== "attachment" || claimed.has(i) || live.has(s.ref.attachmentIdentifier)) return;
     const att = old!.attachmentRecords.get(s.ref.attachmentIdentifier);
-    if (!att?.recordChangeTag) return;
-    if (s.ref.typeUti === URL_PREVIEW_UTI) removed[decodeField(att.fields.URLStringEncrypted?.value)] = att.recordName;
-    ops.push({ recordName: att.recordName, recordType: att.recordType === "InlineAttachment" ? "InlineAttachment" : "Attachment", recordChangeTag: att.recordChangeTag, force: true, fields: { Deleted: { value: 1 } }, parentRecordName: att.parentRecordName });
+    if (att?.recordChangeTag) ops.push(trashed(att));
   });
   // Search sees each embed as this write leaves it, table cells and their tags included.
   const written = new Map<string, CloudKitRecord>([...(old?.attachmentRecords ?? [])]);
   for (const op of ops) { const was = written.get(op.recordName); written.set(op.recordName, { ...was, recordName: op.recordName, fields: { ...was?.fields, ...op.fields } } as CloudKitRecord); }
-  const embeds = slots.flatMap((s) => { if (s.kind !== "attachment") return []; const { attachmentIdentifier: id, typeUti: uti } = s.ref; return [{ id, uti, text: embedText(uti, written.get(id), (cell) => old?.cellText.get(cell) ?? (embedText("", written.get(cell)) || undefined)) }]; });
+  const embeds = embedsOf(slots, written, (cell) => old?.cellText.get(cell) ?? (embedText("", written.get(cell)) || undefined));
 
   let at = 0;
   const paragraphs = drafts.map((d) => {
@@ -937,12 +946,17 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
   const last = paragraphs.at(-1);
   if (last && (last.text || last.kind !== "body")) paragraphs.push({ kind: "body", indent: 0, blockQuoteLevel: 0, startNumber: 0, text: "", spans: [], start: at });
   const after = layoutNote(paragraphs, renderNoteMarkdown(paragraphs), displays).markdown;
-  return { paragraphs, text: paragraphs.map((p) => p.text).join("\n"), slots, ops, sizes, after, embeds, newTags, warnings, sources: downloaded, removed, pictures: await Promise.all(pictures), drew, keep };
+  return { paragraphs, text: paragraphs.map((p) => p.text).join("\n"), slots, ops, sizes, after, embeds, newTags, warnings, sources: downloaded, pictures: await Promise.all(pictures), drew, keep };
 }
+
+const trashed = (att: CloudKitRecord): RecordUpdate => ({ recordName: att.recordName, recordType: att.recordType === "InlineAttachment" ? "InlineAttachment" : "Attachment", recordChangeTag: att.recordChangeTag!, force: true, fields: { Deleted: { value: 1 } }, parentRecordName: att.parentRecordName });
+const revive = (att: CloudKitRecord): RecordUpdate => ({ recordName: att.recordName, recordType: att.recordType, recordChangeTag: att.recordChangeTag ?? "", fields: { Deleted: { value: 0 } }, parentRecordName: att.parentRecordName });
+const embedsOf = (slots: readonly EmbedSlot[], records: ReadonlyMap<string, CloudKitRecord>, cell: (id: string) => string | undefined): Embed[] =>
+  slots.flatMap((s) => (s.kind === "attachment" ? [{ id: s.ref.attachmentIdentifier, uti: s.ref.typeUti, text: embedText(s.ref.typeUti, records.get(s.ref.attachmentIdentifier), cell) }] : []));
 
 // Stamps each embed's placeholder with its record and clears runs that lost theirs; kept embeds stay byte for byte. Then
 // seals the document and checks it against the plan.
-function seal(doc: NoteDocument, plan: Plan): string {
+function seal(doc: NoteDocument, plan: Pick<Plan, "text" | "slots" | "paragraphs">): string {
   const offsets = placeholderOffsets(doc.text);
   if (offsets.length !== plan.slots.length) throw new Fault("Placeholder count does not match the embed plan.");
   const want = new Map(offsets.map((o, i) => [o, plan.slots[i]!] as const));
@@ -1091,18 +1105,18 @@ function rememberSaved(index: AccountIndex, noteId: string, seen: Seen | undefin
 }
 
 // Reads a note just saved the way the next read will, from Apple's own answer, and compares it with what was meant. A
-// difference goes to the AI, which can fix it before the user sees it, and to the host.
-async function misread(client: AppleClient, index: AccountIndex, noteId: string, meant: string): Promise<string> {
+// difference opens the reply, so the AI can fix it before the user sees it, and goes to the host.
+async function checked(client: AppleClient, index: AccountIndex, noteId: string, meant: string, summary: string): Promise<string> {
   const { record, related } = index.seen.get(noteId)!;
-  const wrong = (what: string, lines: string[] = []) => { alert("wrong edit", new Error(what)); return `Saved, but ${what}. Put it right with another edit or undo it, and tell the user if it stays wrong.${listed("These lines are off:", lines)}`; };
+  const wrong = (what: string, lines: string[] = []) => { alert("wrong edit", new Error(what)); return `Saved, but ${what}. Put it right with another edit or undo it, and tell the user if it stays wrong.${listed("These lines are off:", lines)}\n${summary.replace(AS_SENT, "")}`; };
   try {
     const now = (await decode(client, index, record, related)).markdown, want = plainLinks(meant).split("\n");
     // A drawing reads as its picture here and as svg there.
     const lines = plainLinks(now).split("\n"), off = lines.filter((l, i) => l !== want[i] && !want[i]?.startsWith("![Drawing](drawing:"));
-    return off.length || lines.length !== want.length ? wrong("the note differs from what was meant", off) : "";
+    return off.length || lines.length !== want.length ? wrong("the note differs from what was meant", off) : summary;
   } catch (e) {
     // Apple too busy for the check says nothing about the note.
-    return e instanceof EditRefused || e instanceof Gone ? wrong("the note can't be read back") : "";
+    return e instanceof EditRefused || e instanceof Gone ? wrong("the note can't be read back") : summary;
   }
 }
 
@@ -1119,12 +1133,13 @@ function rememberWrite(client: AppleClient, index: AccountIndex, noteId: string,
 const wordsOf = (line: string) => (/^\|[\s:|-]+\|$/.test(line.trim()) ? "" : line.replace(/!?\[[^\]\n]*\]\(([^\s)]+)[^)\n]*\)/g, "$1").replace(/\\?\|note:[\w-]+(?=\]\])/g, "").replace(/<\/?[a-z][^>]*>|[#*_~=`\\[\]\s]/g, ""));
 // The lines that differ from what was sent, so the AI needs no read to check.
 const listed = (head: string, lines: string[], most = 8) => (lines.length ? `\n${head}\n${lines.slice(0, most).join("\n")}${lines.length > most ? `\n…and ${lines.length - most} more lines.` : ""}` : "");
+const AS_SENT = " The note reads as sent.";
 const differing = (after: string, sent: string, sources: [string, string][] = [], head = "Now reads differently from what was sent:") => {
   // Only a file line turns its address into the attachment; a plain link stays as sent.
   const own = new Set(sent.split("\n").map((l) => wordsOf(l.startsWith("![") ? sources.reduce((t, [url, id]) => t.replaceAll(url, url.startsWith("http") ? `attachment:${id}` : id), l) : l)));
   // A drawing's picture in the reply shows it, so its lines stay out.
   const lines = after.split("\n").filter((l) => wordsOf(l) && !own.has(wordsOf(l)) && !l.startsWith("![Drawing](drawing:"));
-  return listed(head, lines) || " The note reads as sent.";
+  return (sent.split("\n").some((l) => SEPARATOR.test(l) && l.includes(":")) ? "\nColumn alignment is left out." : "") + listed(head, lines);
 };
 
 // Each embed diffs as its own character, so a placeholder stays only for the same embed: a card added above another is
@@ -1166,11 +1181,16 @@ function changedLines(keys: { old: string; new: string }, paragraphs: readonly F
 }
 
 // What an edit tells the AI: how many lines changed, warnings, lines others changed since its read, and what Apple filled in or the edit took out.
-function editSummary(before: string, after: string, user: { removed: string[]; added: string[] }[], warnings: string[], kept: string, embeds: string): string {
-  const userLines = user.flatMap((u) => [...u.removed.map((l) => `- ${toMarkdown(l)}`), ...u.added.map((l) => `+ ${toMarkdown(l)}`)]);
-  const meanwhile = userLines.length ? `\nChanged since that read, and kept:\n${userLines.join("\n")}` : "";
-  const lines = Math.max(solid(linesLost(before, after)).length, solid(linesLost(after, before)).length);
-  return `Done.${lines ? ` ${lines} line${lines === 1 ? "" : "s"} changed.` : ""}${warnings.map((w) => ` ${w}`).join("")}${meanwhile}${kept}${embeds}`;
+function editSummary(before: string, after: string, warnings: string[], others: string, differs: string, lines: string): string {
+  const parts = diffComm(unnumbered(before).split("\n"), unnumbered(after).split("\n")).filter((p) => !p.common);
+  const count = Math.max(solid(parts.flatMap((p) => p.buffer1 ?? [])).length, solid(parts.flatMap((p) => p.buffer2 ?? [])).length);
+  return `Done.${count ? ` ${count} line${count === 1 ? "" : "s"} changed.` : ""}${warnings.map((w) => ` ${w}`).join("")}${others}${differs}${lines}`;
+}
+
+// Lines others changed since the agent's read.
+function meanwhile(user: { removed: string[]; added: string[] }[]): string {
+  const lines = user.flatMap((u) => [...u.removed.map((l) => `- ${toMarkdown(l)}`), ...u.added.map((l) => `+ ${toMarkdown(l)}`)]);
+  return lines.length ? `\nChanged since that read, and kept:\n${lines.join("\n")}` : "";
 }
 
 // Lines both changed: the user's stay, and the agent sees both.
@@ -1184,7 +1204,9 @@ function keptNote(kept: Kept[]): string {
 
 // What a request to edit was about to do, kept before it goes out: the same request sent again finds it already in.
 type Intent = { was: string; is: string };
-const askOf = (edits: Edit[]) => String(Bun.hash(JSON.stringify(edits)));
+const REWRITE = "whole:";
+const askOf = (sent: Edit[] | string) => (typeof sent === "string" ? REWRITE : "") + Bun.hash(JSON.stringify(sent));
+const asksOf = (input: EditInput) => { const sent = input.edits ?? input.markdown; return input.asks ?? (sent === undefined ? [] : [askOf(sent)]); };
 const askKey = (noteId: string, ask: string) => `ask:${noteId}:${ask}`;
 // It is in when every line it added is there as often as it left it, and none it took out is back.
 const landed = (i: Intent | null, now: string): boolean => {
@@ -1200,7 +1222,11 @@ const landed = (i: Intent | null, now: string): boolean => {
 type Sent = { after?: string; finish?: (title: string) => WriteResult };
 const attempt = (client: AppleClient, index: AccountIndex, input: EditInput, allowed: Set<string>) => {
   const sent: Sent = {};
-  return edit(client, index, input, sent, allowed).catch((e) => (e instanceof Conflict || e instanceof Unsure ? recheck(e, () => edit(client, index, input, sent, allowed, true)) : Promise.reject(e)));
+  return edit(client, index, input, sent, allowed).catch((e) => {
+    // What Apple refused is not in.
+    if (e instanceof Conflict) for (const ask of asksOf(input)) kept.delete(client.accountId, askKey(input.noteId, ask));
+    return e instanceof Conflict || e instanceof Unsure ? recheck(e, () => edit(client, index, input, sent, allowed, true)) : Promise.reject(e);
+  });
 };
 // Edits waiting behind a write go to Apple as one write, in order. When one can't apply, each runs alone so only that one is refused.
 type Waiting = { input: EditInput; answer: (r: WriteResult | Error) => void };
@@ -1232,23 +1258,32 @@ export function editNote(client: AppleClient, index: AccountIndex, input: EditIn
 
 async function edit(client: AppleClient, index: AccountIndex, input: EditInput, sent: Sent, allowed: Set<string>, fresh = false, drawn = false): Promise<WriteResult> {
   const seen = await visibleNote(client, index, input.noteId, !fresh);
-  const { record, folderId, related } = seen;
+  const { record, related } = seen;
   const accountId = client.accountId;
   const noteId = record.recordName;
-  const back = input.restore ? versionBy(accountId, noteId, input.restore) : null;
   // Drawings load as svg only for an edit that holds svg; every copy of the note reads the same way.
   drawn ||= /<svg\b|\]\(drawing:/i.test(JSON.stringify(input));
   const d = await decode(client, index, record, related, drawn);
   const copies = handedOut(accountId, noteId), alike = (c: string) => (drawn ? withDrawings(c, [...copies, d.markdown]) : toMarkdown(c)), copied = copies.map(alike);
-  const whole = kept.get<string>(accountId, wholeKey(noteId)), asks = input.edits ? input.asks ?? [askOf(input.edits)] : [];
-  const unchanged = (summary = "No change: the note already reads that way.") => { handOut(accountId, noteId, d.markdown); return { id: noteId, changed: false, summary, title: d.classified.titleLine }; };
+  const whole = kept.get<string>(accountId, wholeKey(noteId)), asks = asksOf(input);
+  // An answer without a write holds for the note as Apple has it, never for the copy last seen.
+  const again = () => edit(client, index, input, sent, allowed, true, drawn);
+  const unchanged = async (summary: string): Promise<WriteResult> => { if (!fresh) return again(); handOut(accountId, noteId, d.markdown); return { id: noteId, changed: false, summary, title: d.classified.titleLine }; };
   if (d.readOnly || !d.layout) throw new EditRefused(`This note is read-only here: ${d.readOnly ?? "its content has no markdown form"}. Edit it in Apple Notes.`);
   if (fresh && sent.after === d.markdown) return sent.finish!(d.classified.titleLine);
+  if (asks.some((ask) => landed(kept.get<Intent>(accountId, askKey(noteId, ask)), toMarkdown(d.markdown)))) {
+    // Joined requests then go out one by one.
+    if (asks.length > 1) throw new EditRefused("One of these changes is already in.");
+    return unchanged("Already in: this change landed when it was first sent.");
+  }
+
+  const back = input.restore ? versionBy(accountId, noteId, input.restore) : null;
+  if (back?.text) return goBack(client, index, seen, d, back as Stored & { at: number }, sent, unchanged);
 
   let base = d.markdown;
   let ai = d.markdown;
   if (back) {
-    // The version replaces the whole note. Its markers carry file sizes, and name removed files, which come back as themselves.
+    // A version kept by 0.9.3 and before holds only the markdown.
     const stands = new Map(toMarkdown(d.markdown).split("\n").map((l) => [unjoined(l), l]));
     ai = back.note.split("\n").map((l) => stands.get(l) ?? l).join("\n");
   } else if (input.markdown !== undefined) {
@@ -1260,11 +1295,6 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
     const [first = "", ...rest] = base.split("\n");
     ai = [(/^#{1,3}\s+/.exec(first)?.[0] ?? "") + input.title.trim(), ...rest].join("\n");
   } else {
-    if (asks.some((ask) => landed(kept.get<Intent>(accountId, askKey(noteId, ask)), toMarkdown(d.markdown)))) {
-      // Joined requests then go out one by one.
-      if (asks.length > 1) throw new EditRefused("One of these changes is already in.");
-      return unchanged("Already in: this change landed when it was first sent.");
-    }
     // Edits apply to the note now. Old text that has changed is looked up in the newest copy that has it, so the merge keeps the note's line and says so.
     let missing: unknown;
     const named = bySource(accountId, noteId, toMarkdown(d.markdown));
@@ -1276,22 +1306,28 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
     }
     // Old text found nowhere may be a piece of a drawing's svg.
     if (missing && !drawn && d.attachments.some((a) => kindOf(a.type) === "drawing")) return edit(client, index, input, sent, allowed, fresh, true);
+    if (missing && !fresh) return again();
     if (missing) throw missing;
   }
-  if (!back) ai = titleFirst(base, ai);
+  ai = titleFirst(base, ai);
 
   const now = d.layout.lines;
   // Devices retitle cards from the page. A title the AI left alone takes the device's, so it never counts as a user change. Note links follow renames the same way.
   const titles = new Map<string, [string, string]>();
-  for (const [, title, url] of base.matchAll(CARD_LINES)) titles.set(url!, [title!, title!]);
+  // Cards of one page are told apart by title, so theirs stay.
+  const cards = [...base.matchAll(CARD_LINES)];
+  for (const [, title, url] of cards) if (cards.filter((c) => c[2] === url).length === 1) titles.set(url!, [title!, title!]);
   for (const [, title, url] of d.layout.markdown.matchAll(CARD_LINES)) { const t = titles.get(url!); if (t && title !== t[0]) t[1] = title!; }
   const adopt = (text: string) => text.replace(CARD_LINES, (line, title: string, url: string, size = "") => { const t = titles.get(url); return t && title === t[0] ? `![${t[1]}](${url}${size})` : line; })
     .replace(/\[\[[^\]|\\\n]*(?=\\?\|\s*note:([\w-]+)\s*\]\])/g, (link, id: string) => { const title = sharedTitle(noteById(index, id)); return title ? `[[${title.replace(/[\[\]]/g, "")}` : link; });
   base = adopt(base);
   ai = adopt(ai);
   const merged = merge(base.split("\n"), now.map((l) => l.text), ai.split("\n"), tableRuns(now));
-  const clashes = keptNote(merged.kept);
-  if (merged.markdown === d.layout.markdown) return unchanged(clashes ? clashes.trim() : undefined);
+  // An edit applies to the note now, so what the user changed since the AI last saw it whole is told here.
+  const known = whole !== null && base === d.markdown ? plain(alike(whole)) : null, read = plain(base);
+  const clashes = keptNote(merged.kept), others = meanwhile(known === null ? merged.user : [{ removed: solid(linesLost(known, read)), added: solid(linesLost(read, known)) }]) + clashes;
+  const settled = () => unchanged(`${clashes ? "" : "No change: the note already reads that way."}${others}`.trim());
+  if (merged.markdown === d.layout.markdown) return settled();
 
   // The whole note is drafted: every unchanged paragraph goes back as Apple stored it.
   const ctx = draftContext(client, index, allowed, d, { id: noteId, title: d.classified.titleLine });
@@ -1302,6 +1338,75 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   const replica = replicaId();
   const plan = await planWrite(client, index, noteId, drafts, replica, ctx, d);
 
+  const was = toMarkdown(d.markdown), will = toMarkdown(plan.after);
+  // A whole rewrite can drop lines by accident, so it shows those taken out.
+  const summary = editSummary(d.markdown, plan.after, plan.warnings, others, differing(plan.after, target, plan.sources) || (others ? "" : AS_SENT), back || input.markdown !== undefined ? takenOut(was, will) : "");
+  return save(client, index, seen, d, plan, replica, sent, {
+    made: "edited here", summary, settled, unlinked: [...ctx.unlinked],
+    style: (doc, { fresh, touched }) => {
+      const styled = reconcileNoteFormat(doc, plan.paragraphs, replica, fresh, touched);
+      if (!styled.ok) throw new Fault(`Formatting change: ${styled.reason}`);
+      return styled.changed;
+    },
+    before: () => { for (const ask of asks) kept.put(accountId, askKey(noteId, ask), { was, is: will } satisfies Intent, RETRY_MS); },
+    // An edit leaves the agent knowing the note as well as before.
+    after: () => { if (whole !== null) kept.put(accountId, wholeKey(noteId), plan.after, DAY); },
+  });
+}
+
+// Puts a version back as Apple stored it: its text and styles, tables and sizes, and its files out of the note's trash.
+async function goBack(client: AppleClient, index: AccountIndex, seen: Seen & { folderId: string }, d: Decoded, back: Stored & { at: number }, sent: Sent, unchanged: (summary: string) => Promise<WriteResult>): Promise<WriteResult> {
+  const { related } = seen, noteId = d.record.recordName;
+  const then = classifyNoteText(Buffer.from(back.text, "base64"));
+  if (then.status !== "ok" || !then.format) throw new Fault("The kept version does not read.");
+  const ids = then.embedSlots.flatMap((s) => (s.kind === "attachment" ? [s.ref.attachmentIdentifier] : []));
+  await fill(client, related, [...ids, ...(index.owner ? ids.map((id) => userSpecificRecordName(index.owner!, id)) : [])]);
+  const ops: Plan["ops"] = [], records = new Map(related), replica = replicaId();
+  for (const id of ids) {
+    const att = related.get(id), table = back.tables[id];
+    if (!att?.recordChangeTag) throw new EditRefused("A file of that version is gone from iCloud, so the version can't come back whole. Read it with history and put back the lines you need.");
+    if (att.fields.Deleted?.value === 1) ops.push(revive(att));
+    // A table goes back by an edit, as a device undoes one: its old document beside the new would join with it.
+    const grid = table ? gridFromTableDocument(parseTableDocument(Buffer.from(table, "base64"))) : null;
+    const data = grid && updatedTable(att, grid, replica);
+    if (!data) continue;
+    const fields = tableFields(data, grid);
+    ops.push({ recordName: id, recordType: "Attachment", recordChangeTag: att.recordChangeTag, fields, parentRecordName: att.parentRecordName });
+    records.set(id, { ...att, fields: { ...att.fields, ...(fields as unknown as CloudKitRecord["fields"]) } });
+  }
+  const slots = then.embedSlots, stay = new Set(ids);
+  for (const [id, att] of d.attachmentRecords) if (!stay.has(id) && att.recordChangeTag) ops.push(trashed(att));
+  const is = await decode(client, index, { ...d.record, fields: { ...d.record.fields, TextDataEncrypted: { ...d.record.fields.TextDataEncrypted!, value: back.text } } }, records);
+  const sizes = new Map<string, ViewSize | null>([...stay].flatMap((id) => { const size = back.sizes[id] ?? null; return size === (is.viewSizes.get(id) ?? null) ? [] : [[id, size]]; }));
+  const plan: Plan = { paragraphs: then.format, text: then.bodyText, slots, ops, sizes, after: is.markdown, embeds: embedsOf(slots, is.attachmentRecords, (cell) => is.cellText.get(cell)), newTags: [], warnings: [], sources: [], pictures: [], drew: false, keep: [] };
+  const was = toMarkdown(d.markdown), will = toMarkdown(plan.after);
+  const runs = parseNoteDocument(new Uint8Array(decompressNoteDocument(Buffer.from(back.text, "base64")))).attributeRuns;
+  return save(client, index, seen, d, plan, replica, sent, {
+    made: `went back to ${isoTime(back.at)}`, whole: true, settled: () => unchanged("No change: the note already reads that way."),
+    summary: editSummary(d.markdown, plan.after, [`The note is as it was at ${isoTime(back.at)}.`], "", "", takenOut(was, will) + takenOut(will, was, "Back in the note:")),
+    style: (now) => putStyles(now, runs, replica),
+    // The version came back unseen.
+    after: () => kept.delete(client.accountId, wholeKey(noteId)),
+  });
+}
+
+type Saving = {
+  /** How the version it makes came to be, for the note's history. */
+  made: string;
+  summary: string;
+  /** The answer when nothing is left to write. */
+  settled: () => Promise<WriteResult>;
+  /** Styles the text once it is in place; true when that changed something. */
+  style: (doc: NoteDocument, lines: ReturnType<typeof changedLines>) => boolean;
+  /** Whether each changed line is replaced whole. */
+  whole?: boolean;
+  unlinked?: string[];
+  before?: () => void;
+  after: () => void;
+};
+// Writes a plan over the note as it stands, keeping a version before and after.
+async function save(client: AppleClient, index: AccountIndex, seen: Seen & { folderId: string }, d: Decoded, plan: Plan, replica: Uint8Array, sent: Sent, how: Saving): Promise<WriteResult> {
+  const { record, related, folderId } = seen, accountId = client.accountId, noteId = record.recordName;
   // Text: byte round-trip gate, splice, formatting overlay, seal. Embeds may only appear where the plan says.
   const textField = record.fields.TextDataEncrypted?.value;
   if (typeof textField !== "string") throw new EditRefused("The note has no readable text. Edit it in Apple Notes.");
@@ -1310,36 +1415,26 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   const doc = parseNoteDocument(raw);
   if (doc.text !== d.classified.bodyText) throw new Fault("Decoder disagreement on the note's current text.");
   const keys = embedKeys(d.classified.bodyText, d.classified.embedSlots, plan.text, plan.slots);
-  const textChanged = applyTextEdit(doc, plan.text, { replicaId: replica, diffAs: keys, whole: !!back });
-  const edited = changedLines(keys, plan.paragraphs);
-  const reconciled = reconcileNoteFormat(doc, plan.paragraphs, replica, edited.fresh, edited.touched);
-  if (!reconciled.ok) throw new Fault(`Formatting change: ${reconciled.reason}`);
+  const textChanged = applyTextEdit(doc, plan.text, { replicaId: replica, diffAs: keys, whole: how.whole });
+  const styled = how.style(doc, changedLines(keys, plan.paragraphs));
   const owner = plan.sizes.size ? await accountOwner(client, index) : undefined;
   // A file brought back keeps its size record at Apple, which is looked up; new files have none.
   const made = new Set(plan.ops.filter((o) => !("recordChangeTag" in o)).map((o) => o.recordName));
   if (owner) await fill(client, related, [...plan.sizes.keys()].filter((id) => !made.has(id)).map((id) => userSpecificRecordName(owner, id)));
   const sizeTags = new Map([...related.values()].flatMap((r) => (r?.recordType === "Attachment_UserSpecific" ? [[r.recordName, r.recordChangeTag ?? ""] as const] : [])));
   const sizes = owner ? sizeOps(owner, noteId, plan.sizes, sizeTags) : [];
-  // A whole rewrite can drop lines by accident, so it shows those taken out. Going back writes what the agent never sent, so it shows the lines back too.
-  const was = toMarkdown(d.markdown), will = toMarkdown(plan.after);
-  // An edit applies to the note now, so what the user changed since the AI last saw it whole is told here.
-  const known = whole !== null && !back && base === d.markdown ? plain(alike(whole)) : null, read = plain(base);
-  const user = known === null ? merged.user : [{ removed: solid(linesLost(known, read)), added: solid(linesLost(read, known)) }];
-  const summary = editSummary(d.markdown, plan.after, user, [...(back ? [`The note is as it was at ${isoTime(back.at)}.`] : []), ...plan.warnings], clashes, (back ? "" : differing(plan.after, target, plan.sources)) + (back || input.markdown !== undefined ? takenOut(was, will) : "") + (back ? takenOut(will, was, "Back in the note:") : ""));
   const finish = (title: string) => {
-    const at = keepVersion(accountId, noteId, plan.after, back ? `went back to ${isoTime(back.at)}` : "edited here");
+    const at = keepVersion(accountId, noteId, plan.after, how.made, index.seen.get(noteId)!);
     handOut(accountId, noteId, plan.after);
-    // An older version came back unseen; any other edit leaves the agent knowing the note as well as before.
-    if (back) kept.delete(accountId, wholeKey(noteId)); else if (whole !== null) kept.put(accountId, wholeKey(noteId), plan.after, DAY);
+    how.after();
     rememberSources(accountId, noteId, plan.sources);
-    if (Object.keys(plan.removed).length) kept.put(accountId, cardsKey(noteId), { ...kept.get<Record<string, string>>(accountId, cardsKey(noteId)), ...plan.removed }, VERSION_DAYS * DAY);
-    return { id: noteId, changed: true, summary, title, at, before, pictures: plan.pictures, drew: plan.drew, unlinked: [...ctx.unlinked] };
+    return { id: noteId, changed: true, summary: how.summary, title, at, before, pictures: plan.pictures, drew: plan.drew, unlinked: how.unlinked ?? [] };
   };
 
-  const textSame = !textChanged && !reconciled.changed && slotsEqual(d.classified.embedSlots, plan.slots) && plan.ops.length === 0;
-  if (textSame && !sizes.length) return unchanged();
+  const textSame = !textChanged && !styled && slotsEqual(d.classified.embedSlots, plan.slots) && plan.ops.length === 0;
+  if (textSame && !sizes.length) return how.settled();
   // The way back is kept before the write goes out, whatever Apple answers.
-  const before = keepVersion(accountId, noteId, d.markdown, OUTSIDE);
+  const before = keepVersion(accountId, noteId, d.markdown, OUTSIDE, seen);
   if (textSame) {
     rememberSaved(index, noteId, seen, sizes, await commit(client, sizes));
     return finish(d.classified.titleLine);
@@ -1348,14 +1443,14 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   const fields = buildNoteUpdateFields(record, payload, listText(plan), Date.now());
   const ops = [...plan.ops, ...sizes, { recordName: noteId, recordType: "Note", recordChangeTag: record.recordChangeTag ?? "", fields, parentRecordName: record.parentRecordName }];
   keepDrawings(accountId, plan);
-  for (const ask of asks) kept.put(accountId, askKey(noteId, ask), { was, is: will } satisfies Intent, RETRY_MS);
+  how.before?.();
   // Kept for a second run, should Apple save this write yet not say so.
   sent.after = plan.after;
   sent.finish = finish;
   const saved = await commit(client, ops);
   const created = stamp(record, "created");
   const result = finish(rememberWrite(client, index, noteId, seen, ops, saved, plan, folderId, created));
-  return { ...result, summary: await misread(client, index, noteId, plan.after) || result.summary };
+  return { ...result, summary: await checked(client, index, noteId, plan.after, result.summary) };
 }
 
 // ---- create -----------------------------------------------------------------
@@ -1413,10 +1508,10 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
   const saved = await commitNew(client, recordName, ops);
   handOut(client.accountId, recordName, plan.after);
   kept.put(client.accountId, wholeKey(recordName), plan.after, DAY);
-  keepVersion(client.accountId, recordName, plan.after, "created here");
   rememberSources(client.accountId, recordName, plan.sources);
   const title = rememberWrite(client, index, recordName, undefined, ops, saved, plan, input.folderId, now);
-  return { id: recordName, changed: true, summary: await misread(client, index, recordName, plan.after) || `Created in ${folderPath(index, input.folderId)}.${/^#{4,}\s/m.test(input.markdown) ? " Headings past ### stored as ###." : ""}${plan.warnings.map((w) => ` ${w}`).join("")}${differing(plan.after, markdown, plan.sources)}`, title, pictures: plan.pictures, drew: plan.drew, unlinked: [...ctx.unlinked] };
+  keepVersion(client.accountId, recordName, plan.after, "created here", index.seen.get(recordName)!);
+  return { id: recordName, changed: true, summary: await checked(client, index, recordName, plan.after, `Created in ${folderPath(index, input.folderId)}.${/^#{4,}\s/m.test(input.markdown) ? " Headings past ### stored as ###." : ""}${plan.warnings.map((w) => ` ${w}`).join("")}${differing(plan.after, markdown, plan.sources) || AS_SENT}`), title, pictures: plan.pictures, drew: plan.drew, unlinked: [...ctx.unlinked] };
 }
 
 // ---- folder -----------------------------------------------------------------

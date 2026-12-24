@@ -354,12 +354,13 @@ function overlayParagraphStyle(piece: AttributeRun, plan: ParagraphPlan): void {
  * A checklist keeps its run's todo uuid unless it duplicates another item's.
  */
 function freshParagraphStyle(desired: FormatParagraph, piece: AttributeRun, plan: ParagraphPlan) {
-  const kind = desired.kind;
-  // The fields a device sets, and only those: body carries no style, bullets and numbers carry alignment 0.
+  const kind = desired.kind, was = plan.freshId ? undefined : piece.paragraphStyle;
+  // The fields a device sets, and only those: body carries no style, bullets and numbers carry alignment 0. A line that changes kind keeps its alignment and direction.
   return create(ParagraphStyleSchema, {
     ...(kind === "body" ? {} : { style: KIND_TO_STYLE[kind] }),
     ...(desired.kind === "bulletList" || desired.kind === "numberedList" || desired.kind === "dashList" ? { alignment: 0 } : {}),
-    writingDirection: 1,
+    ...(was?.alignment ? { alignment: was.alignment } : {}),
+    writingDirection: was?.writingDirection || 1,
     ...(isListKind(desired.kind) && desired.indent > 0 ? { indent: desired.indent } : {}),
     ...(desired.kind === "todoList"
       ? {

@@ -12,6 +12,8 @@ const MAX_PIXELS = 3_750_000;
 const MODEL_IMAGE_BYTES = 5 * 1024 * 1024;
 // Rows shared by slices of a tall picture, 120 points of a drawing, so every handwritten line is whole on one.
 export const OVERLAP = 240;
+// A picture taller than this shrinks, so it comes in a few dozen slices at most.
+const MOST_ROWS = 20 * (MAX_SIDE - OVERLAP);
 
 type Preview = { bytes: Uint8Array; mime: "image/jpeg" | "image/png"; width: number; height: number; original: boolean };
 
@@ -43,7 +45,7 @@ async function slices(src: Uint8Array, png: boolean, meta: Metadata, side: numbe
   const { width: x = 1, height: y = 1, orientation = 1 } = meta;
   const [w, h] = orientation >= 5 ? [y, x] : [x, y];
   const fit = Math.floor(Math.min(side, MAX_SIDE, h > w ? Infinity : Math.sqrt((MAX_PIXELS * w) / h)));
-  const { data, info } = await sharp(src).rotate().resize({ width: fit, withoutEnlargement: true }).raw().toBuffer({ resolveWithObject: true });
+  const { data, info } = await sharp(src).rotate().resize({ width: fit, height: MOST_ROWS, fit: "inside", withoutEnlargement: true }).raw().toBuffer({ resolveWithObject: true });
   const { width, height, channels } = info;
   const tall = Math.min(MAX_SIDE, Math.floor(MAX_PIXELS / width));
   const out: Preview[] = [];

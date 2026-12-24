@@ -11,17 +11,17 @@ export function gate(most: number) {
 /** A job ended for taking too long. */
 export class Late extends Error {}
 
-/** Runs jobs in a worker one by one, so a slow one holds up nothing here. One past `ms` is ended with its worker. */
+/** Runs each job in a worker of its own, keeping one for the next job. One past `ms` is ended with its worker. */
 export function inWorker<Job, Result>(file: string, ms: number): (job: Job, signal?: AbortSignal) => Promise<Result> {
-  const turn = gate(1);
-  let worker: Worker | undefined;
-  return (job, signal) => turn(() => new Promise<Result>((resolve, reject) => {
+  let spare: Worker | undefined;
+  return (job, signal) => new Promise<Result>((resolve, reject) => {
     signal?.throwIfAborted();
-    const w = worker ??= new Worker(new URL(file, import.meta.url).href);
-    const end = (why: Error) => { clearTimeout(timer); w.terminate(); worker = undefined; reject(why); };
+    const w = spare ?? new Worker(new URL(file, import.meta.url).href);
+    spare = undefined;
+    const end = (why: Error) => { clearTimeout(timer); w.terminate(); reject(why); };
     const timer = setTimeout(() => end(new Late(`Ended after ${ms / 1000} seconds.`)), ms);
-    w.onmessage = (e: MessageEvent<Result>) => { clearTimeout(timer); resolve(e.data); };
+    w.onmessage = (e: MessageEvent<Result>) => { clearTimeout(timer); if (spare) w.terminate(); else spare = w; resolve(e.data); };
     w.onerror = (e) => end(new Error(e.message));
     w.postMessage(job);
-  }));
+  });
 }

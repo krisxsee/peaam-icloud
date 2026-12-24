@@ -628,6 +628,15 @@ function styleClockSeed(doc: NoteDocument, replicaIndex: number): number {
 /** Byte order of two UUIDs, Apple's tie-break for equal clocks and its replica table order. */
 export const compareBytes = (a: Uint8Array, b: Uint8Array): number => Buffer.compare(a, b);
 
+/** Gives the whole text the styles of a kept copy of it; false when it has them. */
+export function putStyles(doc: NoteDocument, runs: readonly AttributeRun[], replicaId: Uint8Array): boolean {
+  const bytes = (list: readonly AttributeRun[]) => Buffer.concat(list.map((r) => toBinary(AttributeRunSchema, r)));
+  if (bytes(doc.attributeRuns).equals(bytes(runs))) return false;
+  doc.attributeRuns = [...runs];
+  applyFormattingOp(doc, [{ start: 0, end: doc.text.length }], replicaId);
+  return true;
+}
+
 /** The attribute runs after a splice: deleted text leaves its runs, inserted text grows the run before it, or with `fromNext` the run after. */
 export function adjustAttributeRuns(runs: readonly AttributeRun[], start: number, deleteLength: number, insertLength: number, fromNext = false): AttributeRun[] {
   const end = start + deleteLength;

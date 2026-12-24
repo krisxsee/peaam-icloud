@@ -76,6 +76,23 @@ function matchedFiles(n: NoteMeta, marked: string): string[] {
   }).slice(0, 3);
 }
 
+// The 16 words of a note holding the most different words found, else its first. SQLite's own snippet() takes seconds once a word repeats thousands of times.
+const PASSAGE = 16;
+function passage(marked: string): string {
+  const words = marked.match(/\S+/g) ?? [], last = new Map<string, number>();
+  let start = 0, most = 0;
+  words.forEach((word, i) => {
+    if (!word.includes(FOUND)) return;
+    const found = word.toLowerCase();
+    last.delete(found);
+    last.set(found, i);
+    // Oldest first, so those out of reach drop off the front.
+    for (const [w, at] of last) { if (at > i - PASSAGE) break; last.delete(w); }
+    if (last.size > most) { most = last.size; start = last.values().next().value!; }
+  });
+  return `${start ? "…" : ""}${unmarked(words.slice(start, start + PASSAGE).join(" "))}${start + PASSAGE < words.length ? "…" : ""}`;
+}
+
 // Each account's search table, in memory only, dropped with its index.
 type Table = { db: Database; rows: Map<string, Row>; /** Every word in the notes, gathered when a query's word is in none. */ words?: Set<string> };
 const tables = new WeakMap<AccountIndex, Table>();
@@ -139,8 +156,8 @@ export function rank(notes: NoteMeta[], index: AccountIndex, query: string): Hit
     wanted.push(...near);
   }
   const among = new Map(notes.map((n) => [n.id, n]));
-  const found = db.query("SELECT id, snippet(notes, 1, '', '', '…', 16) AS excerpt, highlight(notes, 2, ?, ?) AS files FROM notes WHERE notes MATCH ? ORDER BY bm25(notes, 10, 1, 1, 1, 1)").all(FOUND, END, wanted.join(" OR ")) as { id: string; excerpt: string; files: string }[];
-  return found.flatMap(({ id, excerpt, files }) => { const note = among.get(id); return note ? [{ note, excerpt, files: matchedFiles(note, files) }] : []; });
+  const found = db.query("SELECT id, highlight(notes, 1, ?1, ?2) AS body, highlight(notes, 2, ?1, ?2) AS files FROM notes WHERE notes MATCH ?3 ORDER BY bm25(notes, 10, 1, 1, 1, 1)").all(FOUND, END, wanted.join(" OR ")) as { id: string; body: string; files: string }[];
+  return found.flatMap(({ id, body, files }) => { const note = among.get(id); return note ? [{ note, excerpt: passage(body), files: matchedFiles(note, files) }] : []; });
 }
 
 /** Tags used on shared notes, title included, most used first, so a new note reuses them. */

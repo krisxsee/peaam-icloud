@@ -120,8 +120,8 @@ webRoutes.use("*", async (c, next) => {
   webSessions.renew(sid!);
   accounts.touch(account.id);
   setCookie(c, WEB_COOKIE, sid!, WEB_COOKIE_OPTIONS);
-  // The test bridge works only with the generated dev key, never on a server with its own DATA_KEY.
-  if (!process.env.DATA_KEY) allowBridge(account.id);
+  // The test bridge works only at localhost with the generated dev key, never on a server with its own DATA_KEY.
+  if (!process.env.DATA_KEY && new URL(BASE_URL).hostname === "localhost") allowBridge(account.id);
   c.set("account", account);
   await next();
 });

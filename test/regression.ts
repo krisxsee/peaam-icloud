@@ -3,11 +3,15 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { version } from "../package.json";
+import { loadIndex } from "../src/core/index";
+import { allowedFolders, folderTree, grantsFromSelection } from "../src/core/scope";
 import { sign } from "../src/crypto";
+import { bearerAccountId } from "../src/oauth";
+import { grants } from "../src/store";
 
 const FOLDER = process.argv[2] ?? "Trip/Archive/Core";
 const stamp = new Date().toISOString().slice(5, 19).replace(/\D/g, "");
-const TRIP = `Core trip ${stamp}`, BAGS = `Core bags ${stamp}`, CHATS = `Core chats ${stamp}`;
+const TRIP = `Core trip ${stamp}`, BAGS = `Core bags ${stamp}`, CHATS = `Core chats ${stamp}`, HUGE = `Core huge ${stamp}`;
 
 const client = new Client({ name: "core", version });
 await client.connect(new StreamableHTTPClientTransport(new URL(`http://localhost:${process.env.PORT ?? 3000}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${sign("dev-mcp")}` } } }));
@@ -21,11 +25,22 @@ async function call(name: string, args: Record<string, unknown>): Promise<Reply>
 }
 // The note alone, from its title line to the first file.
 const noteIn = (reply: string) => reply.slice(Math.max(0, reply.search(/^# /m))).split(/\n+File 1 of /)[0]!.trimEnd();
+const idIn = (reply: Reply) => `note:${/\(note:([0-9A-F-]{36})\)/.exec(reply.text)?.[1]}`;
 const read = async (reference: string) => noteIn((await call("read", { reference, attachments: false })).text);
 const drawing = async (reference: string) => { const { text } = await call("read", { reference, svg: true }); return text.slice(Math.max(0, text.indexOf("<svg"))).trimEnd(); };
 const undoTime = (reply: Reply) => /to undo: (\S+)\. /.exec(reply.text)?.[1];
 // Ids differ each run. The docs leave open a new document's preview size and the ending of a page photo's name.
 const masked = (note: string) => note.replace(/(attachment:|note:|id=")[0-9A-F-]{36}/g, "$1*").replace(/(!\[Paper\.pdf\]\(attachment:\*) "\w+"\)/, "$1)").replace(/!\[Himeji Castle\.\w+\]/, "![Himeji Castle]");
+
+// Unticks one folder, as the user does in Settings, for the time of a check.
+async function unshared(parent: string, name: string, check: () => Promise<void>) {
+  const account = bearerAccountId(new Request("http://localhost", { headers: { Authorization: `Bearer ${sign("dev-mcp")}` } }))!, index = loadIndex(account), before = grants.list(account), ticked = allowedFolders(account, index);
+  const id = [...index.folders.values()].find((f) => f.title === name && index.folders.get(f.parentId ?? "")?.title === parent)?.id;
+  if (!id) throw new Error(`No folder ${parent}/${name} to untick`);
+  ticked.delete(id);
+  grants.replace(account, grantsFromSelection(account, index, folderTree(index), ticked));
+  try { await check(); } finally { grants.replace(account, before); }
+}
 
 const failures: string[] = [];
 let step = "", began = 0;
@@ -105,8 +120,14 @@ const SHARED = `# ${CHATS}
 ## Past a table
 Book early.
 | Train | Time |
-| - | - |
+| - | -: |
 | Nozomi | 2 h |
+## Side by side
+Wake at 6.
+Walk to the river.
+| Stop | Yen |
+| - | - |
+| Ueno | 210 |
 ## Same line moved
 - Alps
 - Bridge
@@ -217,17 +238,20 @@ try {
 
   // The second chat writes from what it read before the first chat's change. The first change stands, as a user's would.
   start("two chats change the same places");
-  const shared = `note:${/\(note:([0-9A-F-]{36})\)/.exec((await call("create", { folder: FOLDER, markdown: SHARED })).text)?.[1]}`;
+  const planned = await call("create", { folder: FOLDER, markdown: SHARED }), shared = idIn(planned);
+  expect(/align/i.test(planned.text), `the reply doesn't name the lost column alignment: ${planned.text.slice(0, 300)}`);
   await read(shared);
   const chat = async (...edits: [string, string][]) => { const r = await call("edit", { reference: shared, edits: edits.map(([old, fresh]) => ({ old, new: fresh })) }); expect(!r.error, r.text.slice(0, 300)); return r; };
-  await chat(["| Udon | 700 |", "| Udon | 750 |\n| Soba | 800 |"], ["| Nozomi | 2 h |", "| Nozomi | 2 h 15 |"], ["- Alps\n- Bridge\n- Castle\n- Dunes", "- Bridge\n- Alps\n- Castle\n- Dunes at dawn"], ["19:00", "20:00"], ["[Tickets]", "[Passes]"]);
-  const late = await chat(["| Udon | 700 |", "| Udon | 700 |\n| Tempura | 1,200 |"], ["Book early.\n| Train | Time |\n| - | - |\n| Nozomi | 2 h |", "| Train | Time |\n| - | - |\n| Nozomi | 2 h |\nBook early."], ["- Alps\n- Bridge\n- Castle\n- Dunes", "- Dunes\n- Bridge\n- Castle\n- Alps"], ["Dinner at 19:00.", "Dinner at 18:00."]);
+  await chat(["| Udon | 700 |", "| Udon | 750 |\n| Soba | 800 |"], ["| Nozomi | 2 h |", "| Nozomi | 2 h 15 |"], ["- Alps\n- Bridge\n- Castle\n- Dunes", "- Bridge\n- Alps\n- Castle\n- Dunes at dawn"], ["19:00", "20:00"], ["[Tickets]", "[Passes]"], ["Walk to the river.", "Walk to the river and the shrine."]);
+  const late = await chat(["| Udon | 700 |", "| Udon | 700 |\n| Tempura | 1,200 |"], ["Book early.\n| Train | Time |\n| - | - |\n| Nozomi | 2 h |", "| Train | Time |\n| - | - |\n| Nozomi | 2 h |\nBook early."], ["- Alps\n- Bridge\n- Castle\n- Dunes", "- Dunes\n- Bridge\n- Castle\n- Alps"], ["Dinner at 19:00.", "Dinner at 18:00."],
+    ["Wake at 6.\nWalk to the river.\n| Stop | Yen |\n| - | - |\n| Ueno | 210 |", "Wake at 7.\nPack snacks.\nWalk to the river.\n| Stop | Yen |\n| - | - |\n| Ueno | 210 |\n| Ginza | 180 |"]);
   const link = await chat(["[Tickets](https://www.japan-guide.com/) for two.", "[Tickets](https://www.japan-guide.com/) for four."]);
   const both = await read(shared);
   const sorted = (part: string) => part.split("\n").sort().join("\n");
   same(sorted(under(both, "Rows")), sorted("| Dish | Price |\n| - | - |\n| Ramen | 900 |\n| Udon | 750 |\n| Soba | 800 |\n| Tempura | 1,200 |"), "a table row was lost");
   same(under(both, "Past a table"), "| Train | Time |\n| - | - |\n| Nozomi | 2 h 15 |\nBook early.", "a line moved past a changed table");
   same(sorted(under(both, "Same line moved")), "- Alps\n- Bridge\n- Castle\n- Dunes at dawn", "a line both moved");
+  same(under(both, "Side by side"), "Wake at 7.\nPack snacks.\nWalk to the river and the shrine.\n| Stop | Yen |\n| - | - |\n| Ueno | 210 |\n| Ginza | 180 |", "a change beside another chat's change");
   same(under(both, "Same line"), "Dinner at 20:00.", "the first change to a line gave way");
   has(late, "20:00", "18:00", "Dunes at dawn");
   same(under(both, "Link"), "[Passes](https://www.japan-guide.com/) for two.", "a renamed link");
@@ -239,6 +263,24 @@ try {
   const fewer = await read(shared);
   same(under(fewer, "Numbers"), "1. Sleep\n2. Eat", "the list");
   same(under(fewer, "Two cards"), `Day one\n${CARD}\nDay two`, "the cards");
+  done();
+
+  start("send the same rewrite again after another chat's change");
+  const rewrite = { reference: shared, markdown: fewer.replace("Dinner at 20:00.", "Dinner at 21:00.") };
+  await call("edit", rewrite);
+  await chat(["2. Eat", "2. Eat\n3. Swim"]);
+    expect(/already/i.test((await call("edit", rewrite)).text), "it doesn't say the rewrite is in");
+  has(await call("read", { reference: shared }), "21:00", "3. Swim");
+  done();
+
+  start("search a huge note at once");
+  const huge = await call("create", { folder: FOLDER, markdown: `# ${HUGE}\n${Array.from({ length: 8000 }, (_, i) => `Plan line ${i} for the trip`).join("\n")}` });
+  expect(!huge.error, huge.text.slice(0, 300));
+  const timed = async (query: string) => { const t = performance.now(); return { reply: await call("search", { query, folder: FOLDER }), ms: performance.now() - t }; };
+  // A search for a word no note repeats takes only Apple's part.
+  const plain = await timed("zefrika"), heavy = await timed("Plan line 42");
+  has(heavy.reply, HUGE);
+  expect(heavy.ms - plain.ms < 1000, `it took ${((heavy.ms - plain.ms) / 1000).toFixed(1)} s more than a plain search`);
   done();
 
   start("find it");
@@ -264,14 +306,28 @@ try {
   same(noteIn(inside.text), renamed, "the note changed with its folder");
   done();
 
+  start("move a folder that holds an unshared one");
+  const box = `${FOLDER}/Sub ${stamp} box`, bin = `${FOLDER}/Sub ${stamp} shelf`;
+  const secret = idIn(await call("create", { folder: `${box}/Closed`, markdown: `# Core bags ${stamp} secret\nHidden` }));
+  await call("create", { folder: bin });
+  await unshared(`Sub ${stamp} box`, "Closed", async () => {
+    expect((await call("read", { reference: secret })).error, "an unshared note opens");
+    const put = await call("move", { reference: box, folder: bin });
+    expect(!put.error, put.text);
+    expect((await call("read", { reference: secret })).error, "the move opened the unshared folder");
+  });
+  done();
+
   start("refuse what isn't shared or isn't there");
   // Every account has the folder Notes, and the test account keeps it unshared.
-  const [unshared, unknown, missing] = await Promise.all([
+  const [closed, unknown, missing, astray] = await Promise.all([
     call("search", { folder: "Notes" }), call("search", { folder: `Nowhere ${stamp}` }),
     call("edit", { reference: trip, edits: [{ old: "a line nobody wrote", new: "Senso-ji" }] }),
+    // The new text already stands elsewhere in the note.
+    call("edit", { reference: trip, edits: [{ old: "a line nobody wrote", new: "hotels = 7 × 38,000 = 266,000" }] }),
   ]);
-  expect(unshared.error && unshared.text.replace("Notes", "") === unknown.text.replace(`Nowhere ${stamp}`, ""), `an unshared folder doesn't read as not found: ${unshared.text.slice(0, 200)}`);
-  expect(missing.error, `an edit of missing text answered: ${missing.text.slice(0, 200)}`);
+  expect(closed.error && closed.text.replace("Notes", "") === unknown.text.replace(`Nowhere ${stamp}`, ""), `an unshared folder doesn't read as not found: ${closed.text.slice(0, 200)}`);
+  for (const r of [missing, astray]) expect(r.error, `an edit of missing text answered: ${r.text.slice(0, 200)}`);
   done();
 
   start("delete and bring back");
@@ -292,9 +348,9 @@ try {
 } catch (e) { failures.push(`${step}: stopped, ${e instanceof Error ? e.message : e}`); done(); }
 
 start("clean up");
-const left = [...((await call("read", { reference: FOLDER })).text).matchAll(/Core (?:trip|bags|chats) \d+[^\n]*?\((note:[0-9A-F-]{36})\)/g)].map((m) => m[1]!);
+const left = [...((await call("read", { reference: FOLDER })).text).matchAll(/Core (?:trip|bags|chats|huge) \d+[^\n]*?\((note:[0-9A-F-]{36})\)/g)].map((m) => m[1]!);
 if (left.length) has(await call("delete", { references: left }), "Recently Deleted");
-for (const sub of [`Sub ${stamp}`, `Sub ${stamp} done`]) await call("delete", { reference: `${FOLDER}/${sub}` });
+for (const sub of [`Sub ${stamp}`, `Sub ${stamp} done`, `Sub ${stamp} box`, `Sub ${stamp} shelf`]) await call("delete", { reference: `${FOLDER}/${sub}` });
 expect(!/\(note:/.test((await call("read", { reference: FOLDER })).text), "a note stayed");
 done();
 await client.close();

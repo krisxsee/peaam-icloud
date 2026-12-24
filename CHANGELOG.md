@@ -47,6 +47,15 @@
 - One broken page no longer hides the rest of a PDF, and AI says when a file is locked with a password.
 - A file AI copies back from Recently Deleted shows again.
 - Table cells keep their text color and alignment when AI edits them, and moved rows stay as they were.
+- A rewrite sent twice keeps the line you added in between.
+- AI's change lands when you changed the line next to it, in tables too.
+- "No change" and "already in" are said only after a fresh look at the note.
+- Undo brings back centering and text color, and centering stays when a line changes style.
+- Search stays instant with very long notes.
+- Drawings wider than the page shrink to fit, lines at the page's edge show whole, and centered labels in mixed styles stand side by side.
+- AI says when a table's column alignment is left out.
+- Older Cyrillic text files read as written.
+- Very tall pictures read in fewer parts.
 - Bug fixes and improvements.
 ### Security
 - Peaam no longer keeps your name.

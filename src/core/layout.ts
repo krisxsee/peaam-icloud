@@ -101,6 +101,8 @@ export function blocks(lines: readonly string[], tables: readonly Line[][]): str
   return out;
 }
 
+// Pairs of blocks past which a rewritten stretch counts as one change.
+const MOST_PAIRS = 1_000;
 /** A change to blocks as they were: [start, end) become `to`. */
 type Change = { start: number; end: number; to: string[] };
 /** Lines the user changed since the read. */
@@ -108,11 +110,36 @@ type Report = { removed: string[]; added: string[] };
 /** Lines both changed: the user's version stays, the AI's is left out. */
 export type Kept = { user: string[]; ai: string[] };
 
-// What `to` changes in `from`; a stretch rewritten one for one counts block by block.
+/** How much of two lines stayed the same, 0 to 1. */
+const likeness = (a: string, b: string) => (a.length || b.length ? (2 * sameRuns(a, b).reduce((n, r) => n + r.length, 0)) / (a.length + b.length) : 1);
+/** The block of `from`, at `start` or later, that `text` is a version of: a table's next table, a line's most similar line; -1 when none is. */
+export function versionOf(text: string, from: readonly string[], start: number): number {
+  if (isTable(text)) return from.findIndex((f, i) => i >= start && isTable(f));
+  let best = -1, most = 0;
+  for (let i = start; i < from.length; i++) {
+    const like = isTable(from[i]!) ? 0 : likeness(from[i]!, text);
+    if (like >= 0.3 && like > most) [best, most] = [i, like];
+  }
+  return best;
+}
+
+// What `to` changes in `from`, block by block: in a stretch that grew or shrank, each new block meets the old one it is a version of.
 function changes(from: string[], to: string[]): Change[] {
-  return diffPatch(from, to).flatMap(({ buffer1: a, buffer2: b }) => a.length === b.length
-    ? a.chunk.flatMap((x, i) => x === b.chunk[i] ? [] : [{ start: a.offset + i, end: a.offset + i + 1, to: [b.chunk[i]!] }])
-    : [{ start: a.offset, end: a.offset + a.length, to: b.chunk }]);
+  return diffPatch(from, to).flatMap(({ buffer1: { offset, chunk: olds }, buffer2: { chunk: news } }) => {
+    const out: Change[] = [];
+    let i = 0, j = 0;
+    const until = (oldEnd: number, newEnd: number) => {
+      if (oldEnd - i === newEnd - j) for (; i < oldEnd; i++, j++) { if (olds[i] !== news[j]) out.push({ start: offset + i, end: offset + i + 1, to: [news[j]!] }); }
+      else out.push({ start: offset + i, end: offset + oldEnd, to: news.slice(j, newEnd) });
+      [i, j] = [oldEnd, newEnd];
+    };
+    if (olds.length !== news.length && olds.length * news.length <= MOST_PAIRS) news.forEach((text, k) => {
+      const at = versionOf(text, olds, i);
+      if (at >= 0) { until(at, k); until(at + 1, k + 1); }
+    });
+    until(olds.length, news.length);
+    return out;
+  });
 }
 
 const flat = (list: string[]) => list.flatMap((b) => b.split("\n"));
@@ -152,6 +179,8 @@ function weave(base: string[], now: string[], ai: string[], rows = false): { out
     if (!users.some((c) => c.to.includes(line))) { clashed.add(u); kept.push({ user: flat(u.to), ai: flat([line]) }); }
   }
   for (const m of stay.size ? without(mine, stay, base) : mine) {
+    // Both added the same lines at one place, or the AI's are already in.
+    if (users.some((u) => u.start === m.start && u.end === m.end && same(u.to, m.to))) continue;
     const hit = users.filter((u) => m.start < u.end && u.start < m.end);
     const [u] = hit;
     hit.forEach((c) => clashed.add(c));

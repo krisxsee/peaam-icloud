@@ -42,6 +42,16 @@ function pageOf(doc: mupdf.Document, i: number): { text: string } | { jpeg: Uint
   }
 }
 
+// Windows-1251 from byte 0x80 to 0xBF; the letters А to я follow.
+const CYRILLIC = "ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—\x98™љ›њќћџ\xa0ЎўЈ¤Ґ¦§Ё©Є«¬\xad®Ї°±Ііґµ¶·ё№є»јЅѕї";
+// A text file as UTF-8, else as older Windows wrote Cyrillic when three such letters stand in a row, which UTF-8 never has.
+function readText(bytes: Uint8Array): string {
+  const plain = new TextDecoder().decode(bytes);
+  if (!plain.includes("\ufffd")) return plain;
+  const raw = Buffer.from(bytes).toString("latin1");
+  return /[\xc0-\xff]{3}/.test(raw) ? raw.replace(/[\x80-\xff]/g, (c) => { const at = c.charCodeAt(0); return at < 0xc0 ? CYRILLIC[at - 0x80]! : String.fromCharCode(at + 0x350); }) : plain;
+}
+
 // A file's content under its name: pictures as images, documents page by page.
 async function content({ bytes, type, name, id, side, room, from }: Opening): Promise<Block[]> {
   if (isImage(type)) {
@@ -54,7 +64,7 @@ async function content({ bytes, type, name, id, side, room, from }: Opening): Pr
     ]);
   }
   // A plain text file has no pages of its own, so it is cut into some.
-  const plain = isPlainText(type) ? new TextDecoder().decode(bytes) : undefined, cuts = plain?.match(/[^]{1,5000}/gu) ?? (plain === undefined ? undefined : [""]);
+  const plain = isPlainText(type) ? readText(bytes) : undefined, cuts = plain?.match(/[^]{1,5000}/gu) ?? (plain === undefined ? undefined : [""]);
   let doc: mupdf.Document | undefined, total: number;
   try {
     doc = cuts ? undefined : mupdf.Document.openDocument(bytes, mimeOf(type) ?? "");

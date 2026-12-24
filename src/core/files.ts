@@ -19,7 +19,7 @@ export const text = (t: string): Block => ({ type: "text", text: `\n\n${t}` });
 /** Files held in memory at once, up to 25 MB each. */
 export const holding = gate(8);
 // Opening takes many times a file's size, so one opens at a time, for 20 seconds at most.
-const opened = inWorker<Opening, Block[]>("./open.ts", 20_000);
+const opening = gate(1), opened = inWorker<Opening, Block[]>("./open.ts", 20_000);
 
 // Asset downloads are signed URLs; no cookies, short expiry. None when the file does not arrive whole before `signal`.
 export async function download(url: string, signal = AbortSignal.timeout(30_000)): Promise<Uint8Array | undefined> {
@@ -41,7 +41,7 @@ export async function openFile(job: FileJob, signal: AbortSignal): Promise<Block
   return holding(async () => {
     const bytes = await download(url, signal);
     if (!bytes) return notLoaded(job);
-    const open = (type: string, name: string) => opened({ bytes, type, name, id, side, room, from }, signal).catch((e) => {
+    const open = (type: string, name: string) => opening(() => opened({ bytes, type, name, id, side, room, from }, signal)).catch((e) => {
       if (signal.aborted) return notLoaded(job);
       console.error("[file]", type, e instanceof Error ? e.message : e);
       return [text(`${name}: the file ${e instanceof Late ? "takes too long to open" : "could not be opened"}.`)];

@@ -422,7 +422,8 @@ function plain(written: string): { root?: Node; ids: Map<string, Node>; svg: str
   const found = parse(svg).find((n) => n.tag === "svg");
   if (!found) return { ids: new Map(), svg, left: [] };
   const [vx = 0, vy = 0, vw, vh] = numbers(found.a.viewbox ?? ""), wide = vw ?? attr(found.a, "width", CANVAS) ?? CANVAS, tall = vh ?? attr(found.a, "height", CANVAS) ?? CANVAS;
-  const move = vx || vy ? `translate(${-vx} ${-vy}) ` : "", paint = Object.fromEntries(PAINT.flatMap((k) => (found.a[k] === undefined ? [] : [[k, found.a[k]!]])));
+  // An svg wider than the paper shrinks to fit.
+  const move = `${wide > CANVAS ? `scale(${CANVAS / wide}) ` : ""}${vx || vy ? `translate(${-vx} ${-vy}) ` : ""}`, paint = Object.fromEntries(PAINT.flatMap((k) => (found.a[k] === undefined ? [] : [[k, found.a[k]!]])));
   if (move) paint.transform = move + (paint.transform ?? "");
   if (Object.keys(paint).length) {
     const from = found.from + found.raw.length, inner = svg.slice(from, found.to).replace(/<\/svg\s*>\s*$/i, "");
@@ -452,7 +453,7 @@ function plain(written: string): { root?: Node; ids: Map<string, Node>; svg: str
     nodes = below(parse(svg));
     ids = byIdIn(nodes);
   }
-  const left = [...new Set(nodes.flatMap((n) => [...(LEFT_OUT.has(n.tag) ? [n.tag] : []), ...(idOfUrl(n.a.filter) ? ["filter"] : [])]))];
+  const left = [...new Set(nodes.flatMap((n) => [...(LEFT_OUT.has(n.tag) ? [n.tag] : []), ...(n.tag === "filter" || (n.a.filter ?? "none") !== "none" ? ["filter"] : [])]))];
   // Ink has one color per stroke, so a gradient becomes its first color.
   const first = (n: Node | undefined, hops = 0): string | undefined => (!n || hops > 3 ? undefined : below(nodesIn(n)).find((k) => k.a["stop-color"])?.a["stop-color"] ?? first(ids.get(linkedId(n)), hops + 1));
   svg = svg.replace(URL_ID, (whole, id: string) => { const n = ids.get(id); return n && WORN.has(n.tag) ? whole : (n?.tag.endsWith("gradient") && first(n)) || "black"; });
@@ -567,19 +568,23 @@ function readSvg(written: string, capped = true): Read {
     return parts.length - 1;
   };
   // A label is a native text box at its baseline, in the text's fill color. `pen` is where its next words go.
-  type Pen = { at: Point; fresh: boolean; part: number };
+  type Pen = { at: Point; fresh: boolean; part: number; /** The labels of a centered or right-aligned line so far, and their width. */ line?: Label[]; wide?: number };
   const print = (raw: string, style: Style, pen: Pen) => {
     const words = decodeEntities(raw).replace(/\s+/g, " ");
     const given = paint(style, "fill") ?? paint(style, "stroke") ?? colorOf("black", style.opacity);
     if (!words.trim() || !given) return;
     // Space between runs of one line stays; space around a whole label goes.
-    const text = style.anchor !== "start" ? words.trim() : pen.fresh ? words.trimStart() : words;
-    pen.fresh = false;
-    const size = style.fontSize * scaleOf(style.matrix), long = text.length * style.fontSize * 0.55;
+    const run = pen.fresh ? words.trimStart() : words, text = style.anchor !== "start" ? run.trim() : run;
+    if (pen.fresh) Object.assign(pen, { fresh: false, line: [], wide: 0 });
+    const size = style.fontSize * scaleOf(style.matrix), long = run.length * style.fontSize * 0.55;
+    // Runs of one centered or right-aligned line stand side by side: each new one moves those before it aside.
+    const share = style.anchor === "middle" ? 0.5 : style.anchor === "end" ? 1 : 0;
+    if (share) for (const l of pen.line!) l.at = [l.at[0] - style.matrix[0] * long * share, l.at[1] - style.matrix[1] * long * share];
     const down = /^(middle|central)$/.test(style.baseline) ? 0.35 : /^(hanging|text-before-edge|text-top)$/.test(style.baseline) ? 0.8 : 0;
     // Notes aligns a label at its anchor.
-    labels.push({ text, at: apply(style.matrix, [pen.at[0], pen.at[1] + down * style.fontSize]), size, anchor: style.anchor === "middle" || style.anchor === "end" ? style.anchor : "start", color: given, part: pen.part });
-    if (style.anchor === "start") pen.at = [pen.at[0] + long, pen.at[1]];
+    const label: Label = { text, at: apply(style.matrix, [pen.at[0] + (share ? pen.wide! * (1 - share) : 0), pen.at[1] + down * style.fontSize]), size, anchor: style.anchor === "middle" || style.anchor === "end" ? style.anchor : "start", color: given, part: pen.part };
+    labels.push(label);
+    if (share) { pen.line!.push(label); pen.wide! += long; } else pen.at = [pen.at[0] + long, pen.at[1]];
   };
   const write = (n: Node, style: Style, pen: Pen) => {
     const at = (name: string) => attr(n.a, name, 1, style.fontSize), x = at("x");
@@ -684,8 +689,11 @@ function inked({ marks, labels, ...rest }: Read, capped = true, coarse = 1): Dra
     const area = "shapes" in m ? m.shapes : m.drop;
     if (area && m.color[3] >= 1) covers.push({ from: drawn.length, areas: [{ shapes: area, odd: "shapes" in m && m.odd }], box: boundsOf(area.map((s) => s.points)) });
     if ("points" in m) {
-      const { drop, dash = [], ...line } = m, width = nibWidth(m.ink, m.width);
-      for (const run of dashed(m.points, dash, width, spend)) drawn.push({ ...line, points: resample(run, STEP * coarse, spend), width });
+      const { drop, dash = [], ...line } = m, width = nibWidth(m.ink, m.width), half = Math.min(width, CANVAS) / 2;
+      // A line along the paper's edge moves in by half its width, so it shows whole.
+      const onPaper = m.points.every(([x, y]) => x >= 0 && x <= CANVAS && y >= 0);
+      const points = onPaper ? m.points.map(([x, y]): Point => [Math.min(Math.max(x, half), CANVAS - half), Math.max(y, half)]) : m.points;
+      for (const run of dashed(points, dash, width, spend)) drawn.push({ ...line, points: resample(run, STEP * coarse, spend), width });
       continue;
     }
     const { shapes, odd } = m;

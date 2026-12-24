@@ -305,6 +305,17 @@ function buildServer(account: string | null): McpServer {
   });
   // Logs one line per call: the user's support code, the tool, its time and the note and folder ids, never their text. A refusal adds its reason.
   const code = supportCode(accountId);
+  // Input that fails the tool's shape never reaches the tool, so it counts and logs here.
+  const validate = server["validateToolInput"].bind(server);
+  server["validateToolInput"] = async (tool: any, input: any, name: string) => validate(tool, input, name).catch((e: Error) => {
+    if (!account) throw e;
+    const refusal = callRefusal(accountId);
+    if (refusal) throw new Error(refusal);
+    noteOutcome(accountId, `${name} ${JSON.stringify(input)}`);
+    calls.add(accountId, name, 0, "input invalid");
+    console.warn(`[call] ${code} ${name} 0ms refused input invalid`);
+    throw e;
+  });
   const register = server.registerTool.bind(server);
   server.registerTool = ((name: string, config: any, handler: (...a: any[]) => Promise<ToolResult>) => register(name, { ...config, inputSchema: lenient(config.inputSchema), annotations: { title: config.title, ...config.annotations }, _meta: { ...config._meta, securitySchemes: SECURITY } }, async (...a: any[]) => {
     if (!account) return signInAgain();
