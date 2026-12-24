@@ -18,8 +18,8 @@ const MOST_ROWS = 20 * (MAX_SIDE - OVERLAP);
 type Preview = { bytes: Uint8Array; mime: "image/jpeg" | "image/png"; width: number; height: number; original: boolean };
 
 /** A drawing's svg as PNG at twice its size, as Apple renders drawings, lightly compressed for speed. */
-export async function drawingPng(svg: string, density = 144): Promise<Uint8Array> {
-  return new Uint8Array(await sharp(Buffer.from(svg), { density }).png({ compressionLevel: 3 }).toBuffer());
+export async function drawingPng(svg: string): Promise<Uint8Array> {
+  return new Uint8Array(await sharp(Buffer.from(svg), { density: 144 }).png({ compressionLevel: 3 }).toBuffer());
 }
 
 // Copies the model can see at full resolution, up to `side` wide; the original bytes when they already fit.

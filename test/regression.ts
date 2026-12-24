@@ -220,7 +220,6 @@ try {
   expect(!cleared?.error, `the last run stayed: ${cleared?.text.slice(0, 300)}`);
   has(made, "this-file-is-not-there.jpg");
   expect(/align/i.test(made.text), `the reply doesn't name the lost column alignment: ${made.text.slice(0, 300)}`);
-  expect(made.pictures === SVGS.length, `${made.pictures} drawing pictures, ${SVGS.length} expected`);
   const [trip, bags] = [...made.text.matchAll(/\(note:([0-9A-F-]{36})\)/g)].map((m) => `note:${m[1]}`);
   if (!trip || !bags) throw new Error(`No notes to go on with: ${made.text}`);
   done();

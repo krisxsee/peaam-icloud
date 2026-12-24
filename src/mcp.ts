@@ -14,7 +14,6 @@ import { BEHIND, changed, STILL_READING, folderPath, titleKey, foldersIndex, loa
 import { dateOf as date, findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote } from "./core/search";
 import { brief, Conflict, createNote, reserveNotes, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersion, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, Partly, readFiles, readNote } from "./core/notes";
 import { PICTURE } from "./core/files";
-import { previewImages } from "./core/preview";
 import { allowedFolders, defaultFolder, folderTree, type FolderNode } from "./core/scope";
 import { accounts, calls, kept } from "./store";
 import { addon, addonUser } from "./addon";
@@ -178,7 +177,7 @@ const READ_TIME = 45_000;
 const BATCH = 8;
 // The drawing guide, read on request, so sessions that never draw spend no tokens on it.
 const GUIDE = "guide:drawing";
-const NOTE_FORMAT = `A note's first line is its title. Write a well-structured note, using headings from # to ###, markup, lists, checklists, tables and quotes wherever they help the reader. Empty lines only before headings and to break up long text. #word tags the note; add a new one only when asked or for a topic the user keeps returning to. + starts a dashed list. [[Title|note:id]] links a note, its id from search or read; [[Title]] links one made in the same call. On its own line, ![name](url "photo") attaches the main photo of the web page at that url, so a page about the subject is enough; a size may follow, as in "photo small". ![name](address) attaches a file of any type, up to 25 MB, from its own address, the one that downloads it; a smaller version saves faster. A dead address stays a link, and the rest of the note lands. ![name](url "small|large") shows a page as a preview card; ![name](attachment:id "small|large") shows an attachment in a preview size, copies it into another note or brings a removed one back; PDFs and scans also take "medium". ==text== highlights orange; <mark color="purple|pink|mint|blue"> picks another color. Let the reader see how each figure is reached: math with one = per line, using one-word variables name = value where suitable, each answer on its own line with its result, as name = result; currencies are supported. Draw when the user asks or the context requires it. An <svg> on its own lines becomes a drawing; read "${GUIDE}" first. The reply shows it as a picture.`
+const NOTE_FORMAT = `A note's first line is its title. Write a well-structured note, using headings from # to ###, markup, lists, checklists, tables and quotes wherever they help the reader. Empty lines only before headings and to break up long text. #word tags the note; add a new one only when asked or for a topic the user keeps returning to. + starts a dashed list. [[Title|note:id]] links a note, its id from search or read; [[Title]] links one made in the same call. On its own line, ![name](url "photo") attaches the main photo of the web page at that url, so a page about the subject is enough; a size may follow, as in "photo small". ![name](address) attaches a file of any type, up to 25 MB, from its own address, the one that downloads it; a smaller version saves faster. A dead address stays a link, and the rest of the note lands. ![name](url "small|large") shows a page as a preview card; ![name](attachment:id "small|large") shows an attachment in a preview size, copies it into another note or brings a removed one back; PDFs and scans also take "medium". ==text== highlights orange; <mark color="purple|pink|mint|blue"> picks another color. Let the reader see how each figure is reached: math with one = per line, using one-word variables name = value where suitable, each answer on its own line with its result, as name = result; currencies are supported. Draw when the user asks or the context requires it. An <svg> on its own lines becomes a drawing; read "${GUIDE}" first. Reading the note shows it as a picture.`
 const DRAWING_GUIDE = `Draw as a skilled illustrator: bold, expressive and finished in one confident pass.
 - An <svg> on its own lines becomes a drawing the user edits, ${CANVAS} wide.
 - Default look until specified: pencil line art, mostly monochrome with one neon accent, in any hue, on what matters most; clean lines of one weight; objects with volume as 3D or isometric wireframes, each at its own unusual product-showcase angle; flat doodles where they suit the subject better, never to save time.
@@ -189,7 +188,6 @@ const DRAWING_GUIDE = `Draw as a skilled illustrator: bold, expressive and finis
 - A gradient paints as its first color; a <pattern> fill repeats its tile inside the shape; filters, style blocks and images draw nothing.
 - Text at least 14 tall. Notes paints text under all ink and a <mask> can't cut letters, so leave a shape that holds words, as a button, an outline.
 - Notes inverts lightness in dark mode, so vivid colors near 50% lightness stay put, and light or dark ones swap ends. When colors must stay as drawn, ask the user's theme; for dark put mode="dark" on the svg.`;
-const SAVED = "This is the drawing as saved in the note, as the user sees it.";
 
 // Per account: 120 calls at once, refilling at 60 a minute, at most 1,000 an hour, and a 5 minute pause after the same call fails the same way 5 times in a row.
 const BURST = 120, PER_SECOND = 1, HOURLY = 1_000, REPEATS = 5, PAUSE = 5 * 60_000;
@@ -557,21 +555,13 @@ function buildServer(account: string | null): McpServer {
     const twin = twins.length ? ` Also titled "${result.title}": ${twins.map((n) => `${noteRef(n.id)} in ${folderPath(c!.index, n.folderId)}, ${date(n.modified)}`).join("; ")}.` : "";
     return [`${first}${plain} ${kind === "folder" ? "Folder" : "Note"} "${result.title}" (${(kind === "folder" ? folderRef : noteRef)(result.id)}).${twin}`, ...rest, ...(result.at ? [`This version: ${isoTime(result.at)}. The one before, to undo: ${isoTime(result.before!)}. The times are for your calls, not for the user.`] : [])].join("\n");
   };
-  // Replies with a picture of each drawing written; one that fails is left out.
-  const reply = async (text: string, results: (WriteResult | Error)[] = []): Promise<ToolResult> => {
-    // Only a new drawing gets the line saying it shows as saved.
-    const shots = await Promise.all(results.flatMap((r) => (r instanceof Error ? [] : r.pictures ?? [])).map(async ({ id, png }) => [
-      { type: "text" as const, text: `Drawing (attachment:${id}):` },
-      ...(await previewImages(png, "public.png")).map((p) => ({ type: "image" as const, data: Buffer.from(p.bytes).toString("base64"), mimeType: p.mime })),
-    ]));
-    return { content: [{ type: "text", text }, ...shots.flat(), ...(results.some((r) => !(r instanceof Error) && r.drew) ? [{ type: "text", text: SAVED }] : [])] };
-  };
+  const reply = (text: string): ToolResult => ({ content: [{ type: "text", text }] });
   // Several items answer as "N of M verb", then one labeled line each.
-  const batch = async (verb: string, results: (WriteResult | Error)[], label: (i: number) => string, kind?: (i: number) => Target["kind"], c?: Ctx): Promise<ToolResult> => {
+  const batch = (verb: string, results: (WriteResult | Error)[], label: (i: number) => string, kind?: (i: number) => Target["kind"], c?: Ctx): ToolResult => {
     const ok = results.filter((x) => !(x instanceof Error)).length;
     const lines = results.map((x, i) => (x instanceof Error ? `- ${label(i)}: ${describeError(x)}` : `- ${line(x, kind?.(i), c)}`));
     if (ok) results.forEach((x, i) => { if (x instanceof Error) console.warn(`[call] ${calling.getStore()} one of ${results.length} not ${verb}: ${reason(lines[i]!)}`); });
-    return { ...(await reply([`${ok} of ${results.length} ${verb}.`, ...lines].join("\n"), results)), ...(ok ? {} : { isError: true }) };
+    return { ...reply([`${ok} of ${results.length} ${verb}.`, ...lines].join("\n")), ...(ok ? {} : { isError: true }) };
   };
   // Runs every distinct reference at once: one answers alone with its error; with many, a failure stops none.
   const items = (refs: string[], verb: string, problem: string | null, run: Run) =>
@@ -588,7 +578,7 @@ function buildServer(account: string | null): McpServer {
       const results = targets.map((t) => (t instanceof Error ? t : done[live.indexOf(t)]!));
       if (refs.length === 1) {
         if (results[0] instanceof Error) throw results[0];
-        return reply(line(results[0]!, live[0]!.kind, verb.endsWith("renamed") ? ctx : undefined), results);
+        return reply(line(results[0]!, live[0]!.kind, verb.endsWith("renamed") ? ctx : undefined));
       }
       return batch(verb, results, (i) => refs[i]!, (i) => (targets[i] as Target).kind);
       // A title may have changed on a device, so names are looked up among notes just synced.
@@ -632,7 +622,7 @@ function buildServer(account: string | null): McpServer {
         // Notes made together know each other's ids before any is written, so their links land in the first write.
         const peers = docs.length > 1 ? await reserveNotes(client, requests) : [];
         const results = await writeEach(requests, (r) => createNote(client, index, { ...r, folderId, peers }, allowed));
-        if (docs.length === 1) { if (results[0] instanceof Error) throw results[0]; return reply(line(results[0]!, "note", { client, index, allowed }), results); }
+        if (docs.length === 1) { if (results[0] instanceof Error) throw results[0]; return reply(line(results[0]!, "note", { client, index, allowed })); }
         return batch("created", results, (i) => `note ${i + 1}`, undefined, { client, index, allowed });
       })();
     },

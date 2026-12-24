@@ -43,6 +43,7 @@
 - One wrong line no longer stops the other changes AI makes to a note, and AI says which one is left.
 - AI no longer takes a preview card's new title for your edit.
 - Drawings keep the height AI gave them, and lines with an ink and no color show in black.
+- Filled shapes are colored in with their own ink, with clean edges and tips.
 - Notes with many links and pictures save faster.
 - An edit that finds no matching text says so.
 - A note the AI deleted comes back even if Peaam restarted meanwhile.

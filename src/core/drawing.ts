@@ -3,8 +3,7 @@ import { EditRefused } from "./edit";
 import { decodeEntities } from "./web";
 
 /** A drawing ready to attach: stroke file, canvas size, the box around its strokes, and an svg picture. */
-/** `picture` is stored, for light paper; `view` shows the mode the agent drew for. */
-export type Paper = { bytes: Uint8Array; width: number; height: number; bounds: { x: number; y: number; width: number; height: number }; picture: string; view: string };
+export type Paper = { bytes: Uint8Array; width: number; height: number; bounds: { x: number; y: number; width: number; height: number }; picture: string };
 
 type Point = [number, number];
 type Matrix = [number, number, number, number, number, number];
@@ -15,7 +14,7 @@ type Area = { shapes: Shape[]; odd: boolean };
 /** What ink stays inside: any of these areas, or up to `slack` points past their edge. `tile` marks a pattern's own shape. */
 type Clip = { areas: Area[]; slack: number; tile?: boolean };
 /** What a shape draws: an outline of a set width, or a filled area. */
-type Mark = ({ points: Point[]; ink: Ink; color: Color; width: number; sway: boolean; dash?: number[]; drop?: Shape[] } | (Area & { color: Color; sway: boolean; ink: Ink })) & { part: number; cut: Eraser[]; clip: Clip[] };
+type Mark = ({ points: Point[]; ink: Ink; color: Color; width: number; sway: boolean; dash?: number[] } | (Area & { color: Color; sway: boolean; ink: Ink })) & { part: number; cut: Eraser[]; clip: Clip[] };
 /** A dark part of a mask: an area, or a line with the half width it erases on each side. */
 type Eraser = { points: Point[]; reach: number };
 type Style = { fill: string; stroke: string; strokeWidth: number; opacity: number; fillOpacity: number; strokeOpacity: number; ink: Ink; weight: Weight | null; named: boolean; sway: boolean; dash: number[]; matrix: Matrix; fontSize: number; anchor: string; baseline: string; odd: boolean; tips: [string, string]; mask: Eraser[]; clip: Clip[] };
@@ -103,10 +102,11 @@ function arc(from: Point, rx: number, ry: number, turn: number, large: boolean, 
   if (sweep && span < 0) span += 2 * Math.PI;
   if (!sweep && span > 0) span -= 2 * Math.PI;
   const n = Math.max(8, Math.min(200, Math.ceil((Math.abs(span) * Math.max(rx, ry)) / 2)));
-  for (let i = 1; i <= n; i++) {
+  for (let i = 1; i < n; i++) {
     const a = start + (span * i) / n;
     out.push([cx + rx * Math.cos(a) * cos - ry * Math.sin(a) * sin, cy + rx * Math.cos(a) * sin + ry * Math.sin(a) * cos]);
   }
+  out.push(to);
 }
 
 /** The shapes of an SVG path: every command, absolute and relative, one shape per move. */
@@ -236,9 +236,11 @@ const around = (lists: Point[][], reach: number): Point[] => { const b = boundsO
 const edgesOf = (shapes: Shape[]) => shapes.flatMap((s) => s.points.map((p, i): [Point, Point] => [p, s.points[(i + 1) % s.points.length]!]));
 // Twice the area a ring holds, negative when it runs the other way.
 const windOf = (ring: Point[]) => ring.reduce((sum, p, i) => { const q = ring[(i + 1) % ring.length]!; return sum + p[0] * q[1] - q[0] * p[1]; }, 0);
+// A closed outline without points repeated in place, which have no direction.
+const ringOf = (points: Point[]) => points.filter((p, i) => { const q = points[(i + 1) % points.length]!; return p[0] !== q[0] || p[1] !== q[1]; });
 // Offsets a closed outline by `r` along each corner's bisector: out when positive, in when negative, at most twice `r` at sharp corners.
-function offsetRing(points: Point[], r: number): Point[] {
-  const at = (i: number) => points[(i + points.length) % points.length]!;
+function offsetRing(outline: Point[], r: number): Point[] {
+  const points = ringOf(outline), at = (i: number) => points[(i + points.length) % points.length]!;
   const unit = (x: number, y: number): Point => { const d = Math.hypot(x, y) || 1; return [x / d, y / d]; };
   const area = windOf(points);
   return points.map((p, i) => {
@@ -326,7 +328,7 @@ function uncovered(points: Point[], { areas, box, keep }: Cover): Point[][] {
 
 // A closed outline moved inward by `by`, so a stroke along it stays inside: one ring, or open runs where points had no room.
 function inset(points: Point[], by: number, inside: (p: Point) => boolean): Point[][] {
-  const ring = points.filter((p, i) => { const q = points[(i + 1) % points.length]!; return p[0] !== q[0] || p[1] !== q[1]; });
+  const ring = ringOf(points);
   const at = (i: number) => ring[((i % ring.length) + ring.length) % ring.length]!;
   const unit = (from: Point, to: Point): Point => { const d = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1; return [(to[0] - from[0]) / d, (to[1] - from[1]) / d]; };
   // A corner moves along its bisector until the stroke is `by` from both edges.
@@ -370,8 +372,8 @@ const weightOf = (text: string | undefined) => WEIGHTS.find((w) => w === text?.t
 // A thin pencil doodle unless the agent names another tool.
 const DEFAULT: { ink: Ink; weight: Weight } = { ink: "pencil", weight: "thin" };
 
-// Inks that cover in one layer, so overlapping fill rows leave no stripes.
-const SOLID = new Set<Ink>(["pen", "monoline", "fountain"]);
+// Inks that darken where strokes cross, so a fill is thin rows inside one lap.
+const SEE_THROUGH = new Set<Ink>(["marker", "watercolor"]);
 const SHAPES = new Set(["path", "line", "polyline", "polygon", "rect", "circle", "ellipse"]);
 const HIDDEN = new Set(["defs", "clippath", "mask", "pattern", "symbol", "marker", "style", "title", "desc", "metadata", "filter", "lineargradient", "radialgradient"]);
 // Definitions an element keeps beside it, so it reads back and edits as drawn.
@@ -602,22 +604,15 @@ function readSvg(written: string, capped = true): Read {
     if (capped && marks.length > MOST) throw TOO_HEAVY;
     const pattern = tag === "line" || depth > 2 ? undefined : ids.get(idOfUrl(style.fill));
     if (pattern?.tag === "pattern") tile(pattern, own, shapes, style, part, depth);
-    const n = (name: string) => attr(a, name) ?? 0;
     const fill = tag === "line" ? null : paint(style, "fill");
     // A shape is an outline unless it names a fill. One naming neither draws in black, and so does a line with an ink and no color; fill="none" alone draws nothing.
     const stroke = style.strokeWidth > 0 ? paint(style, "stroke") ?? (!style.fill || (style.fill === "none" && !style.stroke && style.named) ? colorOf("black", style.opacity * style.strokeOpacity) : null) : null;
     // Every ink draws by hand unless sway="false" straightens it.
     const { ink, sway, odd, mask: cut, clip } = style, scale = scaleOf(style.matrix);
-    // A round fill is one dot of ink as wide as the shape; a long ellipse is filled like any area.
-    const r = tag === "circle" ? [n("r"), n("r")] : tag === "ellipse" ? [n("rx"), n("ry")] : null;
-    // A masked circle is filled as an area, so its holes cut rows.
-    if (fill && r && !cut.length && Math.max(...r) <= Math.min(...r) * 1.3) {
-      const [cx, cy] = [n("cx"), n("cy")], half = Math.abs(r[0]! - r[1]!) / 2 + 0.01, wide = r[0]! >= r[1]!;
-      marks.push({ points: [apply(style.matrix, wide ? [cx - half, cy] : [cx, cy - half]), apply(style.matrix, wide ? [cx + half, cy] : [cx, cy + half])], ink: "monoline", color: fill, width: 2 * Math.min(...r) * scale, sway, drop: shapes, part, cut, clip });
-    // A fill uses the agent's ink when solid, else the pen: see-through rows overlap into stripes.
-    } else if (fill) marks.push({ shapes, odd, color: fill, sway, ink: style.named && SOLID.has(ink) ? ink : "monoline", part, cut, clip });
+    // A fill is colored in with the shape's own tool.
+    if (fill) marks.push({ shapes, odd, color: fill, sway, ink, part, cut, clip });
     if (stroke) for (const s of shapes) marks.push({ points: s.closed ? [...s.points, s.points[0]!] : s.points, ink, color: stroke, width: style.strokeWidth * scale, sway, dash: style.dash.map((d) => d * scale), part, cut, clip });
-    if (depth > 2 || tag === "rect" || r) return;
+    if (depth > 2 || tag === "rect" || tag === "circle" || tag === "ellipse") return;
     for (const { points } of own) style.tips.forEach((value, end) => {
       const marker = ids.get(idOfUrl(value)), at = points.at(-end)!, near = (end ? points.toReversed() : points).find((p) => p[0] !== at[0] || p[1] !== at[1]);
       if (marker?.tag === "marker" && near) tip(marker, at, end ? [at[0] - near[0], at[1] - near[1]] : [near[0] - at[0], near[1] - at[1]], !end, style, part, depth);
@@ -681,17 +676,10 @@ function inked({ marks, labels, ...rest }: Read, capped = true, coarse = 1): Dra
   const spend = (n: number) => { if (capped && !((budget -= n) >= 0)) throw TOO_HEAVY; };
   // Strokes as painted, each opaque area noting which lie under it.
   const drawn: (StrokeInput & { sway?: boolean; part: number; cut: Eraser[]; clip: Clip[] })[] = [], covers: { from: number; areas: Area[]; box: ReturnType<typeof boundsOf> }[] = [];
-  const boxOf = (m: Mark) => { const a = "shapes" in m ? m.shapes : m.drop; return a && m.color[3] >= 1 ? boundsOf(a.map((s) => s.points)) : null; };
-  const boxes = marks.map(boxOf);
-  for (const [k, given] of marks.entries()) {
-    // A dot partly covered by an opaque area is filled as an area, so only the covered part is cut.
-    const box = "points" in given && given.drop ? boxes[k] : null;
-    const covered = box && boxes.some((b, o) => o > k && b && b.minX < box.maxX && b.maxX > box.minX && b.minY < box.maxY && b.maxY > box.minY);
-    const m: Mark = covered && "points" in given ? { shapes: given.drop!, odd: false, color: given.color, sway: given.sway, ink: given.ink, part: given.part, cut: given.cut, clip: given.clip } : given;
-    const area = "shapes" in m ? m.shapes : m.drop;
-    if (area && m.color[3] >= 1) covers.push({ from: drawn.length, areas: [{ shapes: area, odd: "shapes" in m && m.odd }], box: boundsOf(area.map((s) => s.points)) });
+  for (const m of marks) {
+    if ("shapes" in m && m.color[3] >= 1) covers.push({ from: drawn.length, areas: [m], box: boundsOf(m.shapes.map((s) => s.points)) });
     if ("points" in m) {
-      const { drop, dash = [], ...line } = m, width = nibWidth(m.ink, m.width), half = Math.min(width, CANVAS) / 2;
+      const { dash = [], ...line } = m, width = nibWidth(m.ink, m.width), half = Math.min(width, CANVAS) / 2;
       // A line along the paper's edge moves in by half its width, so it shows whole.
       const onPaper = m.points.every(([x, y]) => x >= 0 && x <= CANVAS && y >= 0);
       const points = onPaper ? m.points.map(([x, y]): Point => [Math.min(Math.max(x, half), CANVAS - half), Math.max(y, half)]) : m.points;
@@ -702,20 +690,18 @@ function inked({ marks, labels, ...rest }: Read, capped = true, coarse = 1): Dra
     // Row width follows the area's thickness: its size over its outline, half a circle's radius.
     let size = 0, outline = 0;
     for (const s of shapes) s.points.forEach((p, i) => { const q = s.points[(i + 1) % s.points.length]!; size += (p[0] * q[1] - q[0] * p[1]) / 2; outline += Math.hypot(q[0] - p[0], q[1] - p[1]); });
-    // A fill is colored side to side with the shape's own tool.
-    const ink = m.ink, width = nibWidth(ink, Math.max(1, Math.min(FILL_MAX * coarse, Math.abs(size) / (outline || 1))));
-    const paint = (points: Point[], wide: number) => drawn.push({ points, ink, color: m.color, width: wide, sway: m.sway, part: m.part, cut: m.cut, clip: m.clip });
+    const ink = m.ink, clear = SEE_THROUGH.has(ink), width = nibWidth(ink, Math.max(1, Math.min((clear ? FILL_MAX / 2 : FILL_MAX) * coarse, Math.abs(size) / (outline || 1))));
+    const paint = (points: Point[], wide: number, clip = m.clip) => drawn.push({ points, ink, color: m.color, width: wide, sway: m.sway, part: m.part, cut: m.cut, clip });
     for (const points of fillRows(m, width, spend, FILL_STEP * coarse)) paint(points, width);
-    // The edge is closed first by a thin, dense lap that keeps corners sharp, each next lap twice as wide until the rows.
+    // The edge is closed first by the tool's thinnest lap, which keeps corners sharp, each next lap runs along the inner side of the one before, so no corner stays open. The fountain pen draws thin down the page, so its laps lie closer.
+    const laps: { by: number; wide: number }[] = [];
+    for (let wide = nibWidth(ink, clear ? width : 1), by = wide / 2; by < width * (ink === "fountain" ? 1.5 : 1); by += wide / (ink === "fountain" ? 4 : 2), wide = nibWidth(ink, by * 2)) laps.push({ by, wide });
     const edges = edgesOf(shapes), inside = ([x, y]: Point) => spansAt(edges, y, odd).some(([from, to]) => x >= from && x <= to);
-    for (const s of shapes) for (let by = 0, w = 1; by < width; by += w * PITCH, w *= 2) for (const run of inset(s.points, by + w / 2, inside)) paint(resample(run, STEP * coarse, spend), nibWidth(ink, w));
-    // Each hole is closed the same way from its edge outward, and each clip path's edge inward.
+    for (const s of shapes) for (const { by, wide } of laps) for (const run of inset(s.points, by, inside)) paint(resample(run, STEP * coarse, spend), wide);
+    // Each hole is closed the same way from its edge outward, and each clip path's edge inward, both only inside the shape.
     const rims = [...m.cut.map((e) => (by: number) => eraserRing(e, by)), ...m.clip.filter((c) => !c.tile).flatMap((c) => c.areas.flatMap((a) => a.shapes.map((s) => (by: number) => offsetRing(s.points, -by))))];
-    for (const rim of rims) for (let by = 0, w = 1; by < width; by += w * PITCH, w *= 2) {
-      const ring = rim(by + w / 2 + 0.05), runs: Point[][] = [[]];
-      for (const p of [...ring, ring[0]!]) if (inside(p)) runs.at(-1)!.push(p); else if (runs.at(-1)!.length) runs.push([]);
-      for (const run of runs) if (run.length > 1) paint(resample(run, STEP * coarse, spend), nibWidth(ink, w));
-    }
+    const within = [...m.clip, { areas: [m], slack: 0 }];
+    for (const rim of rims) for (const { by, wide } of laps) { const ring = rim(by + 0.05); paint(resample([...ring, ring[0]!], STEP * coarse, spend), wide, within); }
   }
   // Cuts away what a later area covers, a mask erases or a clip path leaves out, so see-through ink never shows it, then sways
   // the drawing. Strokes of one width share each cut.
@@ -792,18 +778,16 @@ const normal = (fragment: string) => fragment.replace(/\s+/g, " ").replace(/\s*(
 type Box = { text: string; anchor: "start" | "middle" | "end"; x: number; y: number; width: number; size: number; color: Color };
 
 /** A drawing ready to attach: its stroke file, size and picture. In the picture a stroke in one place is a dot and text lies under strokes, as Notes paints it. */
-function paperOf(bytes: Uint8Array, strokes: StrokeInput[], texts: Box[], height: number, dark = false): Paper {
+function paperOf(bytes: Uint8Array, strokes: StrokeInput[], texts: Box[], height: number): Paper {
   const boxes = texts.map((t): Point[] => [[t.x, t.y], [t.x + t.width, t.y + t.size * 1.2]]);
   // Notes shows the drawing cut to this box, so it takes in each line's width.
   const { minX, minY, maxX, maxY } = boundsOf([...strokes.map((s) => around([s.points], s.width / 2 + EDGE)), ...boxes]);
   const tall = Math.ceil(height);
-  // Dark mode as Notes shows it: its gray paper, every color turned over.
-  const draw = (paint: (c: Color) => Color, bg: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CANVAS} ${tall}" width="${CANVAS}" height="${tall}"><rect width="100%" height="100%" fill="${bg}"/>${texts.map((t) => `<text x="${(t.x + anchorShift(t.anchor, t.width)).toFixed(1)}" text-anchor="${t.anchor}" y="${(t.y + t.size * 0.95).toFixed(1)}" font-family="${FAMILY}" font-size="${t.size.toFixed(1)}" fill="${rgba(paint(t.color))}">${escape(t.text)}</text>`).join("")}${strokes.map((s) => (s.points.every((p) => Math.hypot(p[0] - s.points[0]![0], p[1] - s.points[0]![1]) < 0.5) ? `<circle cx="${s.points[0]![0].toFixed(1)}" cy="${s.points[0]![1].toFixed(1)}" r="${(s.width / 2).toFixed(1)}" fill="${rgba(paint(s.color))}"/>` : `<polyline points="${s.points.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ")}" fill="none" stroke="${rgba(paint(s.color))}" stroke-width="${s.width.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"/>`)).join("")}</svg>`;
-  const picture = draw((c) => c, "white");
+  const picture = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CANVAS} ${tall}" width="${CANVAS}" height="${tall}"><rect width="100%" height="100%" fill="white"/>${texts.map((t) => `<text x="${(t.x + anchorShift(t.anchor, t.width)).toFixed(1)}" text-anchor="${t.anchor}" y="${(t.y + t.size * 0.95).toFixed(1)}" font-family="${FAMILY}" font-size="${t.size.toFixed(1)}" fill="${rgba(t.color)}">${escape(t.text)}</text>`).join("")}${strokes.map((s) => (s.points.every((p) => Math.hypot(p[0] - s.points[0]![0], p[1] - s.points[0]![1]) < 0.5) ? `<circle cx="${s.points[0]![0].toFixed(1)}" cy="${s.points[0]![1].toFixed(1)}" r="${(s.width / 2).toFixed(1)}" fill="${rgba(s.color)}"/>` : `<polyline points="${s.points.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ")}" fill="none" stroke="${rgba(s.color)}" stroke-width="${s.width.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"/>`)).join("")}</svg>`;
   return {
     bytes, width: CANVAS, height: tall,
     bounds: { x: Math.floor(minX), y: Math.floor(minY), width: Math.ceil(maxX - minX), height: Math.ceil(maxY - minY) },
-    picture, view: dark ? draw(flip, "#1e1e1e") : picture,
+    picture,
   };
 }
 
@@ -862,7 +846,7 @@ export function newDrawing(svg: string, id: string): Made {
   const d = fitted(svg);
   const built = buildPaperAsset({ id, width: CANVAS, height: d.height, strokes: d.strokes, texts: d.texts });
   const { read: _, ...made } = readBack(id, built.bytes, d, (read) => ({ parts: keepParts(d, read, built.items, built.texts), ...(d.dark && { dark: true }), ...(d.look && { look: d.look }), ...(d.brief && { brief: d.brief }) }));
-  return { paper: paperOf(built.bytes, d.strokes, d.texts, d.height, d.dark), ...made };
+  return { paper: paperOf(built.bytes, d.strokes, d.texts, d.height), ...made };
 }
 
 /**
@@ -958,5 +942,5 @@ export function redraw(asset: Uint8Array, id: string, svg: string, kept: KeptDra
     parts: keepParts(next, after, next.strokes.map((_, i) => (at[i] === undefined ? undefined : done.items[at[i]!])), next.texts.map((_, i) => (textAt[i] === undefined ? undefined : done.texts[textAt[i]!])), left),
     ...(next.dark && { dark: true }), ...(next.look && { look: next.look }), ...(brief && { brief }),
   }));
-  return { paper: paperOf(done.bytes, after.items.flatMap((i) => i.strokes), after.texts, Math.max(after.height, next.height), next.dark), ...made };
+  return { paper: paperOf(done.bytes, after.items.flatMap((i) => i.strokes), after.texts, Math.max(after.height, next.height)), ...made };
 }
