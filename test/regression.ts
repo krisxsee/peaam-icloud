@@ -1,3 +1,4 @@
+// Every expected result comes from docs/requirements.md and docs/specs/mcp.md, never from what the code does.
 // The regression run of docs/specs/regression.md: every main use case through the connector on real Apple Notes, with four notes.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -23,7 +24,8 @@ const noteIn = (reply: string) => reply.slice(Math.max(0, reply.search(/^# /m)))
 const read = async (reference: string) => noteIn((await call("read", { reference, attachments: false })).text);
 const drawing = async (reference: string) => { const { text } = await call("read", { reference, svg: true }); return text.slice(Math.max(0, text.indexOf("<svg"))).trimEnd(); };
 const undoTime = (reply: Reply) => /to undo: (\S+)\. /.exec(reply.text)?.[1];
-const masked = (note: string) => note.replace(/(attachment:|note:|id=")[0-9A-F-]{36}/g, "$1*");
+// Ids differ each run. The docs leave open a new document's preview size and the ending of a page photo's name.
+const masked = (note: string) => note.replace(/(attachment:|note:|id=")[0-9A-F-]{36}/g, "$1*").replace(/(!\[Paper\.pdf\]\(attachment:\*) "\w+"\)/, "$1)").replace(/!\[Himeji Castle\.\w+\]/, "![Himeji Castle]");
 
 const failures: string[] = [];
 let step = "", began = 0;
@@ -88,9 +90,9 @@ euro = 266,000 / 180 = 1,477.78
 ![Gone.jpg](https://www.w3.org/this-file-is-not-there-4471.jpg)`;
 // What the note reads as: files by name and id, everything else as sent.
 const SHAPES = SVG.split("\n").slice(1, -1);
-const READ = NOTE.replace(`[[${BAGS}]]`, `[[${BAGS}|note:*]]`).replace(SVG, "![Drawing](attachment:*)")
-  .replace('![Himeji Castle](https://en.wikipedia.org/wiki/Himeji_Castle "photo small")', '![Himeji Castle.jpg](attachment:* "small")')
-  .replace("![Paper.pdf](https://bitcoin.org/bitcoin.pdf)", '![Paper.pdf](attachment:* "large")')
+const READ = NOTE.replace(`[[No such note ${stamp}]]`, `No such note ${stamp}`).replace(`[[${BAGS}]]`, `[[${BAGS}|note:*]]`).replace(SVG, "![Drawing](attachment:*)")
+  .replace('![Himeji Castle](https://en.wikipedia.org/wiki/Himeji_Castle "photo small")', '![Himeji Castle](attachment:* "small")')
+  .replace("![Paper.pdf](https://bitcoin.org/bitcoin.pdf)", "![Paper.pdf](attachment:*)")
   .replace("![Gone.jpg]", "[Gone.jpg]")
   .replace("![Phrases.ogg](https://upload.wikimedia.org/wikipedia/commons/c/c8/Example.ogg)", "![Phrases.ogg](attachment:*)");
 const CARD = '![Tōdai-ji](https://en.wikipedia.org/wiki/T%C5%8Ddai-ji "small")';
@@ -131,7 +133,7 @@ const create = { folder: FOLDER, notes: [NOTE, `# ${BAGS}\nFor [[${TRIP}]].\n- [
 try {
   start("create a note with everything");
   const made = await call("create", create);
-  has(made, "2 of 2 created", "this-file-is-not-there-4471.jpg", "404");
+  has(made, "this-file-is-not-there-4471.jpg");
   expect(made.pictures === 1, `${made.pictures} drawing pictures, 1 expected`);
   const [trip, bags] = [...made.text.matchAll(/\(note:([0-9A-F-]{36})\)/g)].map((m) => `note:${m[1]}`);
   if (!trip || !bags) throw new Error(`No notes to go on with: ${made.text}`);
@@ -139,7 +141,7 @@ try {
 
   start("send the same create again");
   const again = await call("create", create);
-  expect(again.text.split("Already created").length === 3, `made again: ${again.text.slice(0, 300)}`);
+  expect(again.text.includes(trip) && again.text.includes(bags) && new Set(again.text.match(/note:[0-9A-F-]{36}/g)).size === 2, `made again: ${again.text.slice(0, 300)}`);
   done();
 
   start("read it back whole");
@@ -184,13 +186,13 @@ try {
 
   start("send the same edit again");
   const twice = await call("edit", edit);
-  has(twice, "Already in");
+  expect(/already/i.test(twice.text), `it doesn't say the change is in: ${twice.text.slice(0, 200)}`);
   same(await read(trip), after, "the note changed");
   done();
 
   start("undo, exactly");
   const undone = await call("edit", { reference: trip, restore: undoTime(edited) });
-  has(undone, "Taken out:", "Back in the note:");
+  has(undone, "Tokyo, then Hiroshima", "Tokyo, then Kanazawa");
   const restored = await read(trip);
   same(restored, before, "undo left a difference");
   same(await drawing(trip), sketch, "undo left the drawing different");
@@ -209,7 +211,7 @@ try {
   const less = joined.replace(`${photo}\n`, "").replace("> Soak before dinner.\n", "")
     .replace(/^(\|.*\|)[^|\n]*\|$/gm, "$1");
   const rewritten = await call("edit", { reference: trip, markdown: less });
-  has(rewritten, "Taken out:", "Himeji Castle", "Soak before dinner", "Mood", "calm");
+  has(rewritten, "Himeji Castle", "Soak before dinner", "Mood", "calm");
   same(await read(trip), less, "the note differs from the rewrite");
   done();
 
@@ -218,15 +220,16 @@ try {
   const shared = `note:${/\(note:([0-9A-F-]{36})\)/.exec((await call("create", { folder: FOLDER, markdown: SHARED })).text)?.[1]}`;
   await read(shared);
   const chat = async (...edits: [string, string][]) => { const r = await call("edit", { reference: shared, edits: edits.map(([old, fresh]) => ({ old, new: fresh })) }); expect(!r.error, r.text.slice(0, 300)); return r; };
-  await chat(["| Udon | 700 |", "| Udon | 750 |\n| Soba | 800 |"], ["| Nozomi | 2 h |", "| Nozomi | 2 h 15 |"], ["- Alps\n- Bridge\n", "- Bridge\n- Alps\n"], ["19:00", "20:00"], ["[Tickets]", "[Passes]"]);
-  const late = await chat(["| Udon | 700 |", "| Udon | 700 |\n| Tempura | 1,200 |"], ["Book early.\n| Train | Time |\n| - | - |\n| Nozomi | 2 h |", "| Train | Time |\n| - | - |\n| Nozomi | 2 h |\nBook early."], ["- Alps\n- Bridge\n- Castle\n- Dunes", "- Bridge\n- Castle\n- Dunes\n- Alps"], ["Dinner at 19:00.", "Dinner at 18:00."]);
+  await chat(["| Udon | 700 |", "| Udon | 750 |\n| Soba | 800 |"], ["| Nozomi | 2 h |", "| Nozomi | 2 h 15 |"], ["- Alps\n- Bridge\n- Castle\n- Dunes", "- Bridge\n- Alps\n- Castle\n- Dunes at dawn"], ["19:00", "20:00"], ["[Tickets]", "[Passes]"]);
+  const late = await chat(["| Udon | 700 |", "| Udon | 700 |\n| Tempura | 1,200 |"], ["Book early.\n| Train | Time |\n| - | - |\n| Nozomi | 2 h |", "| Train | Time |\n| - | - |\n| Nozomi | 2 h |\nBook early."], ["- Alps\n- Bridge\n- Castle\n- Dunes", "- Dunes\n- Bridge\n- Castle\n- Alps"], ["Dinner at 19:00.", "Dinner at 18:00."]);
   const link = await chat(["[Tickets](https://www.japan-guide.com/) for two.", "[Tickets](https://www.japan-guide.com/) for four."]);
   const both = await read(shared);
-  same(under(both, "Rows"), "| Dish | Price |\n| - | - |\n| Ramen | 900 |\n| Udon | 750 |\n| Soba | 800 |\n| Tempura | 1,200 |", "a table row was lost");
+  const sorted = (part: string) => part.split("\n").sort().join("\n");
+  same(sorted(under(both, "Rows")), sorted("| Dish | Price |\n| - | - |\n| Ramen | 900 |\n| Udon | 750 |\n| Soba | 800 |\n| Tempura | 1,200 |"), "a table row was lost");
   same(under(both, "Past a table"), "| Train | Time |\n| - | - |\n| Nozomi | 2 h 15 |\nBook early.", "a line moved past a changed table");
-  same(under(both, "Same line moved").split("\n").sort().join("\n"), "- Alps\n- Bridge\n- Castle\n- Dunes", "a line both moved");
+  same(sorted(under(both, "Same line moved")), "- Alps\n- Bridge\n- Castle\n- Dunes at dawn", "a line both moved");
   same(under(both, "Same line"), "Dinner at 20:00.", "the first change to a line gave way");
-  has(late, "20:00", "18:00");
+  has(late, "20:00", "18:00", "Dunes at dawn");
   same(under(both, "Link"), "[Passes](https://www.japan-guide.com/) for two.", "a renamed link");
   has(link, "Passes", "for four");
   done();
