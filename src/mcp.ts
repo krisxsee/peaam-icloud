@@ -595,9 +595,9 @@ function buildServer(account: string | null): McpServer {
     "create",
     {
       title: "Create a note",
-      description: `Create a new note in the user's Apple Notes from markdown, drawings and files included. Folder left out: Notes when shared, else the first shared folder. A missing folder is made inside a shared one; a folder alone makes just the folder. notes takes several notes in one call.\n\n${NOTE_FORMAT}`,
+      description: `Create a new note in the user's Apple Notes from markdown, drawings and files included. notes takes several notes in one call.\n\n${NOTE_FORMAT}`,
       inputSchema: {
-        folder: z.string().optional().describe("Folder reference, path or name."),
+        folder: z.string().optional().describe("Folder reference, path or name. Left out: Notes when shared, else the first shared folder. A missing folder is made inside a shared one; a folder alone makes just the folder."),
         markdown: z.string().optional(),
         notes: manyRefs.optional().describe("Several notes in one call, each a whole markdown document."),
         // Names models guess before they see the schema; they fold into markdown.
@@ -637,13 +637,13 @@ function buildServer(account: string | null): McpServer {
     "edit",
     {
       title: "Edit notes",
-      description: `Change notes. markdown is the whole note as it should read. edits turn old text from read into new, in order; all changes every match; new alone goes at the end. Read once, then edit freely: edits apply to the note as it is now, and each reply shows what changed that you did not write, and after markdown the lines it took out. On lines changed on both sides the note keeps its text and the reply shows both. One call takes every change a request needs, and its reply gives the time that undoes it. To undo or go back, pass restore with a time: the whole note returns to exactly how it was then, files included, and every later change leaves, the user's too. The note as it is now stays a version, so restoring it redoes. Every version is in read's history. The times are for your calls; tell the user what changed and how long ago. "Go back to before X" is always a restore, later changes or not. Only when the user asks to keep later changes, read the version before X and edit that part back. To change a drawing, read it with svg, then edit that code.\n\n${NOTE_FORMAT}`,
+      description: `Change notes. markdown is the whole note as it should read. edits change parts of it.\n\n${NOTE_FORMAT}`,
       inputSchema: {
         reference: z.string().optional().describe("note:<id> or the note's title."),
         references,
         markdown: z.string().optional(),
-        edits: EditsSchema.optional().describe("[{old, new, all?}]"),
-        restore: z.string().optional().describe("A version's time, from an edit's reply or the note's history."),
+        edits: EditsSchema.optional().describe("[{old, new, all?}], turning old text from read into new, in order; all changes every match; new alone goes at the end. On lines changed on both sides the note keeps its text and the reply shows both. Read once, then edit freely: edits apply to the note as it is now, and each reply shows what changed that you did not write, and after markdown the lines it took out. One call takes every change a request needs, and its reply gives the time that undoes it. To change a drawing, read it with svg, then edit that code."),
+        restore: z.string().optional().describe(`To undo or go back, pass a version's time, from an edit's reply or the note's history: the whole note returns to exactly how it was then, files included, and every later change leaves, the user's too. The note as it is now stays a version, so restoring it redoes. Every version is in read's history. The times are for your calls; tell the user what changed and how long ago. "Go back to before X" is always a restore, later changes or not. Only when the user asks to keep later changes, read the version before X and edit that part back.`),
         // One edit sent flat, as models guess before they see the schema; it folds into edits.
         old: z.string().optional(),
         new: z.string().optional(),
