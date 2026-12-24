@@ -6,9 +6,10 @@ The choice, then why.
 - Each sign-in goes to Apple once, never retried: Apple locks accounts that retry.
 - Advanced Data Protection stays on, and the user approves access on a device: turning it off would weaken their iCloud security.
 - Changes are saved the way Apple devices save them: devices then merge them, so Peaam needs no sync of its own.
-- Ask Apple what changed before reading a note again: an unchanged note needs no second download.
+- Ask Apple what changed before reading or changing a note again: an unchanged note needs no second download, and one the user just moved is still found.
 ## Service
 - Deploys only from GitHub: anyone can check that the public code is what runs.
+- Development and the server run one fixed Bun version: a newer one on the server alone broke opening files, and no local test could show it.
 - Files open on separate servers that start and stop with demand: opening files takes the most memory, and a malicious file can't reach accounts.
 - Sign-in pauses for 15 minutes after three wrong passwords, and for 24 hours after three more: a user has room for typos, and an attacker gets few guesses.
 - AI calls are limited per account, never per address: an AI stuck in a loop can't flood Apple, and AI apps share servers, so an address limit would lock out everyone behind them.

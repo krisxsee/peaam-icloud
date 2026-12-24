@@ -26,7 +26,7 @@ import { allowedFolders, defaultFolder } from "./scope";
 import { findFolder } from "./search";
 import type { DrawJob, DrawReply, KeptDrawing } from "./drawing";
 import { gate, inWorker, Late } from "./worker";
-import { type Block, download, type FileJob, notLoaded, openFile } from "./files";
+import { type Block, download, FAULT, type FileJob, notLoaded, openFile } from "./files";
 import { alert } from "../alert";
 import { drawingPng } from "./preview";
 import { cardMetadataSize, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, linkTargetId, newId, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
@@ -152,14 +152,13 @@ function visibleFolder(client: AppleClient, index: AccountIndex, record: CloudKi
   return folderId;
 }
 
-// A live note inside the grant: the copy last seen while the change feed says it stands, else fetched in one trip with its
-// files. `reuse` skips asking the feed; Apple's change tag catches a stale copy.
-async function visibleNote(client: AppleClient, index: AccountIndex, noteId: string, reuse = false): Promise<Seen & { folderId: string }> {
-  // A first read asks the feed alongside the note, so a folder just moved out of sharing is known.
-  const synced = !reuse && index.ready ? syncIndex(client) : undefined;
+// A live note inside the grant: the copy last seen while the change feed says it stands, else fetched in one trip with its files.
+async function visibleNote(client: AppleClient, index: AccountIndex, noteId: string): Promise<Seen & { folderId: string }> {
+  // A first use asks the feed alongside the note, so a folder just moved out of sharing is known.
+  const synced = index.ready ? syncIndex(client) : undefined;
   if (index.seen.has(noteId)) await synced;
   const seen = index.seen.get(noteId), meta = index.notes.get(noteId);
-  if (seen && (reuse || (index.ready && seen.record.recordChangeTag === meta?.tag))) return { ...seen, folderId: visibleFolder(client, index, seen.record) };
+  if (seen && index.ready && seen.record.recordChangeTag === meta?.tag) return { ...seen, folderId: visibleFolder(client, index, seen.record) };
   const asked = [...new Set([...(seen?.related.keys() ?? []), ...(meta?.embeds ?? []).flatMap((e) => [e.id, ...(index.owner ? [userSpecificRecordName(index.owner, e.id)] : [])])])];
   // Apple answers a lookup record by record, so small parallel lookups beat one large one.
   const batches = [[noteId], ...Array.from({ length: Math.ceil(asked.length / 10) }, (_, i) => asked.slice(i * 10, i * 10 + 10))];
@@ -485,12 +484,15 @@ async function attachmentSource(client: AppleClient, visible: Promise<unknown>, 
   return { name, uti, source: { attachment, ...(media ? { media } : {}) }, unnamed: !attachment.fields.TitleEncrypted };
 }
 
+const openFault = (why: string) => alert("open file", new Error(why));
 // Where files open when not here: the address of a server running src/files.ts.
 const FILES_URL = process.env.FILES_URL;
 const openAway = async (job: FileJob, signal: AbortSignal): Promise<Block[]> => {
   try {
     const res = await fetch(FILES_URL!, { method: "POST", body: JSON.stringify(job), signal });
     if (!res.ok) throw new Error(`Answered ${res.status}`);
+    const fault = res.headers.get(FAULT);
+    if (fault) openFault(decodeURIComponent(fault));
     return await res.json() as Block[];
   } catch (e) {
     console.error("[files]", e instanceof Error ? e.message : e);
@@ -508,7 +510,7 @@ export async function readFiles(client: AppleClient, note: ReadNote, ids: string
   return Promise.all(wanted.map(({ id, name, type }) => {
     const att = fresh.get(id), own = parseAssetField(fresh.get(mediaOf(id))?.fields.Asset);
     const asset = own ?? parseAssetField(att?.fields.FallbackImage) ?? parseAssetField(att?.fields.FallbackPDF);
-    return (FILES_URL ? openAway : openFile)({ ...how(id, type), id, name, type, url: asset?.downloadURL, own: !!own }, signal);
+    return (FILES_URL ? openAway : openFile)({ ...how(id, type), id, name, type, url: asset?.downloadURL, own: !!own }, signal, openFault);
   }));
 }
 
@@ -1212,15 +1214,14 @@ const landed = (i: Intent | null, now: string): boolean => {
   if (!added.length && !gone.length) return now === i.is;
   return !added.some((l) => missing.has(l)) && !gone.some((l) => extra.has(l));
 };
-// A write starts from the copy last seen. When Apple refuses it as out of date, or doesn't say, the note is fetched again
-// and the write runs once more; a second refusal stands. A write that had landed finds its change already there.
+// When Apple refuses a write because the note just changed, or doesn't say, the note is fetched again and the write runs once more; a second refusal stands. A write that had landed finds its change already there.
 type Sent = { after?: string; finish?: (title: string) => WriteResult };
 const attempt = (client: AppleClient, index: AccountIndex, input: EditInput, allowed: Set<string>) => {
   const sent: Sent = {};
   return edit(client, index, input, sent, allowed).catch((e) => {
     // What Apple refused is not in.
     if (e instanceof Conflict) for (const ask of asksOf(input)) kept.delete(client.accountId, askKey(input.noteId, ask));
-    return e instanceof Conflict || e instanceof Unsure ? recheck(e, () => edit(client, index, input, sent, allowed, true)) : Promise.reject(e);
+    return e instanceof Conflict || e instanceof Unsure ? recheck(e, () => edit(client, index, input, sent, allowed)) : Promise.reject(e);
   });
 };
 // Edits waiting behind a write go to Apple as one write, in order. When one can't apply, each runs alone so only that one is refused.
@@ -1251,8 +1252,8 @@ export function editNote(client: AppleClient, index: AccountIndex, input: EditIn
   });
 }
 
-async function edit(client: AppleClient, index: AccountIndex, input: EditInput, sent: Sent, allowed: Set<string>, fresh = false, drawn = false): Promise<WriteResult> {
-  const seen = await visibleNote(client, index, input.noteId, !fresh);
+async function edit(client: AppleClient, index: AccountIndex, input: EditInput, sent: Sent, allowed: Set<string>, drawn = false): Promise<WriteResult> {
+  const seen = await visibleNote(client, index, input.noteId);
   const { record, related } = seen;
   const accountId = client.accountId;
   const noteId = record.recordName;
@@ -1261,11 +1262,9 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   const d = await decode(client, index, record, related, drawn);
   const copies = handedOut(accountId, noteId), alike = (c: string) => (drawn ? withDrawings(c, [...copies, d.markdown]) : toMarkdown(c)), copied = copies.map(alike);
   const whole = kept.get<string>(accountId, wholeKey(noteId)), asks = asksOf(input);
-  // An answer without a write holds for the note as Apple has it, never for the copy last seen.
-  const again = () => edit(client, index, input, sent, allowed, true, drawn);
-  const unchanged = async (summary: string): Promise<WriteResult> => { if (!fresh) return again(); handOut(accountId, noteId, d.markdown); return { id: noteId, changed: false, summary, title: d.classified.titleLine }; };
+  const unchanged = async (summary: string): Promise<WriteResult> => { handOut(accountId, noteId, d.markdown); return { id: noteId, changed: false, summary, title: d.classified.titleLine }; };
   if (d.readOnly || !d.layout) throw new EditRefused(`This note is read-only here: ${d.readOnly ?? "its content has no markdown form"}. Edit it in Apple Notes.`);
-  if (fresh && sent.after === d.markdown) return sent.finish!(d.classified.titleLine);
+  if (sent.after === d.markdown) return sent.finish!(d.classified.titleLine);
   const done = asks.map((ask) => kept.get<Intent>(accountId, askKey(noteId, ask))).find((i) => landed(i, plain(toMarkdown(d.markdown))));
   if (done) {
     // Joined requests then go out one by one.
@@ -1308,8 +1307,7 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
     }
     const { text, unfit } = stands!;
     // Old text found nowhere may be a piece of a drawing's svg.
-    if (unfit.length && !drawn && d.attachments.some((a) => kindOf(a.type) === "drawing")) return edit(client, index, input, sent, allowed, fresh, true);
-    if (unfit.length && !fresh) return again();
+    if (unfit.length && !drawn && d.attachments.some((a) => kindOf(a.type) === "drawing")) return edit(client, index, input, sent, allowed, true);
     if (unfit.length) {
       const whys = unfit.map((u) => u.why.message).join("\n");
       // Text moves by two edits, and half a move would lose or double it. Requests joined in one write go out one by one.
@@ -1690,21 +1688,19 @@ export async function deleteFolders(client: AppleClient, index: AccountIndex, id
 type Relocation = { fields: Record<string, unknown>; parentRecordName?: string } | null;
 type Relocated = { record: CloudKitRecord; tag: string; changed: boolean };
 
-// Moves notes together, each landing or failing alone. It starts from copies last seen; a stale or unconfirmed one is
-// fetched once more, and "nothing to do" is confirmed on the note itself. One found in place after its write went out was moved by it.
+// Moves notes together, each landing or failing alone, from the notes and folders as Apple has them now. One that changed
+// meanwhile, or that Apple didn't confirm, is fetched once more; found in place after its write went out, it was moved by it.
 async function relocate(client: AppleClient, index: AccountIndex, ids: string[], target: (record: CloudKitRecord) => Relocation | Promise<Relocation>): Promise<Map<string, Relocated | Error>> {
   const out = new Map<string, Relocated | Error>();
   const sent = new Map<string, CloudKitRecord>();
   let todo = ids;
   for (let attempt = 0; todo.length && attempt < 2; attempt++) {
-    const seen = (id: string) => (attempt ? undefined : index.seen.get(id)?.record);
-    const fetched = await lookupMap(client, todo.filter((id) => !seen(id))).catch((e: Error) => e);
+    const fetched = await Promise.all([lookupMap(client, todo), index.ready ? syncIndex(client) : undefined]).then(([notes]) => notes, (e: Error) => e);
     if (fetched instanceof Error) { for (const id of todo) out.set(id, sent.has(id) ? new Unsure() : fetched); break; }
     const again: string[] = [];
     const ops: RecordUpdate[] = [];
     for (const id of todo) {
-      const cached = seen(id);
-      const record = cached ?? fetched.get(id);
+      const record = fetched.get(id);
       if (!record || record.recordType !== "Note") { out.set(id, new Gone("Note not found.")); continue; }
       try {
         const op = await target(record);
@@ -1713,7 +1709,6 @@ async function relocate(client: AppleClient, index: AccountIndex, ids: string[],
           sent.set(id, record);
           ops.push({ recordName: id, recordType: "Note", recordChangeTag: record.recordChangeTag ?? "", fields: op.fields as RecordUpdate["fields"], parentRecordName: op.parentRecordName });
         } else if (first) out.set(id, { record: first, tag: record.recordChangeTag ?? "", changed: true });
-        else if (cached) again.push(id);
         else out.set(id, { record, tag: record.recordChangeTag ?? "", changed: false });
       } catch (e) {
         out.set(id, e instanceof Error ? e : new Error(String(e)));
@@ -1722,12 +1717,10 @@ async function relocate(client: AppleClient, index: AccountIndex, ids: string[],
     const parts = Array.from({ length: Math.ceil(ops.length / MAX_OPS) }, (_, i) => ops.slice(i * MAX_OPS, (i + 1) * MAX_OPS));
     const answers = await Promise.all(parts.map(async (part) => ({ part, results: await send(client, part, false).catch((e: Error) => e) })));
     for (const { part, results } of answers) if (results instanceof Error) for (const { recordName: id } of part) {
-      index.seen.delete(id);
       if (results instanceof Unsure && !attempt) again.push(id); else out.set(id, results);
     }
     else for (const r of results) {
       const record = sent.get(r.recordName)!;
-      index.seen.delete(r.recordName);
       if (r.ok) out.set(r.recordName, { record, tag: r.record.recordChangeTag ?? "", changed: true });
       else {
         const refused = r.code === "CONFLICT" ? new Conflict("Apple rejected the write because the note changed. Send it again.") : new CloudKitError(200, r.code, r.reason);

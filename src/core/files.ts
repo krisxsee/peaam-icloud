@@ -33,8 +33,10 @@ export async function download(url: string, signal = AbortSignal.timeout(30_000)
 const named = (job: FileJob, name = job.name) => `${job.at}: ${name} (attachment:${job.id})`;
 export const notLoaded = (job: FileJob) => [text(`${named(job)}: This file did not load. Read the note with this id alone in attachments to load it.`)];
 
-/** A file as the model takes it. One that fails or is late says so, and the others still return. */
-export async function openFile(job: FileJob, signal: AbortSignal): Promise<Block[]> {
+/** The answer header in which a file server names a file that failed or took too long. */
+export const FAULT = "x-fault";
+/** A file as the model takes it. One that fails or is late says so, tells `fault`, and the others still return. */
+export async function openFile(job: FileJob, signal: AbortSignal, fault: (why: string) => void): Promise<Block[]> {
   const { url, id, side, room, from } = job;
   if (job.own && !isReadable(job.type)) return [text(`${named(job)}: This kind of file opens only in Apple Notes.`)];
   if (!url) return [text(`${named(job)}: No downloadable file behind this attachment.`)];
@@ -43,7 +45,9 @@ export async function openFile(job: FileJob, signal: AbortSignal): Promise<Block
     if (!bytes) return notLoaded(job);
     const open = (type: string, name: string) => opening(() => opened({ bytes, type, name, id, side, room, from }, signal)).catch((e) => {
       if (signal.aborted) return notLoaded(job);
-      console.error("[file]", type, e instanceof Error ? e.message : e);
+      const why = `${type} ${e instanceof Error ? e.message : e}`;
+      console.error("[file]", why);
+      fault(why);
       return [text(`${name}: the file ${e instanceof Late ? "takes too long to open" : "could not be opened"}.`)];
     });
     if (job.own) return open(job.type, named(job));

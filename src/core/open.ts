@@ -1,10 +1,12 @@
-import * as mupdf from "mupdf";
+import type * as MuPDF from "mupdf";
 import { isImage, isPlainText, mimeOf } from "../apple/codec/uti";
 import { PICTURE, text, type Block, type Opening } from "./files";
 import { OVERLAP, previewImages } from "./preview";
 
 // Runs as a worker of files.ts, which ends it when a file takes too long.
 declare const self: Worker;
+// Loads with the first document: Bun drops a job sent to a worker whose imports are still loading.
+let mupdf: typeof MuPDF;
 self.onmessage = async ({ data }: MessageEvent<Opening>) => postMessage(await content(data));
 
 // A document page with fewer characters than this is mostly picture, and reads as one.
@@ -13,7 +15,7 @@ const WORDS = 200;
 const PAGE_WIDTH = 1400, PAGE_HEIGHT = 5600;
 
 // A page's text, one line per printed line: a PDF can store a word in pieces, so pieces that stand side by side join.
-function pageText(page: mupdf.Page): string {
+function pageText(page: MuPDF.Page): string {
   type Line = { text: string; bbox: { x: number; y: number; w: number; h: number } };
   const blocks = JSON.parse(page.toStructuredText("preserve-whitespace").asJSON()).blocks as { lines?: Line[] }[];
   let out = "", last: Line["bbox"] | undefined;
@@ -27,7 +29,7 @@ function pageText(page: mupdf.Page): string {
 }
 
 // A page as text, or as a picture when it holds few words.
-function pageOf(doc: mupdf.Document, i: number): { text: string } | { jpeg: Uint8Array } {
+function pageOf(doc: MuPDF.Document, i: number): { text: string } | { jpeg: Uint8Array } {
   const page = doc.loadPage(i);
   try {
     const t = pageText(page);
@@ -65,8 +67,9 @@ async function content({ bytes, type, name, id, side, room, from }: Opening): Pr
   }
   // A plain text file has no pages of its own, so it is cut into some.
   const plain = isPlainText(type) ? readText(bytes) : undefined, cuts = plain?.match(/[^]{1,5000}/gu) ?? (plain === undefined ? undefined : [""]);
-  let doc: mupdf.Document | undefined, total: number;
+  let doc: MuPDF.Document | undefined, total: number;
   try {
+    if (!cuts) mupdf ??= await import("mupdf");
     doc = cuts ? undefined : mupdf.Document.openDocument(bytes, mimeOf(type) ?? "");
     if (doc?.needsPassword()) return [text(`${name}: the file is locked with a password.`)];
     total = cuts?.length ?? doc!.countPages();

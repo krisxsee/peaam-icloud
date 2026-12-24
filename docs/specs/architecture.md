@@ -34,11 +34,11 @@ An account and all of this lives until sign out or 30 idle days.
 - Memory holds an open key until the account idles an hour. After a restart, work waits for the account's next request.
 ## Read
 The note decodes into markdown, and each line maps to its place in the note.
-- A note read before comes from memory once the change feed says nothing in it changed, files included.
+- A note read before comes from memory once the change feed says nothing in it changed, files included. Edits start the same way.
 - A first read asks for the note and its files together, by the ids the index keeps.
 - With `FILES_URL` set, files open on servers running `src/files.ts`, sent only Apple's short-lived link. Fly starts and stops them with demand, per `fly.files.toml`. Without it they open here. Either way in a worker, ended with the file after 20 seconds.
 ## Write
-One path for every change. Create edits an empty note.
+One path for every change. Create edits an empty note. Moves and deletes fetch the notes and sync the folders first.
 1. Base: the note as last handed out for whole markdown, the note now for edits, else the newest copy that holds the old text.
 2. Target: the AI's markdown, or the base with edits applied.
 3. Merge base, target and the note now. A table counts as one block, or merges by rows when both changed it.
@@ -67,7 +67,7 @@ One path for every change. Create edits an empty note.
 - Apple doesn't confirm a write: read the record again, then answer done, or not sure when that fails too. A new note it didn't save goes once more.
 - Writes to one account go to Apple one request at a time, waiting ones together, up to 100 records. When Apple refuses a joined request, each goes alone.
 - The note changed meanwhile: refetch once, then refuse.
-- A file doesn't load or its server fails: the read names it, and the note still arrives. A failed server also reaches the host as a fault.
+- A file doesn't load or its server fails: the read names it, and the note still arrives. A failed server, or a file that fails or takes too long to open, also reaches the host as a fault.
 - Round-trip check fails: the write stops and nothing changes.
 ## Codec
 Vendored from icloud-md `a5160cc` (MIT), plus highlights, inline code, dashed lists, native links and hashtags. The byte round-trip checks stay.
