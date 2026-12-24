@@ -10,11 +10,14 @@ Cowork with Apple Notes. Think together with Claude, ChatGPT or any other favori
 
 ## What you get
 - **Work with your voice.** Just talk. Your notes get written, fixed and organized hands-free.
-- **Rich notes.** Reads and writes formatting, attachments, link cards, drawings and math.
+- **Rich notes.** Works with headings, checklists, tables, highlights, links, tags, drawings, math and code.
+- **Any attachment.** Opens photos, scans and PDFs, or brings them in from the web.
 - **Cloud based.** Works with iPhone, iPad and Mac, even while they sleep.
 - **Deep search.** Finds words in notes, tables, file names and text inside images, scans or handwriting.
 - **Control access.** Pick the folders AI works with. Update access any time.
-- **Fast and efficient.** A note lands the second an agent finishes editing, with few tokens per call.
+- **Edit together.** Write in the same note as AI. Your changes stay.
+- **Easy undo.** Brings back earlier versions of a note for 7 days.
+- **Tidy folders.** Sorts notes into folders, merges and splits them, adds tags.
 ## Use cases
 - **Year recap.** The themes, wins and forgotten ideas from your year, each linked to its note.
 - **Context you own.** A Notes folder you choose becomes the shared brain for every AI: decisions, preferences, project context.

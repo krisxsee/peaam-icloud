@@ -20,7 +20,7 @@ import { addon, addonUser } from "./addon";
 import { alert, calling, scrub } from "./alert";
 import { version } from "../package.json";
 
-// One reference or a list: models send both.
+// One text or a list: models send both.
 const manyRefs = z.preprocess((v) => (typeof v === "string" ? json(v, z.array(z.string())) ?? [v] : v), z.array(z.string()));
 const refsOf = (reference?: string, references: string[] = []) => [...new Set([reference, ...references])].filter((r): r is string => !!r?.trim());
 // Text holding JSON the field takes, as some apps send lists and flags.
@@ -71,11 +71,9 @@ function parseRef(reference: string, index: AccountIndex, allowed: Set<string>):
   throw new NotFound(`No shared note or folder is called "${text}". For a note, search by its words. For a new folder, create with it as the folder makes it.`);
 }
 
-// The section under the heading that fits best, with its parent headings, up to the next heading of its level; none when no heading fits.
-function sectionOf(body: string, heading?: string): string | undefined {
+// The sections under the headings that fit best, in the note's order, each up to the next heading of its level and under its parent headings; `unfit` names what fits no heading.
+function sectionsOf(body: string, wanted: string[]): { text: string; unfit: string[] } {
   const plain = (text: string) => text.toLowerCase().replace(/[*_`~=]/g, "").replace(/\s+/g, " ").trim();
-  const want = plain(heading?.replace(/^\s*#+/, "") ?? "");
-  if (!want) return body;
   const headings: { level: number; text: string; line: string; index: number }[] = [], inCode = codeScanner();
   let index = 0;
   for (const line of body.split("\n")) {
@@ -85,11 +83,18 @@ function sectionOf(body: string, heading?: string): string | undefined {
   }
   // The same words, then those words within, then the letters anywhere.
   const words = (text: string) => ` ${text.replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim()} `;
-  const at = [(t: string) => t === want, (t: string) => words(want).trim() !== "" && words(t).includes(words(want)), (t: string) => t.includes(want)].map((fits) => headings.findIndex((h) => fits(h.text))).find((i) => i >= 0);
-  if (at === undefined) return undefined;
-  const above: string[] = [];
-  for (let i = at - 1, level = headings[at]!.level; i >= 0; i--) if (headings[i]!.level < level) { level = headings[i]!.level; above.unshift(`${headings[i]!.line}\n\n`); }
-  return above.join("") + body.slice(headings[at]!.index, headings.slice(at + 1).find((h) => h.level <= headings[at]!.level)?.index).trimEnd();
+  const whole = new Set<number>(), above = new Set<number>(), unfit: string[] = [];
+  for (const name of wanted) {
+    const want = plain(name.replace(/^\s*#+/, ""));
+    if (!want) continue;
+    const at = [(t: string) => t === want, (t: string) => words(want).trim() !== "" && words(t).includes(words(want)), (t: string) => t.includes(want)].map((fits) => headings.findIndex((h) => fits(h.text))).find((i) => i >= 0);
+    if (at === undefined) { unfit.push(name); continue; }
+    whole.add(at);
+    for (let i = at + 1; i < headings.length && headings[i]!.level > headings[at]!.level; i++) whole.add(i);
+    for (let i = at - 1, level = headings[at]!.level; i >= 0; i--) if (headings[i]!.level < level) { level = headings[i]!.level; above.add(i); }
+  }
+  if (!whole.size) return { text: body, unfit };
+  return { text: headings.map((h, i) => (whole.has(i) ? body.slice(h.index, headings[i + 1]?.index) : above.has(i) ? `${h.line}\n\n` : "")).join("").trimEnd(), unfit };
 }
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -320,7 +325,7 @@ function buildServer(account: string | null): McpServer {
     "search",
     {
       title: "Search notes",
-      description: `Find notes by words in the title, text, tables, tags, file names, text in images, folder or date, ${PAGE} per page. No query lists the folders, tags in use and newest notes.`,
+      description: `Find notes by words in the title, text, tables, tags, file names, text in images, folder or date, ${PAGE} per page, ${SKIM_PAGE} without words. Nothing at all lists the folders, tags in use and newest notes.`,
       inputSchema: {
         query: z.string().optional().describe("Word starts and close spellings match too."),
         related: z.string().optional().describe("A note reference or title: lists notes sharing its telling words and tags."),
@@ -372,11 +377,11 @@ function buildServer(account: string | null): McpServer {
         if (type) candidates = candidates.filter((n) => n.embeds?.some((e) => kindOf(e.uti) === type));
         const notes = rank(candidates, index, query ?? "");
         const loading = textPending(index, scope);
-        const start = cursor ? Number(cursor) || 0 : 0;
-        const page = notes.slice(start, start + PAGE);
-        const next = start + PAGE < notes.length ? String(start + PAGE) : undefined;
+        const start = cursor ? Number(cursor) || 0 : 0, overview = !query && !cursor && !folder && !type && !after && !before, end = start + (query || overview ? PAGE : SKIM_PAGE);
+        const page = notes.slice(start, end);
+        const next = end < notes.length ? String(end) : undefined;
         const lines: string[] = [];
-        if (!query && !cursor && !folder && !type && !after && !before) {
+        if (overview) {
           const tags = sharedTags(index, allowed);
           lines.push("Folders:", ...renderTree(folderTree(index, allowed)), ...(tags.length ? [`Tags in use: ${tags.join(" ")}`] : []), "");
         }
@@ -408,7 +413,7 @@ function buildServer(account: string | null): McpServer {
         reference: z.string().optional().describe("note:<id>, folder:<id>, a note title or a folder path."),
         references: manyRefs.optional().describe("Several notes in one call."),
         cursor: z.string().optional().describe("The cursor from the previous part of a long note, page of a folder or part of a file."),
-        section: z.string().optional().describe("A heading, to read its part alone. For a question or change about one part of a note."),
+        section: manyRefs.optional().describe("A heading or several, to read those parts alone. For a question or change about some parts of a note."),
         attachments: z.preprocess((v) => (v === true || v === "true" || v === "all" ? undefined : v === "false" ? false : typeof v === "string" ? [v] : v), z.union([z.literal(false), z.array(z.string())]).optional()).describe("File ids from a read, for those files alone. false for the text alone, when you have seen the files already. A picture or document alone comes larger or longer."),
         svg: z.boolean().optional().describe("Drawings as svg code instead of pictures, all or those in attachments. Only to change a drawing or reuse its lines; to see one, its picture is enough."),
         history: z.preprocess((v) => (v === "true" ? true : v === false || v === "false" ? undefined : v), z.union([z.literal(true), z.string()]).optional()).describe("true for the note's versions from the last 7 days, with time and change; a version's time for that version whole."),
@@ -497,16 +502,16 @@ function buildServer(account: string | null): McpServer {
           } else {
             // A long note comes in parts cut at a line break; the cursor reads on.
             const drawn = svg ? drawingsOf(note.markdown).filter((s) => !attachments || attachments.includes(svgId(s)!)) : [];
-            const part = sectionOf(note.markdown, section);
-            if (part === undefined && !svg) head.push(`section: no heading fits "${section}", so this is the whole note.`);
-            const body = svg ? drawn.join("\n\n") || "No drawing here reads as svg. Pass its id in attachments to see its picture." : part ?? note.markdown, start = one && cursor ? Number(cursor) || 0 : 0;
+            const part = sectionsOf(note.markdown, section ?? []);
+            if (part.unfit.length && !svg) head.push(`section: no heading fits ${part.unfit.map((s) => `"${s}"`).join(", ")}${part.text === note.markdown ? ", so this is the whole note" : ""}.`);
+            const body = svg ? drawn.join("\n\n") || "No drawing here reads as svg. Pass its id in attachments to see its picture." : part.text, start = one && cursor ? Number(cursor) || 0 : 0;
             // The files shown are those in the text shown, so a part or section brings its own.
             const filesIn = (text: string) => (svg ? [] : note.attachments.filter((a) => isReadable(a.type) && text.includes(`attachment:${a.id}`)).map((a) => a.id));
             // The first note is cut to fit; a later one that doesn't fit whole with its files waits for the next read.
             const need = body.length + (attachments === false ? 0 : filesIn(body).length * PICTURE);
             if (blocks.length && need > room) { left.push(`${note.title} (${noteRef(note.id)})`); continue; }
             const { shown, next } = partOf(body, start);
-            const same = [...(section ? [`section "${section}"`] : []), ...(svg ? ["svg true"] : []), ...(attachments === undefined ? [] : [`attachments ${JSON.stringify(attachments)}`])];
+            const same = [...(section?.length ? [`section ${JSON.stringify(section)}`] : []), ...(svg ? ["svg true"] : []), ...(attachments === undefined ? [] : [`attachments ${JSON.stringify(attachments)}`])];
             const more = next === undefined ? "" : `\n\nMore: read ${noteRef(note.id)} with ${[...same, `cursor "${next}"`].join(", ")}.`;
             if (!svg && body === note.markdown) noteShown(client.accountId, note, start, next ?? body.length);
             const files = filesIn(shown);

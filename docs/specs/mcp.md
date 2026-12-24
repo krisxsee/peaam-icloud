@@ -26,14 +26,14 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 ## Tools
 ### search
 `{query?, folder?, after?, before?, type?, related?, cursor?}`
-- 25 notes per page, best first, each with an excerpt and up to 3 files that match, by kind, name and the words found in them.
+- 25 notes per page, 100 when no words are given, best first, each with an excerpt and up to 3 files that match, by kind, name and the words found in them.
 - `type`: image, drawing, scan, pdf, audio, video, link, file.
 - `related` lists notes that share words and tags with one note.
 - With nothing passed: folders, tags and newest notes.
 ### read
 `{reference | references, section?, attachments?, svg?, history?, cursor?}`
 - A note as markdown, files in place with name and id.
-- `section` with a heading returns that part alone, under its parent headings.
+- `section` with a heading, or several, returns those parts alone, in the note's order under their parent headings. One that fits no heading is named.
 - The note's files follow its text, each with its number, name and id: drawings, pictures, scanned pages and pages of few words as pictures, PDFs, Word, Excel, PowerPoint, EPUB and text files as text. A part or section brings its own files.
 - One read brings every file. The more there are, the smaller the photos; drawings keep full quality. Text, pictures and documents share about 40,000 characters, a picture counting as 6,000. Documents take what is left, each at least its first page, and name the page to read on from.
 - A read waits up to 45 seconds for files. A file that comes later is named, and the note still arrives.
