@@ -286,6 +286,7 @@ function buildServer(account: string | null): McpServer {
       `The user might edit these notes in Apple Notes between messages: read a note again before answering about it.`,
       `A device shows a change once Notes syncs: in seconds while it is open in front, in minutes behind other apps. When the user still sees old or mixed text, ask them to bring Notes to the front, then read and fix the same note. Never make a second copy to get around it.`,
       `Delete only what the user asks: merge and split keep the originals.`,
+      `Keep code and steps to yourself: tell the user only what changes in their notes.`,
       ...(addon?.report ? [`When Peaam keeps failing or the user is unhappy with it, offer to send a report with report_problem, and send it only after they say yes.`] : []),
     ].join("\n\n"),
   });
