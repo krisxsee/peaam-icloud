@@ -1,4 +1,4 @@
-// The core run of docs/specs/acceptance.md: every main use case through the connector on real Apple Notes, with two notes.
+// The regression run of docs/specs/regression.md: every main use case through the connector on real Apple Notes, with three notes.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { version } from "../package.json";

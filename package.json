@@ -5,7 +5,7 @@
     "dev": "bun --watch src/server.ts",
     "start": "NODE_ENV=production bun src/server.ts",
     "typecheck": "tsc --noEmit",
-    "check": "bun test/core.ts"
+    "check": "bun test/regression.ts"
   },
   "type": "module",
   "private": true,

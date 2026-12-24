@@ -79,7 +79,7 @@ bun run dev
 
 Claude and ChatGPT need a public HTTPS address: point a [cloudflared](https://github.com/cloudflare/cloudflared) tunnel at port 3000 and set it as `BASE_URL` in `.env.local`. Check types with `bun run typecheck`.
 ## Docs
-[changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [requirements](docs/requirements.md), [decisions](docs/decisions.md), [architecture](docs/specs/architecture.md), [MCP](docs/specs/mcp.md), [Apple](docs/specs/apple.md), [acceptance](docs/specs/acceptance.md).
+[changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [requirements](docs/requirements.md), [decisions](docs/decisions.md), [architecture](docs/specs/architecture.md), [MCP](docs/specs/mcp.md), [Apple](docs/specs/apple.md), [acceptance](docs/specs/acceptance.md), [journeys](docs/specs/journeys.md), [regression](docs/specs/regression.md).
 ## License
 AGPL-3.0. Use, change, self-host. A modified version offered as a service must publish its source. Contributions come under the [CLA](CLA.md).
 
