@@ -29,7 +29,7 @@ import { gate, inWorker, Late } from "./worker";
 import { type Block, download, FAULT, type FileJob, notLoaded, openFile } from "./files";
 import { alert } from "../alert";
 import { drawingPng } from "./preview";
-import { cardMetadataSize, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, linkTargetId, newId, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
+import { cardMetadataSize, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, linkTargetId, newId, resultRecord, resultText, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
 import { fetchAddress, type Fetched } from "./web";
 
 export class NotFound extends Error {}
@@ -311,7 +311,7 @@ async function decode(client: AppleClient, index: AccountIndex, record: CloudKit
       const url = decodeField(att?.fields.URLStringEncrypted?.value);
       return cardDisplay(decodeField(att?.fields.TitleEncrypted?.value) || url, url, shownSize(typeUti, att, storedSize)!);
     }
-    if (typeUti === MATH_RESULT_UTI) return decodeField(att?.fields.AltTextEncrypted?.value);
+    if (typeUti === MATH_RESULT_UTI) return decodeField(att?.fields.AltTextEncrypted?.value).replace(INVISIBLE_RE, "");
     if (typeUti === TABLE_UTI) {
       const bytes = tableBytes(att);
       try {
@@ -902,6 +902,13 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
       case "tag": {
         slots.push(attachmentSlot(newTag(u.tag), HASHTAG_UTI));
         displays.push(`#${u.tag}`);
+        break;
+      }
+      case "result": {
+        const id = newId();
+        ops.push(resultRecord(id, noteId, u.value, now));
+        slots.push(attachmentSlot(id, MATH_RESULT_UTI));
+        displays.push(resultText(u.value).replace(INVISIBLE_RE, ""));
         break;
       }
       case "unknown": {

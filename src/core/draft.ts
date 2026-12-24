@@ -18,6 +18,7 @@ export type Use =
   | { kind: "address"; url: string; alt: string; size?: ViewSize; photo?: boolean }
   | { kind: "link"; target: LinkTarget }
   | { kind: "tag"; tag: string }
+  | { kind: "result"; value: string }
   | { kind: "unknown"; typeUti: string };
 export type Draft = { para: FormatParagraph; uses: Use[] };
 
@@ -43,6 +44,26 @@ export const linkTitle = (raw: string) => raw.split("|", 1)[0]!.trim();
 export const linkPin = (raw: string) => PINNED.exec(raw)?.[1];
 
 const SYNTAX = new RegExp([FILE_EMBED, CARD_EMBED, `\\[\\[([^\\]\\n]+)\\]\\]`, MARKER_EMBED, HASHTAG_RE.source, DRAWING_EMBED].join("|"), "gu");
+
+const MATH = /^\s*([\p{L}\p{N}_]+)(\s*=\s*(\S.*?))\s*$/u;
+const NUMBER = /^[-−]?\s*(?:\p{Sc}|[A-Z]{3})?\s*\d[\d.,'’\s]*(?:\p{Sc}|[A-Z]{3}|%)?$/u;
+const CURRENCY = /\p{Sc}|(?<=\d\s*)[A-Z]{3}\b|\b[A-Z]{3}(?=\s*\d)/gu;
+
+/** The names Notes can work out so far in a note, null for one it can't; `sum` marks a calculation. */
+type Names = Map<string, { sum: boolean; money: boolean } | null>;
+
+// Reads a name = value line. Notes solves names in Latin letters and whole numbers: a dot or comma means thousands in one region and decimals in another.
+function define(names: Names, name: string, value: string): void {
+  let money = value.match(CURRENCY) !== null, solved = names.get(name) !== null && /^\p{Script=Latin}+$/u.test(name);
+  const rest = value.replace(CURRENCY, "").replace(/\p{L}[\p{L}\p{N}_]*/gu, (word) => {
+    const known = names.get(word);
+    if (known) money ||= known.money;
+    else solved = false;
+    return "";
+  });
+  if (/\d[.,'’\s]+\d|[^\d\s+\-−–×*/÷()%]/u.test(rest)) solved = false;
+  names.set(name, solved ? { sum: !NUMBER.test(value), money } : null);
+}
 
 /** What the note holds of one block: a line, or a table's lines. */
 type OldItem = { text: string; lines: Line[] };
@@ -232,6 +253,7 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
   parsed.lines.forEach((r, j) => made[r]!.push(j));
   const drafts: Draft[] = [];
   const placed = new Set<number>();
+  const names: Names = new Map();
   // A numbered line whose items above all left opens the list, so it takes the list's first number.
   const stand = new Set(rows.map((row) => row.keep ?? row.from));
   const renumber = (para: FormatParagraph, from: number) => {
@@ -253,6 +275,8 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
       placed.add(row.keep);
       // An unchanged block keeps its paragraph. A line that moved into or out of code, or starts a numbered list, takes the parsed form.
       const was = ctx.paragraphs[row.keep]!;
+      const math = was.kind === "monospaced" ? null : MATH.exec(was.text);
+      if (math) define(names, math[1]!, math[3]!);
       const j = made[r]![0];
       const para = j === undefined ? undefined : parsed.paragraphs[j]!;
       if (para) renumber(para, row.keep);
@@ -296,6 +320,13 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
           else if (whole.startsWith("<apple-embed")) use = { kind: "unknown", typeUti: markerType(whole) };
           if (use) hits.push({ start: m.index, end: m.index + whole.length, use });
           else if (link) hits.push({ start: m.index, end: m.index + whole.length, text: linkTitle(link) });
+        }
+        // name = number under that name's calculation is its live result, unless Notes would lose its currency.
+        const math = hits.length ? null : MATH.exec(para.text);
+        if (math) {
+          const [, name, tail, value] = math as unknown as [string, string, string, string], start = para.text.indexOf(tail), own = names.get(name);
+          if (own?.sum && NUMBER.test(value) && own.money === (value.match(CURRENCY) !== null) && plainAt(para, start)) hits.push({ start, end: start + tail.length, use: { kind: "result", value } });
+          else define(names, name, value);
         }
         for (const h of [...hits].reverse()) {
           // A link to no shared note becomes its title as plain text: Notes has no [[ ]].

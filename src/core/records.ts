@@ -2,7 +2,7 @@ import type { AppleClient, RecordCreate } from "../apple/client";
 import { recordRef, type CloudKitRecord } from "../apple/codec/cloudkit";
 import { b64 } from "../apple/codec/encodeNoteRecord";
 import type { ViewSize } from "../apple/codec/attachmentViewSize";
-import { HASHTAG_UTI, LINK_UTI, PAPER_UTI, TABLE_UTI, URL_PREVIEW_UTI } from "../apple/codec/uti";
+import { HASHTAG_UTI, LINK_UTI, MATH_RESULT_UTI, PAPER_UTI, TABLE_UTI, URL_PREVIEW_UTI } from "../apple/codec/uti";
 import type { Paper } from "./drawing";
 import type { WebFile } from "./web";
 
@@ -79,6 +79,10 @@ export const linkTargetId = (token: string) => new RegExp(`${NOTE_TOKEN}([0-9a-f
 export const standardTag = (tag: string) => tag.normalize("NFD").replace(/\p{M}/gu, "").toUpperCase();
 
 export const hashtagRecord = (id: string, noteId: string, tag: string, now: number) => inlineRecord(id, noteId, HASHTAG_UTI, `#${tag}`, standardTag(tag), now);
+
+// A live math result as Notes stores it; Notes works it out again from the lines above.
+export const resultText = (value: string) => `\u200e = ${value}`;
+export const resultRecord = (id: string, noteId: string, value: string, now: number) => inlineRecord(id, noteId, MATH_RESULT_UTI, resultText(value), "ICInlineAttachmentCalculateStateValidLTR", now);
 
 // The account-wide entry that makes a tag real; without it the tag shows grey.
 export function hashtagListRecord(id: string, tag: string, now: number): RecordCreate {

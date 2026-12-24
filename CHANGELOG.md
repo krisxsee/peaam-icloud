@@ -1,5 +1,7 @@
 # Changelog
 ## Unreleased
+### Added
+- Math is live: change a price and Notes recalculates the answers.
 ### Fixed
 - Bug fixes and improvements.
 ## 0.9.4 - 2026-12-24
