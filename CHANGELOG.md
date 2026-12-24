@@ -41,6 +41,8 @@
 - Code blocks keep their language, and three dashes stay a divider.
 - A note deleted and asked for again is made again.
 - AI opens one file by the id shown in the note.
+- A line two of you moved at once shows once, and a link you renamed keeps its new name.
+- Numbered lists keep their first number when their first line goes.
 - A file from the web lands also from a slow site, and an address that turns AI away is named in the reply.
 - One broken page no longer hides the rest of a PDF, and AI says when a file is locked with a password.
 - A file AI copies back from Recently Deleted shows again.

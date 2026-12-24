@@ -104,9 +104,9 @@ const CODE_SPAN = /(`[^`]*`)/;
 // Applies fn to the text outside inline code spans; code stays as written.
 const outsideCode = (s: string, fn: (text: string) => string) => s.split(CODE_SPAN).map((seg, n) => (n % 2 ? seg : fn(seg))).join("");
 
-// Old text matches ignoring escapes, drawn elements' ids, spacing, the number of empty lines, a link's or file's name and size, a note link's id and the italic mark; exact matches win.
+// Old text matches ignoring escapes, drawn elements' ids, spacing, the number of empty lines, a file's or card's name and size, a note link's id and the italic mark; exact matches win.
 const SHORT_ID = / id="[0-9a-f]{8}"/y;
-const EMBED_AT = /!?\[[^\]\n]*\]\(((?:[^\s()]|\([^\s()]*\))+)(?:\s+"[^"\n]*")?\)/y;
+const EMBED_AT = /(?:!\[[^\]\n]*\]|\[[^\]\n]*\](?=\(attachment:))\(((?:[^\s()]|\([^\s()]*\))+)(?:\s+"[^"\n]*")?\)/y;
 const LINK_ID = /\\?\|\s*note:[\w-]+\s*(?=\]\])/y;
 // A character a backslash keeps as text.
 const ESCAPABLE = /[\\`*_{}\[\]()#+\-.!~|<>=&@:]/;

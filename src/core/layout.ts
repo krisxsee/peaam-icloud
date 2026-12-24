@@ -118,6 +118,22 @@ function changes(from: string[], to: string[]): Change[] {
 const flat = (list: string[]) => list.flatMap((b) => b.split("\n"));
 const same = (a: string[], b: string[]) => JSON.stringify(a) === JSON.stringify(b);
 
+// The changes with the lines in `stay` left where they stood.
+function without(list: Change[], stay: ReadonlySet<number>, base: string[]): Change[] {
+  const lines = new Set([...stay].map((i) => base[i]!));
+  return list.flatMap((m) => {
+    const to = m.to.filter((line) => !lines.has(line)), out: Change[] = [];
+    for (let i = m.start; i < m.end; i++) {
+      if (stay.has(i)) continue;
+      if (out.at(-1)?.end === i) out.at(-1)!.end++;
+      else out.push({ start: i, end: i + 1, to: [] });
+    }
+    if (out[0]) out[0].to = to;
+    else if (to.length) out.push({ start: m.start, end: m.start, to });
+    return out;
+  });
+}
+
 // Puts the AI's changes on the note as it is now. Both sides apply, the user's first at one place. Where both changed
 // the same blocks, the user's stay and the AI's are kept aside; a table merges by rows.
 function weave(base: string[], now: string[], ai: string[], rows = false): { out: string[]; kept: Kept[]; user: Report[] } {
@@ -127,7 +143,15 @@ function weave(base: string[], now: string[], ai: string[], rows = false): { out
   const kept: Kept[] = [];
   const keptBy = new Map<Change, Kept>();
   const user: Report[] = [];
-  for (const m of changes(base, ai)) {
+  // A line the AI moved and the user changed, moved or removed stays as the user has it.
+  const mine = changes(base, ai), added = new Set(mine.flatMap((m) => m.to)), stay = new Set<number>();
+  for (const m of mine) for (let i = m.start; i < m.end; i++) {
+    const line = base[i]!, u = line.trim() && added.has(line) && users.find((c) => c.start <= i && i < c.end);
+    if (!u) continue;
+    stay.add(i);
+    if (!users.some((c) => c.to.includes(line))) { clashed.add(u); kept.push({ user: flat(u.to), ai: flat([line]) }); }
+  }
+  for (const m of stay.size ? without(mine, stay, base) : mine) {
     const hit = users.filter((u) => m.start < u.end && u.start < m.end);
     const [u] = hit;
     hit.forEach((c) => clashed.add(c));

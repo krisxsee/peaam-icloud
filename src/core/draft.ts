@@ -3,7 +3,7 @@ import type { ViewSize } from "../apple/codec/attachmentViewSize";
 import type { FormattedCell } from "../apple/codec/decodeTableRecord";
 import { findMarkdownTableBlocks } from "../apple/codec/markdownTable";
 import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "../apple/codec/noteAttachments";
-import { effectiveStart, PLAIN_STYLE, type FormatParagraph, type InlineSpan } from "../apple/codec/noteFormat";
+import { effectiveStart, isListKind, PLAIN_STYLE, type FormatParagraph, type InlineSpan } from "../apple/codec/noteFormat";
 import { HASHTAG_RE, parseNoteMarkdown, plainAt } from "../apple/codec/parseNoteMarkdown";
 import { CARD_EMBED, DRAWING_EMBED, DRAWING_LINE, EditRefused, evenRows, Fault, FILE_EMBED, MARKER_EMBED, markerType } from "./edit";
 import { blocks, carry, carryRange, isTable, sameRuns, tableRuns, type Line } from "./layout";
@@ -193,9 +193,9 @@ function appendText(para: FormatParagraph, text: string): void {
 
 /**
  * One markdown line after the first pass: its text with kept embeds as U+FFFC, their uses, its trailing spaces, the old
- * line's plain text, and the old paragraph when nothing changed.
+ * line's plain text, and the old paragraph: `keep` when nothing changed, else `from`.
  */
-type Row = { input: string; pre: Use[]; trailing: string; plainBefore: string; keep?: number };
+type Row = { input: string; pre: Use[]; trailing: string; plainBefore: string; keep?: number; from?: number };
 
 /**
  * Drafts the whole note: `old` are its lines, `lines` the markdown replacing them (none when `old` is empty). Unchanged
@@ -218,7 +218,7 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
     const carried = carryOver(oldLine, text);
     for (const u of carried.uses) if (u.kind === "old") ctx.claimed.add(u.slot);
     // The old line's plain text, embeds blanked: syntax that was text stays text.
-    return { input: carried.line, pre: carried.uses, trailing: carried.trailing, plainBefore: withEmbeds(oldLine, (n) => " ".repeat(n)) };
+    return { input: carried.line, pre: carried.uses, trailing: carried.trailing, plainBefore: withEmbeds(oldLine, (n) => " ".repeat(n)), from: oldLine.para! };
   };
   const rows = news.flatMap((text, k): Row[] => {
     const origin = pairs[k];
@@ -243,6 +243,20 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
   parsed.lines.forEach((r, j) => made[r]!.push(j));
   const drafts: Draft[] = [];
   const placed = new Set<number>();
+  // A numbered line whose items above all left opens the list, so it takes the list's first number.
+  const stand = new Set(rows.map((row) => row.keep ?? row.from));
+  const renumber = (para: FormatParagraph, from: number) => {
+    const { kind, indent } = ctx.paragraphs[from]!, above: number[] = [];
+    if (!para.startNumber || kind !== "numberedList") return;
+    for (let p = from - 1; p >= 0; p--) {
+      const q = ctx.paragraphs[p]!;
+      if (!isListKind(q.kind) || q.indent < indent || (q.indent === indent && q.kind !== kind)) break;
+      if (q.indent === indent) above.push(p);
+    }
+    if (!above.length || above.some((p) => stand.has(p))) return;
+    const first = ctx.paragraphs[above.at(-1)!]!.startNumber;
+    if (para.startNumber === effectiveStart(first) + above.length) para.startNumber = first;
+  };
   for (const [r, row] of rows.entries()) {
     if (row.keep !== undefined) {
       // A paragraph with a table and text beside it reads as several blocks but stays one paragraph.
@@ -252,6 +266,7 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
       const was = ctx.paragraphs[row.keep]!;
       const j = made[r]![0];
       const para = j === undefined ? undefined : parsed.paragraphs[j]!;
+      if (para) renumber(para, row.keep);
       const prev = j === undefined ? undefined : parsed.paragraphs[j - 1];
       const opens = !(prev?.kind === "numberedList" && prev.indent === para?.indent);
       const restart = was.kind === "numberedList" && para?.kind === "numberedList" && opens && effectiveStart(was.startNumber) !== effectiveStart(para.startNumber);
@@ -261,6 +276,7 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
     }
     for (const j of made[r]!) {
       const para = parsed.paragraphs[j]!;
+      if (row.from !== undefined && j === made[r]![0]) renumber(para, row.from);
       const queue = row.pre;
       const found: { at: number; use: Use }[] = [];
       for (let p = para.text.indexOf(FFFC); p !== -1; p = para.text.indexOf(FFFC, p + 1)) {
