@@ -30,12 +30,12 @@ let step = "", began = 0;
 const start = (name: string) => { step = name; began = performance.now(); };
 const done = () => console.log(`${failures.some((f) => f.startsWith(step)) ? "FAIL" : "pass"}  ${step}  ${((performance.now() - began) / 1000).toFixed(1)} s`);
 const expect = (ok: boolean, what: string) => { if (!ok) failures.push(`${step}: ${what}`); };
-/** Two notes line by line, or the first lines that differ. */
+/** Two notes line by line, with every line that is missing or extra. */
 function same(got: string, want: string, what: string) {
   if (got === want) return;
-  const a = got.split("\n"), b = want.split("\n"), at = b.findIndex((l, i) => l !== a[i]);
-  const i = at < 0 ? b.length : at;
-  failures.push(`${step}: ${what}, line ${i + 1}\n    want ${JSON.stringify(b.slice(i, i + 2))}\n    got  ${JSON.stringify(a.slice(i, i + 2))}`);
+  const without = (lines: string[], others: string[]) => { const left = [...others]; return lines.filter((l) => { const i = left.indexOf(l); if (i >= 0) left.splice(i, 1); return i < 0; }); };
+  const a = got.split("\n"), b = want.split("\n"), missing = without(b, a), extra = without(a, b);
+  failures.push(`${step}: ${what}${missing.length + extra.length ? "" : ", the lines are in another order"}${missing.map((l) => `\n    want ${JSON.stringify(l)}`).join("")}${extra.map((l) => `\n    got  ${JSON.stringify(l)}`).join("")}`);
 }
 const has = (reply: Reply, ...words: string[]) => { for (const w of words) expect(reply.text.includes(w), `the reply lacks "${w}": ${reply.text.slice(0, 300)}`); };
 
@@ -64,11 +64,11 @@ Plain, **bold**, *italic*, ~~struck~~, <u>underlined</u>, ==orange==, <mark colo
 
 ---
 
-| Day | Plan | ¥ |
-| - | - | - |
-| 1 | Arrive, **rest** | 62,000 |
-| 2 | Asakusa | 58,000 |
-| 3 | Shibuya | 60,000 |
+| Day | Plan | ¥ | Mood |
+| - | - | - | - |
+| 1 | Arrive, **rest** | 62,000 | calm |
+| 2 | Asakusa | 58,000 | ==busy== |
+| 3 | Shibuya | 60,000 | loud |
 
 \`\`\`ts
 const days = 28; # not a title
@@ -81,6 +81,7 @@ euro = 266,000 / 180 = 1,477.78
 ## Files
 ![Himeji Castle](https://en.wikipedia.org/wiki/Himeji_Castle "photo small")
 ![Paper.pdf](https://bitcoin.org/bitcoin.pdf)
+![Phrases.ogg](https://upload.wikimedia.org/wikipedia/commons/c/c8/Example.ogg)
 ![Todai-ji](https://en.wikipedia.org/wiki/T%C5%8Ddai-ji "small")
 [Tickets](https://www.japan-guide.com/)
 ![Gone.jpg](https://www.w3.org/this-file-is-not-there-4471.jpg)`;
@@ -90,10 +91,7 @@ const READ = NOTE.replace(`[[${BAGS}]]`, `[[${BAGS}|note:*]]`).replace(SVG, "![D
   .replace('![Himeji Castle](https://en.wikipedia.org/wiki/Himeji_Castle "photo small")', '![Himeji Castle.jpg](attachment:* "small")')
   .replace("![Paper.pdf](https://bitcoin.org/bitcoin.pdf)", '![Paper.pdf](attachment:* "large")')
   .replace("![Gone.jpg]", "[Gone.jpg]")
-  // A divider is a line of dashes that Notes draws as one, so it reads as text.
-  .replace("\n---\n", "\n\\---\n")
-  // Notes code has no language, so it stays as the block's first line.
-  .replace("```ts\n", "```\nts\n");
+  .replace("![Phrases.ogg](https://upload.wikimedia.org/wikipedia/commons/c/c8/Example.ogg)", "![Phrases.ogg](attachment:*)");
 const untitled = (note: string) => note.replace(/!\[[^\]]*\]\(https:\/\/www\.japan-guide\.com/, "![](https://www.japan-guide.com");
 const create = { folder: FOLDER, notes: [NOTE, `# ${BAGS}\nFor [[${TRIP}]].\n- [ ] Rain jackets`] };
 
@@ -123,6 +121,11 @@ try {
   expect(before.includes(`|${bags}]]`) && bagsBefore.includes(`|${trip}]]`), "the notes link elsewhere");
   done();
 
+  start("open one file by its id");
+  const paper = /!\[Paper\.pdf\]\((attachment:[^)\s]+)/.exec(before)?.[1];
+  has(await call("read", { reference: trip, attachments: paper }), "Peer-to-Peer Electronic Cash");
+  done();
+
   start("edit every kind of content in one call");
   const photo = /!\[Himeji Castle[^\n]*"small"\)/.exec(before)?.[0] ?? "no photo";
   const changes: [string, string][] = [
@@ -130,8 +133,8 @@ try {
     ["**bold**", "bold"],
     ['<mark color="blue">blue</mark>', '<mark color="pink">blue</mark>'],
     ["- [ ] Power bank", "- [x] Power bank\n- [ ] Sunscreen"],
-    ["| 2 | Asakusa | 58,000 |", "| 2 | Asakusa, Skytree | 61,000 |\n| 2b | Ueno | 0 |"],
-    ["| 3 | Shibuya | 60,000 |\n", ""],
+    ["| 2 | Asakusa | 58,000 | ==busy== |", "| 2 | Asakusa, Skytree | 61,000 | ==busy== |\n| 2b | Ueno | 0 | slow |"],
+    ["| 3 | Shibuya | 60,000 | loud |\n", ""],
     ["hotels = 7 × 38,000 = 266,000", "hotels = 7 × 40,000 = 280,000"],
     [photo, photo.replace('"small"', '"large"')],
     ["[Tickets](https://www.japan-guide.com/)", '![Tickets](https://www.japan-guide.com/ "small")'],
@@ -169,14 +172,15 @@ try {
   done();
 
   start("rewrite the whole note, dropping things");
-  const less = joined.replace(`${photo}\n`, "").replace("> Soak before dinner.\n", "");
+  const less = joined.replace(`${photo}\n`, "").replace("> Soak before dinner.\n", "")
+    .replace(/^(\|.*\|)[^|\n]*\|$/gm, "$1");
   const rewritten = await call("edit", { reference: trip, markdown: less });
-  has(rewritten, "Taken out:", "Himeji Castle", "Soak before dinner");
+  has(rewritten, "Taken out:", "Himeji Castle", "Soak before dinner", "Mood", "calm");
   same(await read(trip), less, "the note differs from the rewrite");
   done();
 
   start("find it");
-  const finds = await Promise.all([{ query: "zefrika" }, { query: "asakusa", folder: FOLDER }, { query: "#coretrip" }, { type: "pdf", folder: FOLDER }].map((q) => call("search", q)));
+  const finds = await Promise.all([{ query: "zefrika" }, { query: "asakusa", folder: FOLDER }, { query: "#coretrip" }, { type: "pdf", folder: FOLDER }, { query: "phrases", folder: FOLDER }].map((q) => call("search", q)));
   finds.forEach((r, i) => expect(/note:([0-9A-F-]{36})/.exec(r.text)?.[0] === trip, `search ${i + 1} put another note first: ${r.text.slice(0, 300)}`));
   done();
 
@@ -188,6 +192,14 @@ try {
   const renamed = less.replace(TRIP, `${TRIP} moved`);
   same(noteIn(there.text), renamed, "the note changed on the way");
   same(await read(bags), bagsBefore.replace(TRIP, `${TRIP} moved`), "the link lost the new name");
+  done();
+
+  start("rename the folder around the note");
+  const folder = await call("move", { reference: `${FOLDER}/Sub ${stamp}`, name: `Sub ${stamp} done` });
+  expect(!folder.error, folder.text);
+  const inside = await call("read", { reference: trip, attachments: false });
+  has(inside, `folder: ${FOLDER}/Sub ${stamp} done`);
+  same(noteIn(inside.text), renamed, "the note changed with its folder");
   done();
 
   start("refuse what isn't shared or isn't there");
@@ -207,12 +219,20 @@ try {
   expect(!back.error, back.text);
   same(await read(trip), renamed, "the note came back different");
   done();
+
+  start("make a deleted note again");
+  const socks = { folder: FOLDER, markdown: `# Core bags ${stamp} socks\nWool` };
+  await call("create", socks);
+  await call("delete", { reference: `Core bags ${stamp} socks` });
+  const remade = await call("create", socks);
+  expect(!(await call("read", { reference: `Core bags ${stamp} socks` })).error, `no note after: ${remade.text.slice(0, 200)}`);
+  done();
 } catch (e) { failures.push(`${step}: stopped, ${e instanceof Error ? e.message : e}`); done(); }
 
 start("clean up");
 const left = [...((await call("read", { reference: FOLDER })).text).matchAll(/Core (?:trip|bags) \d+[^\n]*?\((note:[0-9A-F-]{36})\)/g)].map((m) => m[1]!);
 if (left.length) has(await call("delete", { references: left }), "Recently Deleted");
-await call("delete", { reference: `${FOLDER}/Sub ${stamp}` });
+for (const sub of [`Sub ${stamp}`, `Sub ${stamp} done`]) await call("delete", { reference: `${FOLDER}/${sub}` });
 expect(!/\(note:/.test((await call("read", { reference: FOLDER })).text), "a note stayed");
 done();
 await client.close();
