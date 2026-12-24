@@ -1026,7 +1026,7 @@ function modify(client: AppleClient, ops: (RecordUpdate | RecordCreate | RecordD
 // one request; when Apple refuses it, each runs alone so only the bad one fails.
 type Sending = { ops: (RecordUpdate | RecordCreate | RecordDelete)[]; atomic: boolean; answer: (r: ModifyResult[] | Error) => void };
 const sending = new Map<string, Sending[]>();
-// Apple saves about 7 records a second, and a write waits 30 seconds.
+// Apple saves about 7 notes a second, and a write waits 30 seconds.
 const MAX_OPS = 100;
 function send(client: AppleClient, ops: (RecordUpdate | RecordCreate | RecordDelete)[], atomic: boolean): Promise<ModifyResult[]> {
   const key = client.accountId;
@@ -1622,7 +1622,7 @@ export async function moveFolder(client: AppleClient, index: AccountIndex, folde
   return { id: folderId, changed: true, summary: `Moved to ${folderPath(index, targetId)}.`, title };
 }
 
-// Folders go to Recently Deleted with their notes: all notes in one request, then folders deepest first. A full sync
+// Folders go to Recently Deleted with their notes: all notes together, then folders deepest first. A full sync
 // comes first, so a note just added on a device goes too. A folder whose notes couldn't all move stays and says why.
 export async function deleteFolders(client: AppleClient, index: AccountIndex, ids: string[], allowed: Set<string>): Promise<Map<string, WriteResult | Error>> {
   const out = new Map<string, WriteResult | Error>();

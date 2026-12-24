@@ -10,7 +10,7 @@ import { isReadable, kindOf } from "./apple/codec/uti";
 import { codeScanner } from "./apple/codec/parseNoteMarkdown";
 import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit";
 import { CANVAS } from "./core/drawing";
-import { changed, descendants, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, type AccountIndex } from "./core/index";
+import { changed, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, type AccountIndex } from "./core/index";
 import { dateOf as date, findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote } from "./core/search";
 import { brief, Conflict, createNote, reserveNotes, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersion, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, Partly, readFiles, readNote } from "./core/notes";
 import { PICTURE } from "./core/files";

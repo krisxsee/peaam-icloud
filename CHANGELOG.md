@@ -7,6 +7,7 @@
 - After saving, AI checks the note against what it meant to write, and corrects any difference.
 - AI sees every line you changed on your devices since its last edit, and fixes mixed-up text in the same note.
 - Before sending a report, AI says exactly what goes in it.
+- AI changes as many notes as Apple allows.
 ### Fixed
 - AI reads a note's drawings, pictures, scans and PDFs together with its text, and long PDFs to the last page.
 - AI reads Word, Excel, PowerPoint and EPUB files.
@@ -58,7 +59,6 @@
 - AI says when a table's column alignment is left out.
 - Older Cyrillic text files read as written.
 - Very tall pictures read in fewer parts.
-- Bug fixes and improvements.
 ### Security
 - Peaam no longer keeps your name.
 - A web page, file or drawing built to stall Peaam no longer slows it down.

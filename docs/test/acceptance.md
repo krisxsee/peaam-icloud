@@ -16,21 +16,19 @@ The AI thinks, Peaam does the work.
 - Any AI app and model, the cheapest included, gets it right with no hint and no second request.
 - The AI writes ordinary markdown, and Peaam turns it into a native note. Anything markdown can say needs no extra tool, setting or step.
 - The AI sees what the user sees: text, pictures, drawings and the words inside files.
-- One call covers a request, up to 80 changed notes. A long note reads in parts, each naming the next.
+- One call covers a request. A long note reads in parts, each naming the next.
 - A reply holds all the AI needs to go on: no call only checks, repeats or corrects an earlier one.
 - When something can't be done, the reply says why and what to do instead.
 - A weak result is fixed in Peaam, never by teaching the AI a workaround.
 ## Any request
 - Plain words are enough, in any language.
 - Only what was asked changes. Everything else stays exactly as it was.
-- It lands whole or not at all, and once, even when sent again.
 - The reply tells the truth: done, not done or not sure, and what left the note.
 - The first result is finished: next to a note made with care by hand, a person would fix nothing.
 - Peaam's own part takes under 1 second, whatever the size of the note. Apple's save and downloads come on top, and a drawing takes up to a minute.
 ## Any content
 - Everything Apple Notes can hold is added, read, changed, moved and removed the same way, alone or mixed together.
 - What was written reads back the same, and writing it back changes nothing.
-- What Peaam can't handle stays untouched, or the reply names it.
 ## Any change
 - For 7 days, undo brings back the exact note, files and drawings included, and redo returns the change.
 - Changes made at the same time, by people, devices or AIs, all land. On the same line, the user's wins. Two limits: a rewrite of the whole note wins over another chat, and a line drawn while the AI edits that drawing is lost.

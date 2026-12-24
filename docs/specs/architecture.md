@@ -1,10 +1,8 @@
 # Architecture
-One Bun process, one SQLite file. Apple is the source of truth. Opening files can move to servers of its own.
+One Bun process, one SQLite file. Apple is the source of truth.
 ## Stack
 Bun, Hono, `bun:sqlite`, MCP SDK, remark, node-diff3, sharp, heic-convert, MuPDF.
 ## Parts
-Web and MCP call Core. Only Apple talks to Apple.
-
 | Part | Does |
 | --- | --- |
 | Web | Sign-in, consent, folder picker, settings. |
@@ -66,8 +64,8 @@ One path for every change. Create edits an empty note.
 - A fault in the service reaches the host as it happens: where, the error without quoted text or addresses, and the support code.
 - Dead Apple session: renew from the trust token. Only Apple's clear refusal sends the user to settings; an outage keeps the session.
 - Apple busy: resend up to three times, after the wait it names. Past 10 seconds the AI is told to try later.
-- Apple doesn't confirm a write: read the record again, then answer done, or not sure when that fails too.
-- Writes to one account go to Apple one request at a time, waiting ones together. When Apple refuses a joined request, each goes alone.
+- Apple doesn't confirm a write: read the record again, then answer done, or not sure when that fails too. A new note it didn't save goes once more.
+- Writes to one account go to Apple one request at a time, waiting ones together, up to 100 records. When Apple refuses a joined request, each goes alone.
 - The note changed meanwhile: refetch once, then refuse.
 - A file doesn't load or its server fails: the read names it, and the note still arrives. A failed server also reaches the host as a fault.
 - Round-trip check fails: the write stops and nothing changes.

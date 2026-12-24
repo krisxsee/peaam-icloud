@@ -10,7 +10,6 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - Disconnect revokes one app, sign out all. An app removed on its own side can revoke its access too.
 - After disconnect or sign out, the next call asks every app to sign in again: a 401, or the challenge in the tool's reply for OpenAI's shared client, which ignores the 401.
 ## Rules for every tool
-- Each tool states what it does and its defaults, once.
 - Inputs take the forms AIs send: one item or a list, a title or path as reference.
 - References: `note:<id>`, `folder:<id>`, a note title, a folder path or its end.
 - When a title fits several notes, the reply lists them to choose from. When a name fits nothing, the reply says create makes that folder.
@@ -22,7 +21,6 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 Per account:
 - 120 calls at once, refilling at 60 a minute, at most 1,000 an hour.
 - The same call failing the same way 5 times in a row pauses calls 5 minutes.
-- Writes change at most 80 notes at once, refilling at 10 a minute, at most 500 a day. Moving or renaming a folder counts as one, deleting it as every note inside.
 
 Per address, the connect page takes 30 requests a minute. A refusal says how long to wait.
 ## Tools
@@ -53,7 +51,6 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - Default folder: Notes when shared, else the first shared.
 - A missing folder is made inside a shared one. `folder` alone makes only the folder.
 - `notes` creates several, linkable by `[[Title]]`, even when an older note has the same title. When two of them share a title, the link goes to the first, and the reply names both.
-- A resent create makes one note.
 ### edit
 `{reference | references, markdown? | edits? | restore?}`
 - `markdown` is the whole note. It is refused until every part of the note was shown.
@@ -61,7 +58,6 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - Every reply gives the edit's time and the time that undoes it.
 - `restore` with a time returns the whole note to how it was then, files included. The reply lists the lines taken out and the lines back, up to 20 of each, cut to 100 characters.
 - Going back makes a version too, so the one left can come back.
-- A resent edit that already landed answers so and changes nothing.
 - The reply counts the lines changed and lists files attached with their ids, lines others changed and lines that differ from those sent.
 - After `markdown` it also lists the lines taken out, as `restore` does.
 ### move
@@ -76,7 +72,6 @@ Only when the host files reports.
 - Sends Peaam's team a bug, feedback or idea in the user's words, with the support code, the time and the account's last 20 calls: tool, time, result kind and note ids. Titles, note text, paths and emails stay out.
 - The AI offers it when calls keep failing or the user is unhappy, says in one line what goes in, and sends only after the user says yes.
 - At most 50 reports per account a day.
-- Service faults end by pointing the AI to it.
 ## Markdown
 A note is one markdown document, and each line break is a paragraph. Beyond standard markdown:
 
@@ -103,7 +98,6 @@ The guide in `src/mcp.ts` teaches the AI to draw. This is the contract:
 - An svg becomes a native drawing: one unit a point, 768 wide, growing down to fit. A wider svg shrinks to fit.
 - `ink`, `weight`, `stroke-width` and `sway` work on the svg or any element.
 - `mode="dark"` means colors as seen on dark.
-- Text becomes editable text boxes.
 - Shapes, gradients as their first color, patterns, clip paths, masks, markers and `<use>` copies draw. Filters, style blocks and images draw nothing, and the reply names them.
 - Over 100,000 points, a drawing lands coarser.
 - It reads as a file, with its picture, as code with `svg`. The AI's own shapes read as written until a device changes them, a person's strokes as paths.

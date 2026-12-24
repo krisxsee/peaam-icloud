@@ -1,5 +1,5 @@
 # Regression
-`bun run check` proves that every claim in [requirements.md](../requirements.md) still holds, on real Apple Notes, after each group of changes and after each deploy. It runs the same way locally and on production.
+`bun run check` proves that every claim in [requirements.md](../requirements.md) still holds, on real Apple Notes, after each group of changes and after each deploy.
 ## The note
 - As rich as a plan for a month in Japan: long, with every piece Format, Files and Draw name, mixed together and nested in each other.
 - New each run: other words, languages, order and sizes. The run prints a number that builds the same note again.
@@ -21,9 +21,7 @@ Everything a user or an AI can do, on every piece of the note:
 - **True:** what the reply says is what the note holds.
 ## A result to trust
 - Any broken rule turns the run red and names the step, the piece, the rule, and whose fault it is: Peaam's or Apple's.
-- The files it attaches are our own, so another site's outage changes nothing.
 - It works in one folder of its own. The last note stays there until the next run, to open in Notes on Mac, iPhone and iPad: it looks made by hand.
 - A check counts once it catches a planted bug.
-- The base is ready when 10 runs in a row are green, each under 2 minutes.
 ## Checked elsewhere
 How an AI understands a person, how a newcomer connects, and sign-in: [acceptance.md](acceptance.md).

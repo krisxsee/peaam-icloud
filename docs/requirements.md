@@ -12,7 +12,6 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 ## Speed
 - Read, edit, search, move and delete take under 1 second on a huge note, without Apple's save and downloads.
 - Pages open at once from what Peaam knows, while Apple is asked.
-- One call covers everything a request needs, in as few tokens as possible.
 - One person's page, file or drawing never slows down others.
 ## Connect
 - Anyone with an Apple ID signs in with 2FA. Advanced Data Protection can stay on.
@@ -28,7 +27,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - When the connection to Apple ends, the AI gets the settings link to pass on.
 ## Sharing
 - An AI reaches only shared folders. Everything else reads as not found.
-- Nothing an AI does opens a folder or note the user hasn't shared.
+- What the user hasn't shared stays private, even when an AI moves the folder around it.
 - One choice covers every connected AI. Notes starts ticked.
 - Ticking a folder ticks what is inside, and any of it can be unticked.
 - A folder ticked whole also shares folders added to it later.
@@ -42,7 +41,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 ## Write
 - Only what was asked changes. Writing a note back as read changes nothing.
 - A change lands whole or not at all, and once, even when resent.
-- Every reply says done, not done or not sure, and sending the same change again is safe.
+- Every reply says done, not done or not sure.
 - When a change removes something the user wrote, the reply names it.
 - When a note changed since the AI read it, both changes land.
 - When both changed the same line, the user's wins and the reply shows both.

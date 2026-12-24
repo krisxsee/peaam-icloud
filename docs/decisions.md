@@ -11,8 +11,7 @@ The choice, then why.
 - Deploys only from GitHub: anyone can check that the public code is what runs.
 - Files open on separate servers that start and stop with demand: opening files takes the most memory, and a malicious file can't reach accounts.
 - Sign-in pauses for 15 minutes after three wrong passwords, and for 24 hours after three more: a user has room for typos, and an attacker gets few guesses.
-- AI calls and changed notes are limited per account, never per address: an AI stuck in a loop can't flood Apple or rewrite thousands of notes, and AI apps share servers, so an address limit would lock out everyone behind them.
-- 80 notes at once, then 10 a minute: in a stress test, Apple throttled requests for 17 minutes after 186 changes, and this stays under that.
+- AI calls are limited per account, never per address: an AI stuck in a loop can't flood Apple, and AI apps share servers, so an address limit would lock out everyone behind them.
 - Each account has its own key, opened by what the user holds: a stolen disk opens nothing.
 - A new Apple password starts the account fresh: the old key can't be opened.
 - In development, signing in at localhost lets the test bridge in: tests need no consent. A server with its own `DATA_KEY` has no such way in.
@@ -42,7 +41,6 @@ The choice, then why.
 - Reading one section has its own input: weaker AIs miss it when it hides in another.
 - A whole rewrite needs every part of the note shown first and lists what it took out: from one part it would delete the rest, and the AI can't see what it dropped by accident.
 - SQLite's built-in search orders the results: our own ranking would hide the right notes.
-- Folders and notes share move and delete: one tool per action.
 - Tool names, descriptions and inputs freeze once accepted: new wording makes users approve again.
 - Edit and delete count as destructive: both can remove a whole note, so clients ask first.
 ## Drawing
