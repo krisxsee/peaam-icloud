@@ -231,14 +231,11 @@ export class AppleClient {
 
   private async ck(operation: string, body: unknown, retry = true): Promise<any> {
     const url = `${this.state.ckUrl}/database/1/com.apple.notes/production/private/${operation}?${this.params()}&ckjsBuildVersion=${web.ckjsBuild}&ckjsVersion=${web.ckjs}`;
-    // A timed out read is retried once. A write waits longer, since Apple saves large notes slowly, and is never resent:
+    // A read that timed out or lost its connection is retried once. A write waits longer, since Apple saves large notes slowly, and is never resent:
     // its change tag makes the caller's retry safe.
     const writing = operation === "records/modify";
-    const send = () => this.post(url, body, writing ? 30_000 : undefined).catch((e) => { throw writing ? new Unsure() : e; });
-    let { res, data } = await send().catch(async (e) => {
-      if (writing || !(e instanceof Error) || !/Timeout|Abort/.test(e.name)) throw e;
-      return send();
-    });
+    const send = () => writing ? this.post(url, body, 30_000).catch(() => { throw new Unsure(); }) : this.post(url, body).catch(() => this.post(url, body));
+    let { res, data } = await send();
     // Apple answers "try again", with a wait in seconds, when a device saves the same records or many calls run at once.
     for (let attempt = 0; attempt < 3 && busy(res, data, body); attempt++) {
       const wait = data?.retryAfter * 1000 || 500 * 2 ** attempt;
