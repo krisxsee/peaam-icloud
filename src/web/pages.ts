@@ -337,7 +337,7 @@ type PickerInput = { index: AccountIndex; tree: FolderNode[]; grants: Grant[]; r
 
 const CHOOSE = "Choose what AI can see.";
 const pickerHtml = (p: PickerInput) => `<div class="tree">${treeHtml(p.tree, checkedFrom(p))}</div>
-${p.building ? `<div class="wait" id="folders-wait">${`<div class="ghost" aria-hidden="true">${FOLDER_CHECK}<i></i><i></i></div>`.repeat(2)}<p>Finding your folders. About a minute the first time.</p></div>` : ""}`;
+${p.building ? `<div class="wait" id="folders-wait">${`<div class="ghost" aria-hidden="true">${FOLDER_CHECK}<i></i><i></i></div>`.repeat(2)}<p>Finding your folders. It might take a few minutes the first time.</p></div>` : ""}`;
 
 export const foldersPage = (p: PickerInput) => page("Pick folders", [{
   title: "Pick folders", note: CHOOSE,

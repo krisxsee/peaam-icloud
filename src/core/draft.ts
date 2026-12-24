@@ -33,7 +33,7 @@ export type DraftContext = {
   link: (raw: string) => Promise<LinkTarget | null>;
   /** [[Title]] links that matched no shared note and stay text. */
   unlinked: Set<string>;
-  /** Whether the account's tag list is known, so #word can become a real tag: true within a minute of sign-in. */
+  /** Whether the account's tag list is known, so #word can become a real tag: true a few minutes after sign-in. */
   tagsReady: boolean;
 };
 

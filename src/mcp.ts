@@ -386,7 +386,7 @@ function buildServer(account: string | null): McpServer {
           const err = index.progress?.error;
           lines.push(err
             ? `Index build paused: ${index.blocked ? reasonText(index.blocked) : err} Results below are partial.`
-            : `Still finding the user's folders in Apple (${index.progress?.pages ?? 0} pages so far). Results are partial; search again in a minute for the rest.`);
+            : `Still finding the user's folders in Apple (${index.progress?.pages ?? 0} pages so far). Results are partial; search again in a few minutes for the rest.`);
         }
         if (loading) lines.push("Some notes in the shared folders are still being fetched; results are partial. Search again in a moment.");
         lines.push(`${notes.length} note(s)${query ? ` matching "${query}"` : ""}${start ? `, from ${start + 1}` : ""}${page.length ? ". Excerpts only; read a note for the rest:" : "."}`);

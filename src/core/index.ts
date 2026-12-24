@@ -489,7 +489,7 @@ export async function refreshIndex(client: AppleClient, text = false): Promise<A
   return index;
 }
 
-export const STILL_READING = "Still reading the user's folders from Apple after sign-in, about a minute. Try again shortly.";
+export const STILL_READING = "Still reading the user's folders from Apple after sign-in, which might take a few minutes. Try again shortly.";
 /** The index with every change Apple has, however long it takes, for a write that must see every note, like a folder delete. */
 export async function syncIndex(client: AppleClient): Promise<AccountIndex> {
   const index = loadIndex(client.accountId);

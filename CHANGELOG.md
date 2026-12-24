@@ -8,6 +8,7 @@
 - AI sees every line you changed on your devices since its last edit, and fixes mixed-up text in the same note.
 - Before sending a report, AI says exactly what goes in it.
 - AI changes as many notes as Apple allows.
+- While Peaam first loads your notes, it says this might take a few minutes.
 ### Fixed
 - Quick Notes you didn't share stay closed to AI while Peaam first loads your notes.
 - AI sees and writes indents on plain lines, not only in lists.
