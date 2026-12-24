@@ -25,10 +25,11 @@ async function upstream<T>(use: (client: Client) => Promise<T>): Promise<T> {
 const instructions = await Promise.race([upstream((c) => c.getInstructions()).catch(() => undefined), Bun.sleep(10_000).then(() => undefined)]);
 const server = new Server({ name: "peaam-local", version }, { capabilities: { tools: {} }, instructions });
 server.setRequestHandler(ListToolsRequestSchema, () => upstream((c) => c.listTools()));
-// Every call lands in data/dev-mcp.log.jsonl: what the agent sent, what came back, how long it took.
+// Every call lands in data/dev-mcp.log.jsonl: what the agent sent, what came back, how long it took, on which commit; -dirty marks uncommitted changes.
+const commit = () => Bun.spawnSync(["git", "describe", "--always", "--dirty", "--exclude=*"], { cwd: import.meta.dir }).stdout.toString().trim();
 server.setRequestHandler(CallToolRequestSchema, async (req) => {
   const t0 = performance.now();
-  const log = (isError: boolean, text: string) => appendFileSync(`${import.meta.dir}/../data/dev-mcp.log.jsonl`, JSON.stringify({ at: new Date().toISOString(), tool: req.params.name, args: req.params.arguments, ms: Math.round(performance.now() - t0), isError, text }) + "\n");
+  const log = (isError: boolean, text: string) => appendFileSync(`${import.meta.dir}/../data/dev-mcp.log.jsonl`, JSON.stringify({ at: new Date().toISOString(), tool: req.params.name, args: req.params.arguments, ms: Math.round(performance.now() - t0), commit: commit(), isError, text }) + "\n");
   // A call that never reached the service is logged too, so counts hold every failure.
   const result = await upstream((c) => c.callTool(req.params)).catch((e) => { log(true, `transport: ${e instanceof Error ? e.message : e}`); throw e; });
   log(!!result.isError, ((result.content ?? []) as { text?: string }[]).map((c) => c.text ?? "").join(""));

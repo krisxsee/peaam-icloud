@@ -6,6 +6,7 @@ export const BASE_URL = (process.env.BASE_URL ?? `http://localhost:${PORT}`).rep
 export const MCP_URL = `${BASE_URL}/mcp`;
 // The deployed commit's page, set by the GitHub deploy; empty on a local run.
 export const COMMIT_URL = process.env.COMMIT_URL ?? "";
+export const COMMIT = COMMIT_URL.split("/").pop()!.slice(0, 7);
 // The signed-in web page's cookie, shared by sign-in, consent and settings.
 export const WEB_COOKIE = "web_session";
 // A browser stays signed in 30 days from its last visit.

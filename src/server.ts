@@ -3,7 +3,8 @@ import { serveStatic } from "hono/bun";
 import { compress } from "hono/compress";
 import { etag } from "hono/etag";
 import { authRoutes, clientIp } from "./apple/auth";
-import { BASE_URL, PORT } from "./config";
+import { version } from "../package.json";
+import { BASE_URL, COMMIT, PORT } from "./config";
 import { handleMcp, take } from "./mcp";
 import { bearerAccountId, endsInReply, oauthRoutes, resourceMetadata, serverMetadata, unauthorized } from "./oauth";
 import { accounts, calls, kept, oauth, signinFails } from "./store";
@@ -80,6 +81,9 @@ setInterval(() => { oauth.sweep(); kept.sweep(); signinFails.sweep(); calls.swee
 void refreshWebVersion();
 // An error no request was waiting for reaches the host and stops nobody else's work.
 for (const event of ["unhandledRejection", "uncaughtException"]) process.on(event, (e) => { console.error("[crash]", e); alert("crash", e); });
+
+// Names the running code, so the lines below it tell which commit they come from.
+console.info(`[start] v${version} ${COMMIT}`.trimEnd());
 
 // Calls carry markdown, never file bytes: 4 MB holds the largest.
 export default { port: PORT, fetch: app.fetch, idleTimeout: 255, maxRequestBodySize: 4 * 1024 * 1024 };

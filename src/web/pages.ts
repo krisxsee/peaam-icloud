@@ -1,4 +1,4 @@
-import { COMMIT_URL, MCP_URL } from "../config";
+import { COMMIT, COMMIT_URL, MCP_URL } from "../config";
 import { version } from "../../package.json";
 import { TRASH_FOLDER_RECORD_NAME } from "../apple/codec/encodeNoteRecord";
 import { allowedFromGrants, DEFAULT_FOLDER, type AccountIndex } from "../core/index";
@@ -202,7 +202,7 @@ ${s.note ? `<div class="note">${s.note}</div>` : ""}
 const script = (name: string) => `<script defer blocking="render" src="/static/${name}?v=${Bun.file(new URL(`./static/${name}`, import.meta.url)).lastModified}"></script>`;
 
 // Every app page names the running version and links its commit, so anyone can read the code that serves them.
-const TAG = `v${version}${COMMIT_URL ? ` · <a href="${esc(COMMIT_URL)}">${esc(COMMIT_URL.split("/").pop()!.slice(0, 7))}</a>` : ""}`;
+const TAG = `v${version}${COMMIT_URL ? ` · <a href="${esc(COMMIT_URL)}">${esc(COMMIT)}</a>` : ""}`;
 
 const appFoot = (line = "Not affiliated with Apple") => `${line}<br>${TAG}`;
 
