@@ -23,6 +23,8 @@ const CSS = `
 :root { --bright-blue: linear-gradient(color-mix(in srgb, var(--color-blue-500) 95%, var(--color-white-100)) 0 0); --soft-white: linear-gradient(#fff, #fff); }
 @media (dynamic-range: high) { @supports (dynamic-range-limit: no-limit) { :root { --bright-blue: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABEAIAAADA54+dAAAABGNJQ1AJEAABTSMj/gAAAAhjTExJADRKuAA0Srgw6psuAAAAD0lEQVR42mPIkCu4MJsZAAh2AmUvDkdfAAAAAElFTkSuQmCC); --soft-white: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABEAIAAADA54+dAAAABGNJQ1AJEAABTSMj/gAAAAhjTExJACmoEAApqBCNg4JpAAAADElEQVR42mOYswgEAQ0JA7uJ1dB/AAAAAElFTkSuQmCC); } } }
 html { scrollbar-gutter: stable both-edges; }
+/* Pulling down would reload the page and lose the ticked folders or the code step. */
+html:has(.tree, #code:not([hidden])) { overscroll-behavior-y: none; }
 * { box-sizing: border-box; margin: 0; padding: 0; min-width: 0; }
 body { position: relative; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; gap: var(--space-48); padding: var(--space-24) var(--space-16); }
 a { color: var(--color-blue-500); text-decoration: none; }
@@ -76,6 +78,7 @@ footer a { color: inherit; }
 [data-text] > span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: font-weight .1s ease-out; }
 @media (hover: hover) { .link:hover [data-text] > span { font-weight: 800; } }
 .button:active, .link:active { scale: .96; transition-duration: .05s; }
+summary, .item label, .fold { transition: opacity .2s; } :is(summary, .item label, .fold):active { opacity: .6; transition-duration: 0s; }
 /* A long press leaves a button in place: no page preview, no text selection, no dragging away. */
 .button, .link, .item label { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-user-drag: none; }
 .button:disabled { cursor: default; scale: none; }
@@ -83,6 +86,8 @@ footer a { color: inherit; }
 .button:disabled:not(.working), form:has(input:invalid:not(:autofill)) .primary { opacity: .3; }
 form:has(input:invalid:not(:autofill)) .primary { pointer-events: none; }
 .working::before { content: ""; width: 16px; height: 16px; border: 2px solid; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+/* Without words for its work, a button shows the spinner in place of its text, so it keeps its size. */
+.working:not([data-busy]) { -webkit-text-fill-color: transparent; } .working:not([data-busy])::before { position: absolute; inset: 0; margin: auto; }
 @keyframes spin { to { rotate: 1turn; } }
 .actions { display: grid; gap: var(--space-12); }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-12); }
@@ -121,6 +126,8 @@ form:not(.failed) .digits:focus-within :is(i:first-child:empty, i:not(:empty) + 
 main:has([value=claude]:checked) [data-ai=claude], main:has([value=chatgpt]:checked) [data-ai=chatgpt], main:has([value=other]:checked) [data-ai=other] { --open: 1fr; order: -1; overflow: visible; visibility: visible; }
 .apps { display: flex; gap: var(--space-8); } .apps .button.small { flex: 1; padding-inline: 0; }
 .or { margin-block: var(--space-8); font: var(--text-caption); color: var(--color-blue-900); text-align: center; }
+/* These links open computer apps, so phones and tablets leave them out. */
+@media (pointer: coarse) { .or, .apps { display: none; } }
 .plans, .panel { display: grid; }
 .panels { display: grid; clip-path: inset(-4px -24px -24px round 0 0 var(--radius-48) var(--radius-48)); }
 .panel { grid-template-rows: var(--open, 0fr); overflow: hidden; transition: grid-template-rows .3s cubic-bezier(.25,.4,.25,1); } .panel > * { min-height: 0; }
@@ -213,6 +220,7 @@ export function page(title: string, screens: Screen[], opts: { data?: Record<str
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f0f8fe">
 <title>${esc(title)} · Peaam</title>
 <style>${CSS}</style>
 ${script("srp.js")}${script("app.js")}${script("logo.js")}${opts.head ?? ""}
@@ -296,8 +304,8 @@ export const webAccessPage = (next: string | null) => page("Web access", [webScr
 export function signInPage(next: string, prefillEmail?: string): string {
   return page("Sign in", [
     { id: "signin", title: "Sign in to iCloud", note: `<details><summary>How your sign-in stays private${icon("chev", 20)}</summary><p>We don't see your password. Your browser sends Apple a proof that you know it. This is called a zero-knowledge proof. Your email is stored encrypted.</p></details>`, content: `<form class="stack" data-submit="startSignIn" novalidate>
-<label class="field">Apple ID<input id="email" type="email" autocomplete="username" placeholder="you@icloud.com" value="${esc(prefillEmail ?? "")}" required></label>
-<label class="field">Password<input id="password" type="password" autocomplete="current-password" placeholder="Your Apple password" required></label>
+<label class="field">Apple ID<input id="email" type="email" autocomplete="username" enterkeyhint="next" placeholder="you@icloud.com" value="${esc(prefillEmail ?? "")}" required></label>
+<label class="field">Password<input id="password" type="password" autocomplete="current-password" enterkeyhint="go" placeholder="Your Apple password" required></label>
 ${errorLine}
 <button type="submit" class="button primary" data-busy="Signing in">Sign in</button>
 </form>` },

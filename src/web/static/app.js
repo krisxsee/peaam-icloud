@@ -58,10 +58,11 @@ async function refresh() {
 
 // A button at work spins, says so and takes no second press.
 function working(btn, on) {
-  btn.dataset.label ??= btn.textContent;
   btn.disabled = on;
   btn.classList.toggle("working", on);
-  btn.textContent = on ? btn.dataset.busy || btn.dataset.label : btn.dataset.label;
+  if (!btn.dataset.busy) return;
+  btn.dataset.label ??= btn.textContent;
+  btn.textContent = on ? btn.dataset.busy : btn.dataset.label;
 }
 
 function fail(form, message) {
@@ -82,7 +83,9 @@ async function post(path, body) {
 
 async function startSignIn(form) {
   const btn = form.querySelector("[type=submit]");
-  if (btn.disabled || !form.checkValidity()) return;
+  if (btn.disabled) return;
+  // Next on the keyboard leads to the field still missing.
+  if (!form.checkValidity()) return form.querySelector(":invalid").focus();
   const email = $("email").value.trim();
   const password = $("password").value;
   working(btn, true);
@@ -259,6 +262,18 @@ for (const type of ["click", "submit", "input", "change"]) {
     ACTIONS[el.dataset[type]](el);
   });
 }
+
+// A form the browser sends itself spins too. Safari stops drawing once a form is on its way, so the spinner shows first.
+// It stops when another app opens, since the page then stays.
+document.addEventListener("submit", (e) => {
+  const { target: form, submitter: btn } = e;
+  if (form.dataset.submit || btn.matches(".working")) return;
+  e.preventDefault();
+  working(btn, true);
+  // A turned off button leaves its own answer out, so it is on while the form goes.
+  requestAnimationFrame(() => requestAnimationFrame(() => { btn.disabled = false; form.requestSubmit(btn); btn.disabled = true; }));
+  for (const [on, left] of [[document, "visibilitychange"], [window, "blur"]]) on.addEventListener(left, () => working(btn, false), { once: true });
+});
 
 // The pink rings leave once the user corrects the field; the message stays until the next try.
 document.addEventListener("input", (e) => e.target.form?.classList.remove("failed"));

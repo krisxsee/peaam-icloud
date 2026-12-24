@@ -1,4 +1,7 @@
 # Changelog
+## Unreleased
+### Fixed
+- Bug fixes and improvements.
 ## 0.9.4 - 2026-12-24
 ### Changed
 - AI rereads a note before answering, so it sees your latest changes.
