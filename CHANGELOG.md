@@ -8,6 +8,7 @@
 - AI sees every line you changed on your devices since its last edit, and fixes mixed-up text in the same note.
 - Before sending a report, AI says exactly what goes in it.
 - AI changes as many notes as Apple allows.
+- Drawings come in pencil, mostly monochrome with one neon accent, until you ask for another look.
 - While Peaam first loads your notes, it says this might take a few minutes.
 ### Fixed
 - Search shows what you just changed or deleted in Apple Notes, and AI says so when Apple hasn't sent it yet.
@@ -15,6 +16,7 @@
 - AI sees and writes indents on plain lines, not only in lists.
 - AI nests folders up to five levels, as Notes shows them, so none land side by side.
 - AI reads a note's drawings, pictures, scans and PDFs together with its text, and long PDFs to the last page.
+- A long note with a long PDF no longer overfills one reply: AI gets the PDF's first page and reads on from there.
 - AI reads Word, Excel, PowerPoint and EPUB files.
 - AI tells drawings in one note apart.
 - A slow file no longer keeps AI from reading the note.
@@ -38,6 +40,10 @@
 - AI reads the section you name, and hears when no heading fits.
 - Notes made together link to each other at once, and keep those links when the request is sent twice.
 - A note with a very long paragraph opens and saves in seconds.
+- One wrong line no longer stops the other changes AI makes to a note, and AI says which one is left.
+- AI no longer takes a preview card's new title for your edit.
+- Drawings keep the height AI gave them, and lines with an ink and no color show in black.
+- Notes with many links and pictures save faster.
 - An edit that finds no matching text says so.
 - A note the AI deleted comes back even if Peaam restarted meanwhile.
 - A change by title finds a note just renamed on a device.

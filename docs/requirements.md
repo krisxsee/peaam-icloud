@@ -75,7 +75,7 @@ What Peaam can't handle stays untouched, or the reply names it. Read and write w
 - The AI draws when the user asks or the context requires it.
 - Drawings are native: the user edits them with Apple Pencil, and the AI adds to the user's sketches and keeps their strokes.
 - A line drawn on a device while the AI edits that drawing is lost.
-- Any [look](draw/looks.md) the user names wins. With none, it is monochrome pencil line art.
+- Any [look](draw/looks.md) the user names wins. With none, it is pencil line art, mostly monochrome with one neon accent in any hue.
 - Inks: pencil, pen, fountain, marker, monoline, crayon, watercolor, each thin, medium or thick.
 - Drawings read in light and dark mode, whole at the edges, and front shapes hide what they cover.
 - Labels are readable and editable.

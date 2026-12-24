@@ -1,3 +1,4 @@
+import type { LookupAddress } from "node:dns";
 import { Resolver } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
@@ -45,22 +46,21 @@ function publicUrl(raw: string): URL {
 /** Fetches a small public document at the address its host was checked at, so a fetch can't reach the internal network. */
 export const fetchPublic = async (raw: string, limit: number): Promise<Uint8Array> => (await answer(raw)).read(limit);
 
-// A name server that stays silent gives up in about 5 seconds.
-const names = new Resolver({ timeout: 2000, tries: 2 });
-async function destination(url: URL): Promise<{ address: string; family: 4 | 6 }> {
+// A name server drops questions when many come at once, so each is asked again soon.
+const names = new Resolver({ timeout: 500, tries: 4 });
+async function destination(url: URL): Promise<LookupAddress[]> {
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const literal = isIP(host);
   if (literal) {
     if (!publicAddress(host)) throw new EditRefused("Private network addresses cannot be fetched.");
-    return { address: host, family: literal as 4 | 6 };
+    return [{ address: host, family: literal }];
   }
   // Asks the name servers directly: the system's lookup runs one at a time, so a page of links timed out.
-  const [v4, v6] = await Promise.all([names.resolve4(host).catch(() => []), names.resolve6(host).catch(() => [])]);
-  const addresses = v4.length ? v4 : v6;
-  const address = addresses[0];
-  if (!address) throw new EditRefused("That address's host could not be found.");
+  // An IPv6 address only serves a host without IPv4: many networks can't reach one.
+  const addresses = await names.resolve4(host).catch((e) => (e.code === "ETIMEOUT" ? [] : names.resolve6(host).catch(() => [])));
+  if (!addresses.length) throw new EditRefused("That address's host could not be found.");
   if (!addresses.every(publicAddress)) throw new EditRefused("Private network addresses cannot be fetched.");
-  return { address, family: isIP(address) as 4 | 6 };
+  return addresses.map((address) => ({ address, family: isIP(address) }));
 }
 
 // A site that answered with an error: the address exists unless it said not found or gone.
@@ -70,7 +70,7 @@ class Answered extends EditRefused {
 /** What a site answered, with its body still on the way: `read` takes it whole or, for a page, up to the limit. */
 type Answer = { status: number; location?: string; contentType: string; sentName: string; read: (limit: number, cut?: boolean) => Promise<Uint8Array>; drop: () => void };
 
-function requestOnce(url: URL, pinned: { address: string; family: 4 | 6 }): Promise<Answer> {
+function requestOnce(url: URL, pinned: LookupAddress[]): Promise<Answer> {
   return new Promise((resolve, reject) => {
     const ending = new AbortController(), end = () => ending.abort();
     let timer = setTimeout(end, ANSWER_MS);
@@ -78,9 +78,8 @@ function requestOnce(url: URL, pinned: { address: string; family: 4 | 6 }): Prom
     const req = request(url, {
       agent: false,
       signal: ending.signal,
-      lookup: (_host, options, callback) => options.all
-        ? callback(null, [{ address: pinned.address, family: pinned.family }])
-        : callback(null, pinned.address, pinned.family),
+      // One server that refuses hands over to the host's next.
+      lookup: (_host, options, callback) => (options.all ? callback(null, pinned) : callback(null, pinned[0]!.address, pinned[0]!.family)),
       headers: {
         Accept: "*/*",
         "Accept-Encoding": "identity",
@@ -135,7 +134,7 @@ async function answer(raw: string): Promise<Answer & { url: URL }> {
     if (visited.has(url.href)) throw new EditRefused("That address redirects in a loop.");
     visited.add(url.href);
     const at = await destination(url);
-    const result = await requestOnce(url, at).catch(() => { throw unloaded(); });
+    const result = await requestOnce(url, at).catch((e) => { console.warn(`[web] no answer: ${e.code ?? e.message}`); throw unloaded(); });
     if (result.status !== 200) result.drop();
     if (result.status >= 300 && result.status < 400 && result.location) {
       try { url = publicUrl(new URL(result.location, url).href); }

@@ -18,14 +18,14 @@ import { decodeViewSize, encodeViewSize, userSpecificRecordName, type ViewSize }
 import { defaultSizeOf, HASHTAG_UTI, kindOf, LINK_UTI, MATH_RESULT_UTI, mimeOf, PAPER_UTI, sizesOf, TABLE_UTI, URL_PREVIEW_UTI, utiOfName } from "../apple/codec/uti";
 import { RETRY_MS } from "../config";
 import { grants, kept, noteIndex, replicaId } from "../store";
-import { applyEdits, CARD_LINES, cardDisplay, drawingLine, EditRefused, Fault, fileDisplay, formatEmbedMarker, fromMarkdown, LIST_ITEM, Missing, normalize, ROW, SEPARATOR, svgId, toMarkdown, withDrawings, withSize, withSvgs, type Edit } from "./edit";
+import { applyEdits, CARD_LINES, cardDisplay, drawingLine, EditRefused, Fault, fileDisplay, formatEmbedMarker, fromMarkdown, LIST_ITEM, normalize, ROW, SEPARATOR, svgId, toMarkdown, withDrawings, withSize, withSvgs, type Edit, type Unfit } from "./edit";
 import { asLink, draft, linkPin, linkTitle, type Draft, type DraftContext, type Use } from "./draft";
 import { INVISIBLE_RE, layoutNote, merge, tableRuns, type Kept, type Layout } from "./layout";
 import { DEFAULT_FOLDER, QUICK_NOTES, STILL_READING, UNPLACED, descendants, fixedFolder, isTrash, titleKey, titleOf, placement, stamp, embedText, folderPath, noteById, refreshIndex, rememberFolder, sharedTitle, rememberMaps, rememberNote, rememberPlacement, rememberTag, replicaMaps, syncIndex, type AccountIndex, type Embed, type NoteMeta, type ReplicaMaps, type Seen } from "./index";
 import { allowedFolders, defaultFolder } from "./scope";
 import { findFolder } from "./search";
 import type { DrawJob, DrawReply, KeptDrawing } from "./drawing";
-import { inWorker, Late } from "./worker";
+import { gate, inWorker, Late } from "./worker";
 import { type Block, download, type FileJob, notLoaded, openFile } from "./files";
 import { alert } from "../alert";
 import { drawingPng } from "./preview";
@@ -39,7 +39,7 @@ export class Conflict extends Error {}
 /** A change that landed in part: the message says what did, the cause why the rest did not. */
 export class Partly extends Error { constructor(done: string, cause: unknown) { super(done, { cause }); } }
 
-const PARALLEL_FETCHES = 6;
+const PARALLEL_FETCHES = 12;
 const DAY = 24 * 60 * 60 * 1000;
 
 type AttachmentInfo = { id: string; name: string; type: string };
@@ -383,7 +383,8 @@ export function noteShown(accountId: string, note: ReadNote, start: number, end:
 const plainLinks = (markdown: string) => markdown.replace(/\|note:[^\]|\s]+\]\]/g, "]]");
 // Versions kept by 0.9.3 and before lack joiners and narrow spaces, so texts are compared without them.
 const unjoined = (text: string) => text.replace(/[\u200c\u200d\u2000-\u200a\u202f]/g, "");
-const plain = (markdown: string) => unjoined(plainLinks(markdown));
+// Devices retitle a card from its page, so cards are compared by address and size.
+const plain = (markdown: string) => unjoined(plainLinks(markdown)).replace(CARD_LINES, (line, _title, url: string, size = "") => (url.startsWith("http") ? `![](${url}${size})` : line));
 // What devices changed since this service's last write. A device types on an old copy until it syncs, which takes minutes
 // with Notes in the background, and Apple then joins both texts into one line.
 function changedSince(accountId: string, noteId: string, markdown: string): string {
@@ -667,19 +668,16 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
   // Every address is fetched, even one the note already links, so a dead one stays a plain link and the reply says so.
   // One used twice downloads once.
   const addresses = [...Map.groupBy(uses.filter((u): u is Use & { kind: "address" } => u.kind === "address"), (u) => `${u.url}\n${u.alt.trim()}\n${u.photo}`).values()];
-  const probes = (async () => {
-    for (let i = 0; i < addresses.length; i += PARALLEL_FETCHES) {
-      await Promise.all(addresses.slice(i, i + PARALLEL_FETCHES).map(async (same) => {
-        // Each file goes to Apple as soon as it is here, once for each place it takes.
-        const got = await fetchAddress<Upload[]>(same[0]!.url, same[0]!.alt.trim() || undefined, !!same[0]!.photo, (file) => Promise.all(same.map(() => uploadFile(client, file)))).catch((e): Fetched<Upload[]> => {
-          // One too slow stays a link, so the rest of the note lands.
-          if (!(e instanceof Error && e.name === "TimeoutError")) throw e;
-          return { kind: "page", title: "", unreachable: "Apple took too long to save this file; a smaller one attaches" };
-        });
-        same.forEach((u, n) => fetched.set(u, got.kind === "file" ? { ...got, saved: got.saved[n]! } : got));
-      }));
-    }
-  })();
+  const loading = gate(PARALLEL_FETCHES);
+  const probes = Promise.all(addresses.map((same) => loading(async () => {
+    // Each file goes to Apple as soon as it is here, once for each place it takes.
+    const got = await fetchAddress<Upload[]>(same[0]!.url, same[0]!.alt.trim() || undefined, !!same[0]!.photo, (file) => Promise.all(same.map(() => uploadFile(client, file)))).catch((e): Fetched<Upload[]> => {
+      // One too slow stays a link, so the rest of the note lands.
+      if (!(e instanceof Error && e.name === "TimeoutError")) throw e;
+      return { kind: "page", title: "", unreachable: "Apple took too long to save this file; a smaller one attaches" };
+    });
+    same.forEach((u, n) => fetched.set(u, got.kind === "file" ? { ...got, saved: got.saved[n]! } : got));
+  })));
   probes.catch(() => {}); // awaited below; this only keeps an early failure from counting as unhandled
   const foreign = await lookupMap(client, [...foreignIds]);
   const sources = new Map<string, Promise<Awaited<ReturnType<typeof attachmentSource>>>>();
@@ -1209,7 +1207,7 @@ function keptNote(kept: Kept[]): string {
 // ---- edit -------------------------------------------------------------------
 
 // What a request to edit was about to do, kept before it goes out: the same request sent again finds it already in.
-type Intent = { was: string; is: string };
+type Intent = { was: string; is: string; unmade?: string };
 const REWRITE = "whole:";
 const askOf = (sent: Edit[] | string) => (typeof sent === "string" ? REWRITE : "") + Bun.hash(JSON.stringify(sent));
 const asksOf = (input: EditInput) => { const sent = input.edits ?? input.markdown; return input.asks ?? (sent === undefined ? [] : [askOf(sent)]); };
@@ -1277,10 +1275,11 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   const unchanged = async (summary: string): Promise<WriteResult> => { if (!fresh) return again(); handOut(accountId, noteId, d.markdown); return { id: noteId, changed: false, summary, title: d.classified.titleLine }; };
   if (d.readOnly || !d.layout) throw new EditRefused(`This note is read-only here: ${d.readOnly ?? "its content has no markdown form"}. Edit it in Apple Notes.`);
   if (fresh && sent.after === d.markdown) return sent.finish!(d.classified.titleLine);
-  if (asks.some((ask) => landed(kept.get<Intent>(accountId, askKey(noteId, ask)), toMarkdown(d.markdown)))) {
+  const done = asks.map((ask) => kept.get<Intent>(accountId, askKey(noteId, ask))).find((i) => landed(i, plain(toMarkdown(d.markdown))));
+  if (done) {
     // Joined requests then go out one by one.
     if (asks.length > 1) throw new EditRefused("One of these changes is already in.");
-    return unchanged("Already in: this change landed when it was first sent.");
+    return unchanged(`Already in: this change landed when it was first sent.${done.unmade ?? ""}`);
   }
 
   const back = input.restore ? versionBy(accountId, noteId, input.restore) : null;
@@ -1288,6 +1287,8 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
 
   let base = d.markdown;
   let ai = d.markdown;
+  // Edits of this call that did not fit; the rest land.
+  let unmade = "";
   if (back) {
     // A version kept by 0.9.3 and before holds only the markdown.
     const stands = new Map(toMarkdown(d.markdown).split("\n").map((l) => [unjoined(l), l]));
@@ -1302,18 +1303,31 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
     ai = [(/^#{1,3}\s+/.exec(first)?.[0] ?? "") + input.title.trim(), ...rest].join("\n");
   } else {
     // Edits apply to the note now. Old text that has changed is looked up in the newest copy that has it, so the merge keeps the note's line and says so.
-    let missing: unknown;
+    // When no copy has it all, the edits that fit the note now land.
+    let stands: { text: string; unfit: Unfit[] } | undefined;
     const named = bySource(accountId, noteId, toMarkdown(d.markdown));
     const source = (text: string) => withSvgs(named(text.replace(/\r\n?/g, "\n")), d.markdown);
     const edits = (input.edits ?? []).map((e) => ({ ...e, ...(e.old ? { old: source(e.old) } : {}), new: source(e.new) }));
     for (const candidate of new Set([d.markdown, ...copied])) {
-      try { ai = fromMarkdown(applyEdits(withSvgs(candidate, candidate), edits), candidate); base = candidate; missing = undefined; break; }
-      catch (e) { if (!(e instanceof Missing)) throw e; missing ??= e; }
+      const tried = applyEdits(withSvgs(candidate, candidate), edits);
+      if (tried.unfit.length) { stands ??= tried; continue; }
+      stands = tried;
+      base = candidate;
+      break;
     }
+    const { text, unfit } = stands!;
     // Old text found nowhere may be a piece of a drawing's svg.
-    if (missing && !drawn && d.attachments.some((a) => kindOf(a.type) === "drawing")) return edit(client, index, input, sent, allowed, fresh, true);
-    if (missing && !fresh) return again();
-    if (missing) throw missing;
+    if (unfit.length && !drawn && d.attachments.some((a) => kindOf(a.type) === "drawing")) return edit(client, index, input, sent, allowed, fresh, true);
+    if (unfit.length && !fresh) return again();
+    if (unfit.length) {
+      const whys = unfit.map((u) => u.why.message).join("\n");
+      // Text moves by two edits, and half a move would lose or double it. Requests joined in one write go out one by one.
+      const from = withSvgs(base, base), lost = solid(linesLost(from, text)), added = solid(linesLost(text, from));
+      const torn = unfit.some(({ edit: e }) => lost.some((l) => e.new.includes(l)) || added.some((l) => e.old!.includes(l)));
+      if (unfit.length === edits.length || torn || asks.length > 1) throw new EditRefused(whys);
+      unmade = `\n${unfit.length} of ${edits.length} edits not made. Send only ${unfit.length > 1 ? "those" : "that one"} again:\n${whys}`;
+    }
+    ai = fromMarkdown(text, base);
   }
   ai = titleFirst(base, ai);
 
@@ -1331,8 +1345,8 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   const merged = merge(base.split("\n"), now.map((l) => l.text), ai.split("\n"), tableRuns(now));
   // An edit applies to the note now, so what the user changed since the AI last saw it whole is told here.
   const known = whole !== null && base === d.markdown ? plain(alike(whole)) : null, read = plain(base);
-  const clashes = keptNote(merged.kept), others = meanwhile(known === null ? merged.user : [{ removed: solid(linesLost(known, read)), added: solid(linesLost(read, known)) }]) + clashes;
-  const settled = () => unchanged(`${clashes ? "" : "No change: the note already reads that way."}${others}`.trim());
+  const clashes = keptNote(merged.kept), others = meanwhile(known === null ? merged.user : [{ removed: solid(linesLost(known, read)), added: solid(linesLost(read, known)) }]) + clashes + unmade;
+  const settled = () => unchanged(`${clashes || unmade ? "" : "No change: the note already reads that way."}${others}`.trim());
   if (merged.markdown === d.layout.markdown) return settled();
 
   // The whole note is drafted: every unchanged paragraph goes back as Apple stored it.
@@ -1354,7 +1368,7 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
       if (!styled.ok) throw new Fault(`Formatting change: ${styled.reason}`);
       return styled.changed;
     },
-    before: () => { for (const ask of asks) kept.put(accountId, askKey(noteId, ask), { was, is: will } satisfies Intent, RETRY_MS); },
+    before: () => { for (const ask of asks) kept.put(accountId, askKey(noteId, ask), { was: plain(was), is: plain(will), unmade } satisfies Intent, RETRY_MS); },
     // An edit leaves the agent knowing the note as well as before.
     after: () => { if (whole !== null) kept.put(accountId, wholeKey(noteId), plan.after, DAY); },
   });

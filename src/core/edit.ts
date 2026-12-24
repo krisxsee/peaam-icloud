@@ -14,8 +14,6 @@ export type Edit = z.infer<typeof EditSchema>;
 export const EditsSchema = z.preprocess((v) => (Array.isArray(v) ? v : v && typeof v === "object" ? [v] : v), z.array(EditSchema));
 
 export class EditRefused extends Error {}
-/** An old text the note does not hold. */
-export class Missing extends EditRefused {}
 /** A safety check failed on a write the agent sent correctly: a service fault, nothing changed. */
 export class Fault extends Error {}
 
@@ -133,6 +131,9 @@ function normalized(s: string): { text: string; map: number[] } {
     LINK_ID.lastIndex = i;
     if ((ch === "|" || ch === "\\") && LINK_ID.test(s)) { i = LINK_ID.lastIndex - 1; continue; }
     if (ch === "\\" && i + 1 < s.length && ESCAPABLE.test(s[i + 1]!)) continue;
+    // Shapes of a drawing match on one line or several.
+    const next = ch === "\n" || SPACE.test(ch) ? s.slice(i).search(/\S/) : 0;
+    if (next && text[text.length - 1] === ">" && (next < 0 || s[i + next] === "<")) { i = next < 0 ? s.length : i + next - 1; continue; }
     if (SPACE.test(ch)) {
       let j = i; while (j + 1 < s.length && SPACE.test(s[j + 1]!)) j++;
       const next = s[j + 1], prev = text[text.length - 1];
@@ -159,10 +160,10 @@ function ranges(note: string, needle: string): Range[] {
   const haystack = needle.trim() ? note + /\n*$/.exec(needle)![0] : note;
   for (let i = haystack.indexOf(needle); i !== -1; i = haystack.indexOf(needle, i + needle.length)) out.push({ start: i, end: i + needle.length });
   if (out.length || !needle.trim()) return out;
-  const h = normalized(haystack), n = normalized(needle).text;
+  const h = normalized(haystack), n = normalized(needle).text, opens = n.startsWith("\n"), closes = n.endsWith("\n");
   const before = /^\n*/.exec(needle)![0].length, after = /\n*$/.exec(needle)![0].length;
   for (let i = h.text.indexOf(n); i !== -1; i = h.text.indexOf(n, i + n.length)) {
-    let start = h.map[before ? i + 1 : i]!, end = h.map[i + n.length - (after ? 2 : 1)]! + 1;
+    let start = h.map[opens ? i + 1 : i]!, end = h.map[i + n.length - (closes ? 2 : 1)]! + 1;
     // Takes as many empty lines around it as the old text has.
     for (let k = 0; k < before && haystack[start - 1] === "\n"; k++) start--;
     for (let k = 0; k < after && haystack[end] === "\n"; k++) end++;
@@ -180,6 +181,8 @@ function mismatch(note: string, old: string): { sent: string; reads?: string } {
   let at: Range | undefined;
   for (let k = 0; k < lines.length; k++) {
     const hit = ranges(note, lines.slice(0, k + 1).join("\n"))[0];
+    // Old text that ends a line early: its last words, and the whole line they stand in.
+    if (!hit && at && !lines[k]!.trim()) return { sent: `${lines[k - 1]}\n`, reads: note.slice(note.lastIndexOf("\n", at.end - 1) + 1).split("\n", 1)[0] };
     if (!hit) return { sent: lines[k]!, reads: at ? note.slice(at.end).split("\n").slice(1).find((l) => l.trim()) : nearest(note, lines[k]!) };
     at = hit;
   }
@@ -201,15 +204,18 @@ function nearest(note: string, sent: string): string | undefined {
 // Whether a backslash before `at` escapes the character there.
 const escaped = (s: string, at: number): boolean => { let k = at; while (s[k - 1] === "\\") k--; return (at - k) % 2 === 1 && ESCAPABLE.test(s[at] ?? ""); };
 
-// Applies edits in order, each to the text the ones before it left. Without old text, the new text goes after the last line,
-// before the closing line breaks.
-export function applyEdits(markdown: string, edits: Edit[]): string {
+/** An edit that fits nowhere or in several places, and why. */
+export type Unfit = { edit: Edit; why: EditRefused };
+// Applies edits in order, each to the text the ones before it left, and returns those that don't fit. Without old text,
+// the new text goes after the last line, before the closing line breaks.
+export function applyEdits(markdown: string, edits: Edit[]): { text: string; unfit: Unfit[] } {
   let out = markdown;
+  const unfit: Unfit[] = [];
   for (const e of edits) {
     if (!e.old) { out = out.replace(/\n*$/, (tail) => `\n${e.new.replace(/^\n/, "")}${tail}`); continue; }
     const hits = ranges(out, e.old);
-    if (!hits.length) { const { sent, reads } = mismatch(out, e.old); throw new Missing(`Not found: ${JSON.stringify(sent.slice(0, 300))}.${reads === undefined ? "" : ` The note's line there reads: ${JSON.stringify(reads.slice(0, 300))}.`} Copy it from the note as read.`); }
-    if (hits.length > 1 && !e.all) throw new EditRefused(`${JSON.stringify(e.old.slice(0, 80))} occurs ${hits.length} times. Include more of its line, or set all.`);
+    if (!hits.length) { const { sent, reads } = mismatch(out, e.old); unfit.push({ edit: e, why: new EditRefused(`Not found: ${JSON.stringify(sent.slice(0, 300))}.${reads === undefined ? "" : ` The note's line there reads: ${JSON.stringify(reads.slice(0, 300))}.`} Copy it from the note as read.`) }); continue; }
+    if (hits.length > 1 && !e.all) { unfit.push({ edit: e, why: new EditRefused(`${JSON.stringify(e.old.slice(0, 80))} occurs ${hits.length} times. Include more of its line, or set all.`) }); continue; }
     for (const { start, end } of hits.reverse()) {
       // Empty lines matched past the note's end are not added either.
       const past = Math.max(0, end - out.length);
@@ -218,7 +224,7 @@ export function applyEdits(markdown: string, edits: Edit[]): string {
       out = out.slice(0, from) + e.new.replace(new RegExp(`\\n{0,${past}}$`), "") + out.slice(end);
     }
   }
-  return out;
+  return { text: out, unfit };
 }
 
 // A table block with every row as wide as the widest; an escaped pipe stays cell text.

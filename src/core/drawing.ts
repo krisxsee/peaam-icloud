@@ -417,13 +417,14 @@ const PAINT = ["fill", "stroke", "stroke-width", "stroke-dasharray", "opacity", 
  * An svg in the few forms that draw: each copy and inner svg becomes a group, percents become points, gradients their
  * first color, and the root's paint and offset a group around its content. Also names what is left out.
  */
-function plain(written: string): { root?: Node; ids: Map<string, Node>; svg: string; left: string[] } {
+function plain(written: string): { root?: Node; ids: Map<string, Node>; svg: string; left: string[]; tall?: number } {
   let svg = written.replace(/<!--[\s\S]*?-->/g, "");
   const found = parse(svg).find((n) => n.tag === "svg");
   if (!found) return { ids: new Map(), svg, left: [] };
   const [vx = 0, vy = 0, vw, vh] = numbers(found.a.viewbox ?? ""), wide = vw ?? attr(found.a, "width", CANVAS) ?? CANVAS, tall = vh ?? attr(found.a, "height", CANVAS) ?? CANVAS;
   // An svg wider than the paper shrinks to fit.
   const move = `${wide > CANVAS ? `scale(${CANVAS / wide}) ` : ""}${vx || vy ? `translate(${-vx} ${-vy}) ` : ""}`, paint = Object.fromEntries(PAINT.flatMap((k) => (found.a[k] === undefined ? [] : [[k, found.a[k]!]])));
+  const given = vh ?? attr(found.a, "height", 0);
   if (move) paint.transform = move + (paint.transform ?? "");
   if (Object.keys(paint).length) {
     const from = found.from + found.raw.length, inner = svg.slice(from, found.to).replace(/<\/svg\s*>\s*$/i, "");
@@ -454,17 +455,18 @@ function plain(written: string): { root?: Node; ids: Map<string, Node>; svg: str
     ids = byIdIn(nodes);
   }
   const left = [...new Set(nodes.flatMap((n) => [...(LEFT_OUT.has(n.tag) ? [n.tag] : []), ...(n.tag === "filter" || (n.a.filter ?? "none") !== "none" ? ["filter"] : [])]))];
+  if (nodes.some((n) => n.tag === "mask" && below(nodesIn(n)).some((k) => k.tag === "text"))) left.push("text in a mask");
   // Ink has one color per stroke, so a gradient becomes its first color.
   const first = (n: Node | undefined, hops = 0): string | undefined => (!n || hops > 3 ? undefined : below(nodesIn(n)).find((k) => k.a["stop-color"])?.a["stop-color"] ?? first(ids.get(linkedId(n)), hops + 1));
   svg = svg.replace(URL_ID, (whole, id: string) => { const n = ids.get(id); return n && WORN.has(n.tag) ? whole : (n?.tag.endsWith("gradient") && first(n)) || "black"; });
   const top = parse(svg);
-  return { root: top.find((n) => n.tag === "svg"), ids: byIdIn(below(top)), svg, left };
+  return { root: top.find((n) => n.tag === "svg"), ids: byIdIn(below(top)), svg, left, ...(given && { tall: given * Math.min(1, CANVAS / wide) }) };
 }
 
 /** One element the agent drew: its id (or its group's), and its text with the groups around it. */
 type Part = { id: string; fragment: string };
-/** An svg as strokes and text boxes, each with the part it came from, and the page height needed. */
-type Drawn = { strokes: (StrokeInput & { part: number })[]; texts: (TextInput & { part: number })[]; parts: Part[]; height: number; dark: boolean; look?: string; brief?: string; left: string[] };
+/** An svg as strokes and text boxes, each with the part it came from, the height it was written with, and the page height. */
+type Drawn = { strokes: (StrokeInput & { part: number })[]; texts: (TextInput & { part: number })[]; parts: Part[]; height: number; dark: boolean; look?: string; brief?: string; left: string[]; tall?: number };
 type Label = { text: string; at: Point; size: number; anchor: "start" | "middle" | "end"; color: Color; part: number };
 type Read = Omit<Drawn, "strokes" | "texts" | "height"> & { marks: Mark[]; labels: Label[] };
 
@@ -479,7 +481,7 @@ function fitted(written: string): Drawn & { coarse: number } {
 
 /** An svg's shapes and labels, back to front, each with the element it came from. `capped` stops one that repeats too much. */
 function readSvg(written: string, capped = true): Read {
-  const { root, ids, svg, left } = plain(written);
+  const { root, ids, svg, left, tall } = plain(written);
   // For dark mode, colors are stored inverted, so Notes shows what the agent chose.
   const dark = root?.a.mode?.toLowerCase() === "dark";
   // The svg's ink, weight, sway and <desc> read back on it, so later edits draw the same way.
@@ -494,7 +496,7 @@ function readSvg(written: string, capped = true): Read {
   const paint = (s: Style, kind: "fill" | "stroke") => colorOf(s[kind], s.opacity * s[`${kind}Opacity` as const]);
 
   const marks: Mark[] = [], labels: Label[] = [], parts: Part[] = [];
-  const base: Style = { fill: "", stroke: "none", strokeWidth: widthOf(DEFAULT.ink, DEFAULT.weight), opacity: 1, fillOpacity: 1, strokeOpacity: 1, ink: DEFAULT.ink, weight: DEFAULT.weight, named: false, sway: true, dash: [], matrix: IDENTITY, fontSize: 16, anchor: "start", baseline: "", odd: false, tips: ["", ""], mask: [], clip: [] };
+  const base: Style = { fill: "", stroke: "", strokeWidth: widthOf(DEFAULT.ink, DEFAULT.weight), opacity: 1, fillOpacity: 1, strokeOpacity: 1, ink: DEFAULT.ink, weight: DEFAULT.weight, named: false, sway: true, dash: [], matrix: IDENTITY, fontSize: 16, anchor: "start", baseline: "", odd: false, tips: ["", ""], mask: [], clip: [] };
   // Inside a definition, shapes start from svg's own defaults.
   const bare = { fill: "", stroke: "none", strokeWidth: 1, weight: null, fillOpacity: 1, strokeOpacity: 1, dash: [], tips: ["", ""] as [string, string] };
   // An element's own ink, weight or stroke-width wins over its parent's; children inherit.
@@ -602,8 +604,8 @@ function readSvg(written: string, capped = true): Read {
     if (pattern?.tag === "pattern") tile(pattern, own, shapes, style, part, depth);
     const n = (name: string) => attr(a, name) ?? 0;
     const fill = tag === "line" ? null : paint(style, "fill");
-    // A shape is an outline unless it names a fill. One naming neither draws in black; fill="none" alone draws nothing.
-    const stroke = style.strokeWidth > 0 ? paint(style, "stroke") ?? (!style.fill ? colorOf("black", style.opacity * style.strokeOpacity) : null) : null;
+    // A shape is an outline unless it names a fill. One naming neither draws in black, and so does a line with an ink and no color; fill="none" alone draws nothing.
+    const stroke = style.strokeWidth > 0 ? paint(style, "stroke") ?? (!style.fill || (style.fill === "none" && !style.stroke && style.named) ? colorOf("black", style.opacity * style.strokeOpacity) : null) : null;
     // Every ink draws by hand unless sway="false" straightens it.
     const { ink, sway, odd, mask: cut, clip } = style, scale = scaleOf(style.matrix);
     // A round fill is one dot of ink as wide as the shape; a long ellipse is filled like any area.
@@ -660,7 +662,7 @@ function readSvg(written: string, capped = true): Read {
   // The root's paint already sits on a group inside it.
   if (root) walk(nodesIn(root), styleOf(Object.fromEntries(["ink", "data-ink", "weight", "sway"].flatMap((k) => (root.a[k] === undefined ? [] : [[k, root.a[k]!]]))), base), []);
   if (!marks.length && !labels.length) throw new EditRefused("The svg draws nothing: it needs path, line, polyline, polygon, rect, circle, ellipse or text elements.");
-  return { marks, labels, parts, dark, left, ...(look && { look }), ...(brief && { brief }) };
+  return { marks, labels, parts, dark, left, ...(tall && { tall }), ...(look && { look }), ...(brief && { brief }) };
 }
 
 /**
@@ -668,12 +670,12 @@ function readSvg(written: string, capped = true): Read {
  * widens fill rows for a drawing too heavy at full detail.
  */
 function inked({ marks, labels, ...rest }: Read, capped = true, coarse = 1): Drawn {
-  // The page grows to hold everything, so a line on its bottom edge shows whole.
+  // The page is as tall as written and grows to hold everything, so a line on its bottom edge shows whole.
   const painted = [
     ...marks.map((m) => ("shapes" in m ? around(m.shapes.map((s) => s.points), 0) : around([m.points], nibWidth(m.ink, m.width) / 2 + EDGE))),
     ...labels.map((l) => { const long = l.text.length * l.size * 0.55, left = l.at[0] - anchorShift(l.anchor, long); return around([[[left, l.at[1] - l.size], [left + long, l.at[1] + l.size * 0.3]]], 0); }),
   ];
-  const height = Math.ceil(Math.max(1, boundsOf(painted).maxY));
+  const height = Math.ceil(Math.max(rest.tall ?? 1, boundsOf(painted).maxY));
   // Every point counts against one budget, so a heavy svg stops before it takes the memory.
   let budget = MOST;
   const spend = (n: number) => { if (capped && !((budget -= n) >= 0)) throw TOO_HEAVY; };
@@ -892,7 +894,7 @@ export function drawingSvg(id: string, read: PaperRead, kept: KeptDrawing | null
   const path = (s: StrokeInput, id?: string) => `<path${id ? ` id="${id}"` : ""} d="${pathOf(s.points)}" fill="none" stroke="${hex(seen(s.color))}" stroke-width="${round(s.width)}"${s.color[3] < 1 ? ` stroke-opacity="${round(s.color[3])}"` : ""} ink="${s.ink}"/>`;
   for (const item of read.items) show(item.id, (sid) => (item.strokes.length === 1 ? path(item.strokes[0]!, sid) : `<g id="${sid}">${item.strokes.map((s) => path(s)).join("")}</g>`));
   for (const t of read.texts) show(t.id, (sid) => `<text id="${sid}" x="${round(t.x + anchorShift(t.anchor, t.width))}" y="${round(t.y + t.size * 0.95)}" font-size="${round(t.size)}" text-anchor="${t.anchor}" fill="${hex(seen(t.color))}">${escape(t.text)}</text>`, true);
-  const bottom = Math.max(read.height, ...read.items.flatMap((i) => i.strokes.flatMap((s) => s.points.map((p) => p[1] + s.width))), ...read.texts.map((t) => t.y + t.size * 1.2));
+  const bottom = Math.max(read.height, ...read.items.flatMap((i) => i.strokes.flatMap((s) => s.points.map((p) => p[1] + s.width / 2))), ...read.texts.map((t) => t.y + t.size * 1.2));
   return { svg: [`<svg xmlns="http://www.w3.org/2000/svg" id="${id}"${kept?.dark ? ' mode="dark"' : ""}${kept?.look ?? ""} viewBox="0 0 ${CANVAS} ${Math.ceil(bottom)}">`, ...(kept?.brief ? [kept.brief] : []), ...nest(lines.flatMap((l) => top(l.text))), "</svg>"].join("\n"), records, own: new Set([...order.keys()].map((p) => p.id)) };
 }
 
@@ -905,7 +907,7 @@ function nest(elements: string[]): string[] {
     const first = elements[i]!, open = /^<g\b[^>]*>/.exec(first)?.[0];
     let end = i + 1;
     while (open && end < elements.length && elements[end]!.startsWith(open)) end++;
-    out.push(end - i > 1 ? `${open}${nest(elements.slice(i, end).flatMap((e) => top(e.slice(open!.length, -4)))).join("")}</g>` : first);
+    out.push(end - i > 1 ? `${open}\n${nest(elements.slice(i, end).flatMap((e) => top(e.slice(open!.length, -4)))).join("\n")}\n</g>` : first);
     i = end;
   }
   return out;

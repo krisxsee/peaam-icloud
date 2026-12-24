@@ -170,7 +170,7 @@ function ago(at: number): string {
   const min = Math.round((Date.now() - at) / 60_000);
   return `${min < 60 ? `${min} min` : min < 48 * 60 ? `${Math.round(min / 60)} h` : `${Math.round(min / 1440)} days`} ago`;
 }
-// The room all files of one read share: pictures these pixels, documents one note part.
+// The pixels all pictures of one read share.
 const PIXELS = 12_000_000;
 // How long a read waits for files, in ms. AI apps give up on a call after a minute.
 const READ_TIME = 45_000;
@@ -181,13 +181,13 @@ const GUIDE = "guide:drawing";
 const NOTE_FORMAT = `A note's first line is its title. Write a well-structured note, using headings from # to ###, markup, lists, checklists, tables and quotes wherever they help the reader. Empty lines only before headings and to break up long text. #word tags the note; add a new one only when asked or for a topic the user keeps returning to. + starts a dashed list. [[Title|note:id]] links a note, its id from search or read; [[Title]] links one made in the same call. On its own line, ![name](url "photo") attaches the main photo of the web page at that url, so a page about the subject is enough; a size may follow, as in "photo small". ![name](address) attaches a file of any type, up to 25 MB, from its own address, the one that downloads it; a smaller version saves faster. A dead address stays a link, and the rest of the note lands. ![name](url "small|large") shows a page as a preview card; ![name](attachment:id "small|large") shows an attachment in a preview size, copies it into another note or brings a removed one back; PDFs and scans also take "medium". ==text== highlights orange; <mark color="purple|pink|mint|blue"> picks another color. Let the reader see how each figure is reached: math with one = per line, using one-word variables name = value where suitable, each answer on its own line with its result, as name = result; currencies are supported. Draw when the user asks or the context requires it. An <svg> on its own lines becomes a drawing; read "${GUIDE}" first. The reply shows it as a picture.`
 const DRAWING_GUIDE = `Draw as a skilled illustrator: bold, expressive and finished in one confident pass.
 - An <svg> on its own lines becomes a drawing the user edits, ${CANVAS} wide.
-- Default look until specified: monochrome line art, clean pencil lines of one weight; objects with volume as 3D or isometric wireframes, each at its own unusual product-showcase angle; flat doodles where they suit the subject better, never to save time.
+- Default look until specified: pencil line art, mostly monochrome with one neon accent, in any hue, on what matters most; clean lines of one weight; objects with volume as 3D or isometric wireframes, each at its own unusual product-showcase angle; flat doodles where they suit the subject better, never to save time.
 - Leave the background empty unless the picture needs one, so the note shows through in light and dark modes.
 - Inside a single-color shape or when needed to preserve transparency, erase details with a <mask> so the background shows through for contrast.
 - Inks: pencil (grainy, the default), pen, fountain, marker (see-through), monoline (one even width), crayon, watercolor (see-through washes, drawn as wide strokes). ink="..." and weight="thin|medium|thick" on the svg or any element set the tool and width.
 - Lines sway like a hand; sway="false" straightens them.
 - A gradient paints as its first color; a <pattern> fill repeats its tile inside the shape; filters, style blocks and images draw nothing.
-- Text at least 14 tall. Notes paints text under all ink, so a filled shape covers the words on it.
+- Text at least 14 tall. Notes paints text under all ink and a <mask> can't cut letters, so leave a shape that holds words, as a button, an outline.
 - Notes inverts lightness in dark mode, so vivid colors near 50% lightness stay put, and light or dark ones swap ends. When colors must stay as drawn, ask the user's theme; for dark put mode="dark" on the svg.`;
 const SAVED = "This is the drawing as saved in the note, as the user sees it.";
 
@@ -494,6 +494,7 @@ function buildServer(account: string | null): McpServer {
           if (attachments && !svg) {
             const files = note.attachments.map((a) => a.id).filter((id) => attachments.includes(id)), unknown = attachments.filter((id) => !files.includes(id));
             block.push({ type: "text", text: head.join("\n") + (unknown.length ? `\nNo file with id ${unknown.join(", ")} on this note.` : "") });
+            room -= files.length * PICTURE;
             holding.push({ note, files, block });
           } else {
             // A long note comes in parts cut at a line break; the cursor reads on.
@@ -509,19 +510,19 @@ function buildServer(account: string | null): McpServer {
             const { shown, next } = partOf(body, start);
             const same = [...(section ? [`section "${section}"`] : []), ...(svg ? ["svg true"] : []), ...(attachments === undefined ? [] : [`attachments ${JSON.stringify(attachments)}`])];
             const more = next === undefined ? "" : `\n\nMore: read ${noteRef(note.id)} with ${[...same, `cursor "${next}"`].join(", ")}.`;
-            room -= need;
             if (!svg && body === note.markdown) noteShown(client.accountId, note, start, next ?? body.length);
             const files = filesIn(shown);
+            room -= shown.length + (attachments === false ? 0 : files.length * PICTURE);
             if (files.length && attachments === false) head.push(`files: ${files.length}, contents left out.`);
             block.push({ type: "text", text: `${head.join("\n")}${start ? `\nfrom character ${start}` : ""}\n\n${shown}${more}` });
             if (attachments !== false) holding.push({ note, files, block });
           }
           blocks.push(block);
         }
-        // Every file comes with its note: the more there are, the smaller the pictures and the shorter each document's first part.
+        // Every file comes with its note: the more there are, the smaller the pictures and the shorter each document's first part. Documents share what the text and pictures leave.
         const kinds = holding.flatMap(({ note, files }) => note.attachments.filter((a) => files.includes(a.id)).map((a) => kindOf(a.type)));
         const pictures = kinds.filter((k) => k === "image").length, documents = kinds.filter((k) => k !== "image" && k !== "drawing").length;
-        const side = Math.floor(Math.sqrt(PIXELS / (pictures || 1))), share = NOTE_PART / (documents || 1);
+        const side = Math.floor(Math.sqrt(PIXELS / (pictures || 1))), share = (room + documents * PICTURE) / (documents || 1);
         await Promise.all(holding.map(async ({ note, files, block }) => {
           const from = attachments && files.length === 1 ? Number(cursor) || 1 : 1;
           // Every drawing is named Drawing, so a file is told apart by its number and id. A drawing keeps its full size.

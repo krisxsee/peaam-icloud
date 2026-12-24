@@ -35,7 +35,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - A note as markdown, files in place with name and id.
 - `section` with a heading returns that part alone, under its parent headings.
 - The note's files follow its text, each with its number, name and id: drawings, pictures, scanned pages and pages of few words as pictures, PDFs, Word, Excel, PowerPoint, EPUB and text files as text. A part or section brings its own files.
-- One read brings every file. The more there are, the smaller the photos; drawings keep full quality. Documents share about 40,000 characters, each from its first page, and name the page to read on from.
+- One read brings every file. The more there are, the smaller the photos; drawings keep full quality. Text, pictures and documents share about 40,000 characters, a picture counting as 6,000. Documents take what is left, each at least its first page, and name the page to read on from.
 - A read waits up to 45 seconds for files. A file that comes later is named, and the note still arrives.
 - `attachments` with ids returns those files alone. With one id, `cursor` is the page to go on from. `false` leaves files out.
 - `svg` returns drawings as code.
@@ -54,7 +54,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 ### edit
 `{reference | references, markdown? | edits? | restore?}`
 - `markdown` is the whole note. It is refused until every part of the note was shown.
-- `edits` are `{old, new}` pairs, applied in order to the note as it is now. `all` changes every match, `new` alone appends.
+- `edits` are `{old, new}` pairs, applied in order to the note as it is now. `all` changes every match, `new` alone appends. One that fits nowhere is named in the reply, and the rest land. When the rest hold half of a move, none land.
 - Every reply gives the edit's time and the time that undoes it.
 - `restore` with a time returns the whole note to how it was then, files included. The reply lists the lines taken out and the lines back, up to 20 of each, cut to 100 characters.
 - Going back makes a version too, so the one left can come back.
@@ -96,10 +96,10 @@ A note is one markdown document, and each line break is a paragraph. Beyond stan
 - Where markdown would misread a style, it reads as `<b>`, `<i>`, `<s>` or `<code>`.
 ## Drawing
 The guide in `src/mcp.ts` teaches the AI to draw. This is the contract:
-- An svg becomes a native drawing: one unit a point, 768 wide, growing down to fit. A wider svg shrinks to fit.
+- An svg becomes a native drawing: one unit a point, 768 wide, as tall as written, growing down to fit. A wider svg shrinks to fit.
 - `ink`, `weight`, `stroke-width` and `sway` work on the svg or any element.
 - `mode="dark"` means colors as seen on dark.
-- Shapes, gradients as their first color, patterns, clip paths, masks, markers and `<use>` copies draw. Filters, style blocks and images draw nothing, and the reply names them.
+- Shapes, gradients as their first color, patterns, clip paths, masks, markers and `<use>` copies draw. Filters, style blocks, images and text in a mask draw nothing, and the reply names them. A line with an ink and no color draws black.
 - Over 100,000 points, a drawing lands coarser.
 - It reads as a file, with its picture, as code with `svg`. The AI's own shapes read as written until a device changes them, a person's strokes as paths.
 - An edit lands in the same spot under a new id, and unchanged elements keep their strokes. A person's stroke stays whole under a shape drawn over it.
