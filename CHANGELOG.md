@@ -53,6 +53,8 @@
 - Undo brings back centering and text color, and centering stays when a line changes style.
 - Search stays instant with very long notes.
 - Drawings wider than the page shrink to fit, lines at the page's edge show whole, and centered labels in mixed styles stand side by side.
+- A drawing copied to another note keeps its shapes, so AI can go on changing them.
+- Splitting into many notes saves every one, even when Apple misses one the first time.
 - AI says when a table's column alignment is left out.
 - Older Cyrillic text files read as written.
 - Very tall pictures read in fewer parts.

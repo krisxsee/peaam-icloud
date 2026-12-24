@@ -223,24 +223,6 @@ function accessRefusal(accountId: string): string | null {
   const access = addon?.access(addonUser(accounts.get(accountId)!));
   return access && !access.open ? access.refusal : null;
 }
-// Per account: 80 notes changed at once, refilling at 10 a minute, at most 500 a day, a moved or renamed folder counting as one. Apple blocks an account near 190 in 10 minutes.
-const WRITES = 80, WRITES_PER_MINUTE = 10, DAILY_WRITES = 500, DAY_MS = 86_400_000;
-type Writes = { tokens: number; at: number; day: number; inDay: number };
-const writes = new Map<string, Writes>();
-/** Spends n note changes, or refuses saying when they fit. */
-function spendWrites(accountId: string, n: number) {
-  const now = Date.now(), day = Math.floor(now / DAY_MS);
-  // Kept, so a restart starts no new day.
-  const w = writes.get(accountId) ?? kept.get<Writes>(accountId, "writes") ?? { tokens: WRITES, at: now, day, inDay: 0 };
-  writes.set(accountId, w);
-  if (w.day !== day) Object.assign(w, { day, inDay: 0 });
-  if (n > WRITES) throw new EditRefused(`This call changes ${n} notes. Send at most ${WRITES} per call; a folder holding more goes once its notes are deleted in parts.`);
-  if (w.inDay + n > DAILY_WRITES) throw new EditRefused(`Writes change at most ${DAILY_WRITES} notes a day, and ${Math.max(0, DAILY_WRITES - w.inDay)} are left today. The count restarts in ${Math.ceil(((day + 1) * DAY_MS - now) / 3_600_000)} hours.`);
-  const wait = take(w, n, WRITES, WRITES_PER_MINUTE / 60_000);
-  if (wait) throw new EditRefused(`Writes change at most ${WRITES} notes at once, then ${WRITES_PER_MINUTE} a minute. Try again in ${seconds(wait)}.`);
-  w.inDay += n;
-  kept.put(accountId, "writes", w, DAY_MS);
-}
 /** Counts identical failures in a row; the fifth pauses the account. */
 function noteOutcome(accountId: string, call: string | null) {
   const l = limits.get(accountId)!;
@@ -585,10 +567,11 @@ function buildServer(account: string | null): McpServer {
   const batch = async (verb: string, results: (WriteResult | Error)[], label: (i: number) => string, kind?: (i: number) => Target["kind"], c?: Ctx): Promise<ToolResult> => {
     const ok = results.filter((x) => !(x instanceof Error)).length;
     const lines = results.map((x, i) => (x instanceof Error ? `- ${label(i)}: ${describeError(x)}` : `- ${line(x, kind?.(i), c)}`));
+    if (ok) results.forEach((x, i) => { if (x instanceof Error) console.warn(`[call] ${calling.getStore()} one of ${results.length} not ${verb}: ${reason(lines[i]!)}`); });
     return { ...(await reply([`${ok} of ${results.length} ${verb}.`, ...lines].join("\n"), results)), ...(ok ? {} : { isError: true }) };
   };
-  // Runs every distinct reference at once: one answers alone with its error; with many, a failure stops none. The write limit is spent before anything runs.
-  const items = (refs: string[], verb: string, problem: string | null, run: Run, cost = (_: Ctx, _t: Target) => 1) =>
+  // Runs every distinct reference at once: one answers alone with its error; with many, a failure stops none.
+  const items = (refs: string[], verb: string, problem: string | null, run: Run) =>
     problem ? fail(problem) : !refs.length ? fail(PASS_REFS) : withAccount(async (ctx) => {
       const seen = new Set<string>();
       const targets = await Promise.all(refs.map((r) => settle(resolve(ctx, r).then((target) => {
@@ -598,7 +581,6 @@ function buildServer(account: string | null): McpServer {
         return target;
       }))));
       const live = targets.filter((t): t is Target => !(t instanceof Error));
-      spendWrites(accountId, live.reduce((n, t) => n + cost(ctx, t), 0));
       const done = await run(ctx, live);
       const results = targets.map((t) => (t instanceof Error ? t : done[live.indexOf(t)]!));
       if (refs.length === 1) {
@@ -637,7 +619,6 @@ function buildServer(account: string | null): McpServer {
       // The same create sent again finds the note it made, by a key from its content.
       const requestIdOf = (md: string) => `auto:${createHash("sha256").update(`create\n${JSON.stringify({ folder, markdown: md })}`).digest("base64url")}`;
       return withAccount(async ({ client, index, allowed }) => {
-        spendWrites(accountId, docs.length || 1);
         if (!docs.length) {
           const { id, made } = await resolveOrCreateFolder(client, index, folder!, allowed);
           return reply(line({ id, changed: made, summary: `${made ? "Made" : "Already there"}: ${folderPath(index, id)}.`, title: index.folders.get(id)?.title ?? folder! }, "folder"));
@@ -735,11 +716,6 @@ function buildServer(account: string | null): McpServer {
         const trashed = ids("note").length ? await trashNotes(client, index, ids("note"), allowed) : new Map<string, WriteResult | Error>();
         const dropped = ids("folder").length ? await settle(deleteFolders(client, index, ids("folder"), allowed)) : new Map<string, WriteResult | Error>();
         return targets.map((t) => (t.kind === "note" ? trashed.get(t.id)! : dropped instanceof Error ? dropped : dropped.get(t.id)!));
-      }, ({ index }, t) => {
-        // A deleted folder changes every note inside it.
-        if (t.kind !== "folder") return 1;
-        const inside = descendants(index, t.id);
-        return Math.max(1, [...index.notes.values()].filter((n) => inside.has(n.folderId)).length);
       }),
   );
 

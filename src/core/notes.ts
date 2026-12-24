@@ -833,6 +833,9 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
         const id = newId();
         downloaded.push([u.id, id]);
         uploads.push(fileRecords(client, id, { source: src.source }, noteId, now, versionMap));
+        // A copied drawing reads by its shapes, as the one it came from.
+        const parts = src.uti === PAPER_UTI && kept.get<KeptDrawing>(client.accountId, partsKey(u.id));
+        if (parts) keep.push([partsKey(id), parts]);
         slots.push(attachmentSlot(id, src.uti));
         const name = src.unnamed ? decodeAttachmentFilename(undefined, id, src.uti) : src.name;
         displays.push(fileDisplay(name, id, newFileSize(id, name, src.uti, u.size)));
@@ -1023,7 +1026,8 @@ function modify(client: AppleClient, ops: (RecordUpdate | RecordCreate | RecordD
 // one request; when Apple refuses it, each runs alone so only the bad one fails.
 type Sending = { ops: (RecordUpdate | RecordCreate | RecordDelete)[]; atomic: boolean; answer: (r: ModifyResult[] | Error) => void };
 const sending = new Map<string, Sending[]>();
-const MAX_OPS = 200;
+// Apple saves about 7 records a second, and a write waits 30 seconds.
+const MAX_OPS = 100;
 function send(client: AppleClient, ops: (RecordUpdate | RecordCreate | RecordDelete)[], atomic: boolean): Promise<ModifyResult[]> {
   const key = client.accountId;
   return new Promise((resolve, reject) => {
@@ -1073,12 +1077,13 @@ async function commit(client: AppleClient, ops: (RecordUpdate | RecordCreate | R
 // Looks at Apple again after a write failed. A look that fails too leaves an unconfirmed write unconfirmed.
 const recheck = <T>(e: unknown, look: () => Promise<T>): Promise<T> => look().catch((x) => { throw e instanceof Unsure && !(x instanceof Conflict || x instanceof EditRefused || x instanceof Gone) ? e : x; });
 
-// Apple can save a new record yet answer "busy" or too late; one that landed is a success.
-const commitNew = (client: AppleClient, recordName: string, ops: (RecordUpdate | RecordCreate)[]): Promise<Map<string, CloudKitRecord>> =>
+// Apple can save a new record yet answer "busy" or too late, so one that landed is a success. One it didn't save goes once more, under the same id.
+const commitNew = (client: AppleClient, recordName: string, ops: (RecordUpdate | RecordCreate)[], again = true): Promise<Map<string, CloudKitRecord>> =>
   commit(client, ops).catch((e) => recheck(e, async () => {
     const [landed] = await client.lookup([recordName]);
-    if (!landed) throw e;
-    return new Map([[recordName, landed]]);
+    if (landed) return new Map([[recordName, landed]]);
+    if (again && (e instanceof Unsure || e instanceof Conflict)) return commitNew(client, recordName, ops, false);
+    throw e;
   }));
 
 // Kept before the write goes out, so a drawing that lands is always known: its elements and strokes, under its new id.
@@ -1668,7 +1673,7 @@ export async function deleteFolders(client: AppleClient, index: AccountIndex, id
 type Relocation = { fields: Record<string, unknown>; parentRecordName?: string } | null;
 type Relocated = { record: CloudKitRecord; tag: string; changed: boolean };
 
-// Moves notes in one request, each landing or failing alone. It starts from copies last seen; a stale or unconfirmed one is
+// Moves notes together, each landing or failing alone. It starts from copies last seen; a stale or unconfirmed one is
 // fetched once more, and "nothing to do" is confirmed on the note itself. One found in place after its write went out was moved by it.
 async function relocate(client: AppleClient, index: AccountIndex, ids: string[], target: (record: CloudKitRecord) => Relocation | Promise<Relocation>): Promise<Map<string, Relocated | Error>> {
   const out = new Map<string, Relocated | Error>();
@@ -1697,8 +1702,9 @@ async function relocate(client: AppleClient, index: AccountIndex, ids: string[],
         out.set(id, e instanceof Error ? e : new Error(String(e)));
       }
     }
-    const results = ops.length ? await send(client, ops, false).catch((e: Error) => e) : [];
-    if (results instanceof Error) for (const { recordName: id } of ops) {
+    const parts = Array.from({ length: Math.ceil(ops.length / MAX_OPS) }, (_, i) => ops.slice(i * MAX_OPS, (i + 1) * MAX_OPS));
+    const answers = await Promise.all(parts.map(async (part) => ({ part, results: await send(client, part, false).catch((e: Error) => e) })));
+    for (const { part, results } of answers) if (results instanceof Error) for (const { recordName: id } of part) {
       index.seen.delete(id);
       if (results instanceof Unsure && !attempt) again.push(id); else out.set(id, results);
     }
