@@ -552,14 +552,11 @@ function buildServer(account: string | null): McpServer {
       return parseRef(reference, index, allowed);
     }
   };
-  // The first line says what happened to which note or folder, then what the user changed meanwhile. A title shared with
-  // another note is named, so a later request by title is asked about.
-  const line = (result: WriteResult, kind: Target["kind"] = "note", c?: Ctx) => {
+  // The first line says what happened to which note or folder, then what the user changed meanwhile.
+  const line = (result: WriteResult, kind: Target["kind"] = "note") => {
     const [first, ...rest] = result.summary.split("\n");
     const plain = result.unlinked?.length ? ` Kept as plain text, no shared note found: ${result.unlinked.map((t) => `"${t}"`).join(", ")}.` : "";
-    const twins = kind === "note" && c ? [...c.index.notes.values()].filter((n) => n.id !== result.id && c.allowed.has(n.folderId) && titleKey(n.title) === titleKey(result.title)) : [];
-    const twin = twins.length ? ` Also titled "${result.title}": ${twins.map((n) => `${noteRef(n.id)} in ${folderPath(c!.index, n.folderId)}, ${date(n.modified)}`).join("; ")}.` : "";
-    return [`${first}${plain} ${kind === "folder" ? "Folder" : "Note"} "${result.title}" (${(kind === "folder" ? folderRef : noteRef)(result.id)}).${twin}`, ...rest, ...(result.at ? [`This version: ${isoTime(result.at)}. The one before, to undo: ${isoTime(result.before!)}. The times are for your calls, not for the user.`] : [])].join("\n");
+    return [`${first}${plain} ${kind === "folder" ? "Folder" : "Note"} "${result.title}" (${(kind === "folder" ? folderRef : noteRef)(result.id)}).`, ...rest, ...(result.at ? [`This version: ${isoTime(result.at)}. The one before, to undo: ${isoTime(result.before!)}. The times are for your calls, not for the user.`] : [])].join("\n");
   };
   // A new drawing comes back as its picture, so the AI sees what it saved.
   const reply = async (text: string, results: (WriteResult | Error)[] = []): Promise<ToolResult> => {
@@ -567,9 +564,9 @@ function buildServer(account: string | null): McpServer {
     return { content: [{ type: "text", text }, ...drawn.flat().map((p) => ({ type: "image", data: Buffer.from(p.bytes).toString("base64"), mimeType: p.mime }))] };
   };
   // Several items answer as "N of M verb", then one labeled line each.
-  const batch = async (verb: string, results: (WriteResult | Error)[], label: (i: number) => string, kind?: (i: number) => Target["kind"], c?: Ctx): Promise<ToolResult> => {
+  const batch = async (verb: string, results: (WriteResult | Error)[], label: (i: number) => string, kind?: (i: number) => Target["kind"]): Promise<ToolResult> => {
     const ok = results.filter((x) => !(x instanceof Error)).length;
-    const lines = results.map((x, i) => (x instanceof Error ? `- ${label(i)}: ${describeError(x)}` : `- ${line(x, kind?.(i), c)}`));
+    const lines = results.map((x, i) => (x instanceof Error ? `- ${label(i)}: ${describeError(x)}` : `- ${line(x, kind?.(i))}`));
     if (ok) results.forEach((x, i) => { if (x instanceof Error) console.warn(`[call] ${calling.getStore()} one of ${results.length} not ${verb}: ${reason(lines[i]!)}`); });
     return { ...(await reply([`${ok} of ${results.length} ${verb}.`, ...lines].join("\n"), results)), ...(ok ? {} : { isError: true }) };
   };
@@ -588,7 +585,7 @@ function buildServer(account: string | null): McpServer {
       const results = targets.map((t) => (t instanceof Error ? t : done[live.indexOf(t)]!));
       if (refs.length === 1) {
         if (results[0] instanceof Error) throw results[0];
-        return reply(line(results[0]!, live[0]!.kind, verb.endsWith("renamed") ? ctx : undefined), results);
+        return reply(line(results[0]!, live[0]!.kind), results);
       }
       return batch(verb, results, (i) => refs[i]!, (i) => (targets[i] as Target).kind);
       // A title may have changed on a device, so names are looked up among notes just synced.
@@ -632,8 +629,8 @@ function buildServer(account: string | null): McpServer {
         // Notes made together know each other's ids before any is written, so their links land in the first write.
         const peers = docs.length > 1 ? await reserveNotes(client, requests) : [];
         const results = await writeEach(requests, (r) => createNote(client, index, { ...r, folderId, peers }, allowed));
-        if (docs.length === 1) { if (results[0] instanceof Error) throw results[0]; return reply(line(results[0]!, "note", { client, index, allowed }), results); }
-        return batch("created", results, (i) => `note ${i + 1}`, undefined, { client, index, allowed });
+        if (docs.length === 1) { if (results[0] instanceof Error) throw results[0]; return reply(line(results[0]!), results); }
+        return batch("created", results, (i) => `note ${i + 1}`);
       })();
     },
   );
