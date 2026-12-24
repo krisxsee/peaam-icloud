@@ -50,7 +50,7 @@ type ReadNote = {
   merged?: string;
 };
 /** A drawing just written, as a PNG. */
-export type WriteResult = { id: string; changed: boolean; summary: string; title: string; /** The version this edit made, and the one before it. */ at?: number; before?: number; /** [[Titles]] that name no shared note and stay plain text. */ unlinked?: string[] };
+export type WriteResult = { id: string; changed: boolean; summary: string; title: string; /** The version this edit made, and the one before it. */ at?: number; before?: number; /** [[Titles]] that name no shared note and stay plain text. */ unlinked?: string[]; /** Each drawing this write made, as PNG. */ pictures?: Uint8Array[] };
 /** A note made in the same call. A [[Title]] means it before any older note of that name, and waits as text until it has an id. */
 type Peer = { title: string; id: string };
 /** The whole note as it should read, edits on it, a time to bring it back to, or a new title. */
@@ -539,6 +539,8 @@ type Plan = {
   sources: [string, string][];
   /** What the service keeps beside the write: each drawing's elements and strokes. */
   keep: [string, unknown][];
+  /** Each drawing this write made, as PNG. */
+  pictures: Uint8Array[];
 };
 
 // Line one is the title on a new note, or when it was before. A changed first line of plain text or a heading becomes the title; a list, quote, code or table stays.
@@ -717,6 +719,7 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
     return id;
   };
   const uploads: Promise<(RecordCreate | RecordUpdate)[]>[] = [];
+  const pictures: Promise<Uint8Array>[] = [];
   const sizes = new Map<string, ViewSize | null>();
   const revived = new Set<string>();
   const newTags: [string, string][] = [];
@@ -862,7 +865,9 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
         if (!("made" in reply)) throw new Fault("The drawing did not draw.");
         const { paper, kept: parts, svg, left } = reply.made;
         if (left.length) warnings.push(`The drawing leaves out what ink can't draw: ${left.join(", ")}.`);
-        uploads.push(paperRecord(client, id, paper, drawingPng(paper.picture), noteId, now, versionMap).then((record) => {
+        const png = drawingPng(paper.picture);
+        pictures.push(png);
+        uploads.push(paperRecord(client, id, paper, png, noteId, now, versionMap).then((record) => {
           const file = fileKey(record.fields);
           keep.push([partsKey(id), parts], ...(file ? [[file, Buffer.from(paper.bytes).toString("base64")] as [string, string]] : []));
           return [record];
@@ -948,7 +953,7 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
   const last = paragraphs.at(-1);
   if (last && (last.text || last.kind !== "body")) paragraphs.push({ kind: "body", indent: 0, blockQuoteLevel: 0, startNumber: 0, text: "", spans: [], start: at });
   const after = layoutNote(paragraphs, renderNoteMarkdown(paragraphs), displays).markdown;
-  return { paragraphs, text: paragraphs.map((p) => p.text).join("\n"), slots, ops, sizes, after, embeds, newTags, warnings, sources: downloaded, keep };
+  return { paragraphs, text: paragraphs.map((p) => p.text).join("\n"), slots, ops, sizes, after, embeds, newTags, warnings, sources: downloaded, keep, pictures: await Promise.all(pictures) };
 }
 
 const trashed = (att: CloudKitRecord): RecordUpdate => ({ recordName: att.recordName, recordType: att.recordType === "InlineAttachment" ? "InlineAttachment" : "Attachment", recordChangeTag: att.recordChangeTag!, force: true, fields: { Deleted: { value: 1 } }, parentRecordName: att.parentRecordName });
@@ -1394,7 +1399,7 @@ async function goBack(client: AppleClient, index: AccountIndex, seen: Seen & { f
   for (const [id, att] of d.attachmentRecords) if (!stay.has(id) && att.recordChangeTag) ops.push(trashed(att));
   const is = await decode(client, index, { ...d.record, fields: { ...d.record.fields, TextDataEncrypted: { ...d.record.fields.TextDataEncrypted!, value: back.text } } }, records);
   const sizes = new Map<string, ViewSize | null>([...stay].flatMap((id) => { const size = back.sizes[id] ?? null; return size === (is.viewSizes.get(id) ?? null) ? [] : [[id, size]]; }));
-  const plan: Plan = { paragraphs: then.format, text: then.bodyText, slots, ops, sizes, after: is.markdown, embeds: embedsOf(slots, is.attachmentRecords, (cell) => is.cellText.get(cell)), newTags: [], warnings: [], sources: [], keep: [] };
+  const plan: Plan = { paragraphs: then.format, text: then.bodyText, slots, ops, sizes, after: is.markdown, embeds: embedsOf(slots, is.attachmentRecords, (cell) => is.cellText.get(cell)), newTags: [], warnings: [], sources: [], keep: [], pictures: [] };
   const was = toMarkdown(d.markdown), will = toMarkdown(plan.after);
   const runs = parseNoteDocument(new Uint8Array(decompressNoteDocument(Buffer.from(back.text, "base64")))).attributeRuns;
   return save(client, index, seen, d, plan, replica, sent, {
@@ -1444,7 +1449,7 @@ async function save(client: AppleClient, index: AccountIndex, seen: Seen & { fol
     handOut(accountId, noteId, plan.after);
     how.after();
     rememberSources(accountId, noteId, plan.sources);
-    return { id: noteId, changed: true, summary: how.summary, title, at, before, unlinked: how.unlinked ?? [] };
+    return { id: noteId, changed: true, summary: how.summary, title, at, before, unlinked: how.unlinked ?? [], pictures: plan.pictures };
   };
 
   const textSame = !textChanged && !styled && slotsEqual(d.classified.embedSlots, plan.slots) && plan.ops.length === 0;
@@ -1527,7 +1532,7 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
   rememberSources(client.accountId, recordName, plan.sources);
   const title = rememberWrite(client, index, recordName, undefined, ops, saved, plan, input.folderId, now);
   keepVersion(client.accountId, recordName, plan.after, "created here", index.seen.get(recordName)!);
-  return { id: recordName, changed: true, summary: await checked(client, index, recordName, plan.after, `Created in ${folderPath(index, input.folderId)}.${/^#{4,}\s/m.test(input.markdown) ? " Headings past ### stored as ###." : ""}${plan.warnings.map((w) => ` ${w}`).join("")}${differing(plan.after, markdown, plan.sources) || AS_SENT}`), title, unlinked: [...ctx.unlinked] };
+  return { id: recordName, changed: true, summary: await checked(client, index, recordName, plan.after, `Created in ${folderPath(index, input.folderId)}.${/^#{4,}\s/m.test(input.markdown) ? " Headings past ### stored as ###." : ""}${plan.warnings.map((w) => ` ${w}`).join("")}${differing(plan.after, markdown, plan.sources) || AS_SENT}`), title, unlinked: [...ctx.unlinked], pictures: plan.pictures };
 }
 
 // ---- folder -----------------------------------------------------------------
