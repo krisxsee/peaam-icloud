@@ -54,6 +54,7 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - Card size: `Attachment_UserSpecific` when set, else large when `MetadataData` says `small_icons: false`, small otherwise.
 - Tag: an `InlineAttachment` (`AltTextEncrypted` `#tag`, `TokenContentIdentifierEncrypted` upper case without accents) plus one account-wide `Hashtag` record (`StandardizedContentEncrypted` same, `DisplayTextEncrypted` without #, no parent). Without it the tag stays grey.
 - Note link: an `InlineAttachment` with `TokenContentIdentifierEncrypted` `applenotes:note/<lowercase id>?ownerIdentifier=<zone owner>` and `AltTextEncrypted`.
+- Math result: an `InlineAttachment` that stands for ` = 5`, with `MinimumSupportedNotesVersion` 15. Seen on Mac.
 - Tags and links in table cells point to `InlineAttachment` records outside the note's list.
 - New table: one author in `version` and `ttTimestamp`, no tombstones, fresh row and column ids. Each cell run carries a paragraph `uuid`, `writingDirection` 1 and a `timestamp`.
 ## Merging
