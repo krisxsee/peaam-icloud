@@ -428,8 +428,8 @@ export function settingsPage(input: SettingsInput): string {
   const notes = count(input.tree);
   const folders = revoked ? "Access revoked" : !input.grants.length ? "Nothing shared yet" : `${input.grants.length} folder${input.grants.length === 1 ? "" : "s"}, ${input.building ? "finding your notes" : `${notes} note${notes === 1 ? "" : "s"}`}`;
 
-  const apple = { icon: ICONS.apple, title: "Apple account" } as const;
-  const ai = { icon: ICONS.spark, title: "Your AI" } as const;
+  const apple = { icon: ICONS.apple, title: "Account & devices" } as const;
+  const ai = { icon: ICONS.spark, title: "Connect AI" } as const;
   const rows = [
     needs === "signin" ? row({ ...apple, state: "bad", sub: "Apple sign-in expired", action: `<a class="button small primary" href="/?next=%2Fsettings">Reconnect</a>` })
       : needs === "device" ? row({ ...apple, state: "bad", sub: "Needs approval on your device", id: "pcs", action: `<button type="button" class="button small primary" data-click="armPcs" data-busy="Approve">Approve</button>` })
@@ -438,7 +438,6 @@ export function settingsPage(input: SettingsInput): string {
         ...(input.erasable ? [row({ icon: ICONS.trash, state: "danger", title: "All devices", sub: "Erases all Peaam data", action: `<button type="button" class="link danger" data-click="show" data-show="erase">${bold("Sign out")}</button>` })] : []),
       ], input.open === "devices"),
     ...(access ? [row({ ...access, state: access.bad ? "bad" : "ok", action: accessAction(access) })] : []),
-    row({ icon: ICONS.folder, state: needs || input.building ? undefined : revoked ? "bad" : "ok", title: "Shared folders", sub: folders, dim: !!needs, action: needs ? "" : `<a class="link" href="/folders">${bold("Edit")}</a>` }),
     apps.length && !needs && !paused
       ? group({ ...ai, state: lastCall ? "ok" : undefined, sub: lastCall ? `Last used ${ago(lastCall)}` : "Connected. Try: “Find my notes about travel.”" }, [
         ...apps.map((a) => row({ icon: ICONS.spark, title: a.name, sub: a.name === a.host ? "" : a.host, action: post("/disconnect", "client", a.id, "Disconnect") })),
@@ -446,13 +445,14 @@ export function settingsPage(input: SettingsInput): string {
       ], input.open === "ai")
       : row({ ...ai, dim: !!needs, sub: needs ? "Waiting for your Apple account" : paused || "Not connected yet", action: needs || paused ? "" : `<a class="button small primary" href="/connect">Connect</a>` }),
     ...(apps.length && (needs || paused) ? apps.map((a) => row({ icon: ICONS.spark, title: a.name, sub: a.name === a.host ? "" : a.host, action: post("/disconnect", "client", a.id, "Disconnect") })) : []),
+    row({ icon: ICONS.folder, state: needs || input.building ? undefined : revoked ? "bad" : "ok", title: "Shared folders", sub: folders, dim: !!needs, action: needs ? "" : `<a class="link" href="/folders">${bold("Edit")}</a>` }),
   ];
 
   // The title changes only when something is broken; each row tells its own state.
   const title = needs && access?.bad ? "Two things need you" : needs || access?.bad ? "One thing needs you" : "Settings";
   return page("Settings", [
     { id: "settings", title, content: rows.join("\n") },
-    { id: "erase", hidden: true, title: "Sign out all devices?", note: "Ends AI access and erases your folder choices and 7 days of undo. Your Apple notes stay as is. Signing in again takes a few minutes.", content: `${row({ ...apple, state: "ok", sub: account.apple_id })}
+    { id: "erase", hidden: true, title: "Sign out all devices?", note: "Ends AI access and erases your folder choices and 7 days of undo. Your Apple notes stay as is. Signing in again takes a few minutes.", content: `${row({ ...apple, title: "Apple account", state: "ok", sub: account.apple_id })}
 <form class="pair" method="post" action="/erase"><button type="button" class="button" data-click="show" data-show="settings">Stay</button><button type="submit" class="button primary revoke">Sign out</button></form>` },
   ], { data: { next: input.next ?? "/settings", mark: input.mark, ...(needs ? {} : { apps: String(apps.length), unused: String(!lastCall) }) } });
 }

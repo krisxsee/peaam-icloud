@@ -3,6 +3,7 @@
 ### Changed
 - AI knows which totals update by themselves and which it has to update.
 - AI sees the time a note last changed, so it knows which is newer.
+- Settings has clearer names: Account & devices, and Connect AI, now above Shared folders.
 ## 0.9.5 - 2026-12-25
 ### Added
 - Math is live: change a price and Notes recalculates the answers.
