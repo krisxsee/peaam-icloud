@@ -400,7 +400,6 @@ type SettingsInput = {
   /** The host's own row, when it adds one. */
   access: Access | null;
   devices: { id: string; device: string | null; visited: number; here: boolean }[];
-  erasable: boolean;
   /** The group to show open: `devices` or `ai`. */
   open?: string;
 };
@@ -435,7 +434,7 @@ export function settingsPage(input: SettingsInput): string {
       : needs === "device" ? row({ ...apple, state: "bad", sub: "Needs approval on your device", id: "pcs", action: `<button type="button" class="button small primary" data-click="armPcs" data-busy="Approve">Approve</button>` })
       : group({ ...apple, state: "ok", sub: account.apple_id }, [
         ...input.devices.map((d) => row({ icon: DEVICE_ICONS[d.device ?? ""] ?? ICONS.computer, title: d.device ?? "Browser", sub: d.here ? "This device" : `Used ${ago(d.visited)}`, action: post("/logout", "device", d.id, "Disconnect") })),
-        ...(input.erasable ? [row({ icon: ICONS.trash, state: "danger", title: "All devices", sub: "Erases all Peaam data", action: `<button type="button" class="link danger" data-click="show" data-show="erase">${bold("Sign out")}</button>` })] : []),
+        row({ icon: ICONS.trash, state: "danger", title: "All devices", sub: "Erases all Peaam data", action: `<button type="button" class="link danger" data-click="show" data-show="erase">${bold("Sign out")}</button>` }),
       ], input.open === "devices"),
     ...(access ? [row({ ...access, state: access.bad ? "bad" : "ok", action: accessAction(access) })] : []),
     apps.length && !needs && !paused
