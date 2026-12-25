@@ -428,7 +428,7 @@ export function settingsPage(input: SettingsInput): string {
   const title = needs && access?.bad ? "Two things need you" : needs || access?.bad ? "One thing needs you" : "Settings";
   return page("Settings", [
     { id: "settings", title, content: rows.join("\n") },
-    { id: "sign-out", hidden: true, title: "Sign out?", note: "This ends AI access and erases temporary data. Next time, Peaam will need a while to index your notes again.", content: `${row({ ...apple, state: "ok", sub: account.apple_id })}
+    { id: "sign-out", hidden: true, title: "Sign out?", note: "This signs you out on every device, disconnects your AI apps, and erases your folder choices and 7 days of undo history. Your notes stay in Apple Notes as is. Next time, your folders take a few minutes to load.", content: `${row({ ...apple, state: "ok", sub: account.apple_id })}
 <form class="pair" method="post" action="/logout"><button type="button" class="button" data-click="show" data-show="settings">Stay</button><button type="submit" class="button primary">Sign out</button></form>` },
   ], { data: { next: input.next ?? "/settings", mark: input.mark, ...(needs ? {} : { apps: String(apps.length), unused: String(!lastCall) }) } });
 }

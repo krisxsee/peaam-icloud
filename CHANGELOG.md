@@ -2,6 +2,8 @@
 ## Unreleased
 ### Added
 - Math is live: change a price and Notes recalculates the answers.
+### Changed
+- Sign out says what it ends and erases before you confirm.
 ### Fixed
 - Bug fixes and improvements.
 ## 0.9.4 - 2026-12-24

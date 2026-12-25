@@ -44,4 +44,4 @@ The AI thinks, Peaam does the work.
 ## Any person
 - An AI sees only what is shared now, and a change to sharing counts from the next call.
 - Nobody sees or changes another person's notes.
-- Signing out deletes everything Peaam kept, and the notes stay in Apple.
+- Signing out ends every device and AI app and deletes everything Peaam kept, and the notes stay in Apple as is. The screen says so first.
