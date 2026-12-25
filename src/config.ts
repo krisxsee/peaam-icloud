@@ -12,5 +12,5 @@ export const WEB_COOKIE = "web_session";
 // A browser stays signed in 30 days from its last visit.
 export const WEB_SESSION_TTL = 30 * 24 * 60 * 60 * 1000;
 export const WEB_COOKIE_OPTIONS = { path: "/", httpOnly: true, sameSite: "Lax", secure: BASE_URL.startsWith("https://"), maxAge: WEB_SESSION_TTL / 1000 } as const;
-// The same write resent within this window is a retry, never a second write.
+// The same write resent within this window counts as a retry.
 export const RETRY_MS = 10 * 60 * 1000;

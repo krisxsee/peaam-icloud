@@ -23,7 +23,7 @@ type Style = { fill: string; stroke: string; strokeWidth: number; opacity: numbe
 export const CANVAS = 768;
 const STEP = 3; // points between samples along an outline; Notes smooths the rest
 const FILL_STEP = 12; // points between samples along a fill row, which is straight
-const FILL_MAX = 10; // widest fill row: a hand colors side to side
+const FILL_MAX = 10; // widest fill row
 // Labels use Notes' handwriting font, its family and PostScript names captured from Notes text boxes.
 const FAMILY = "Bradley Hand", FONT = "BradleyHandITCTT-Bold";
 const SWAY = 1.2; // points the paper drifts at most under a swaying drawing
@@ -360,7 +360,7 @@ const drift = ([x, y]: Point): Point => [
 
 function inkOf(text: string | undefined): Ink | undefined {
   const name = text?.toLowerCase().replace(/[^a-z]/g, "");
-  // The longest name wins, so "pencil" is the pencil and never the pen.
+  // The longest name wins, so "pencil" beats "pen".
   return name ? INKS.filter((ink) => name.startsWith(ink)).sort((a, b) => b.length - a.length)[0] : undefined;
 }
 const WEIGHTS = ["thin", "medium", "thick"] as const;

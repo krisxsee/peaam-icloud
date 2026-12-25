@@ -4,7 +4,7 @@ The choice, then why.
 - Notes stay in Apple: less to leak, one source of truth.
 - Unofficial API: the only way in.
 - Each sign-in goes to Apple once, never retried: Apple locks accounts that retry.
-- Advanced Data Protection stays on, and the user approves access on a device: turning it off would weaken their iCloud security.
+- Works with Advanced Data Protection: turning it off would weaken the user's iCloud security.
 - Changes are saved the way Apple devices save them: devices then merge them, so Peaam needs no sync of its own.
 - Ask Apple what changed before reading or changing a note again: an unchanged note needs no second download, and one the user just moved is still found.
 ## Service
@@ -13,7 +13,7 @@ The choice, then why.
 - Files open on separate servers that start and stop with demand: opening files takes the most memory, and a malicious file can't reach accounts.
 - Sign-in pauses for 15 minutes after three wrong passwords, and for 24 hours after three more: a user has room for typos, and an attacker gets few guesses.
 - AI calls are limited per account, never per address: an AI stuck in a loop can't flood Apple, and AI apps share servers, so an address limit would lock out everyone behind them.
-- Each account has its own key, opened by what the user holds: a stolen disk opens nothing.
+- Each account has its own key, opened by what the user holds: a stolen disk can't be read.
 - A new Apple password starts the account fresh: the old key can't be opened.
 - In development, signing in at localhost lets the test bridge in: tests need no consent. A server with its own `DATA_KEY` has no such way in.
 ## Editing

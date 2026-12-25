@@ -1,5 +1,5 @@
 # One machine, one disk. Never scale this above one machine: SQLite lives on the volume.
-# No volume snapshots: sign out must leave no copy of the user's session, and users can sign in again.
+# No volume snapshots: sign out must leave no copy of the user's session.
 app = "peaam"
 primary_region = "sjc"
 

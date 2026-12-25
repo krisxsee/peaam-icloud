@@ -1,5 +1,4 @@
 # Contributing
-Thanks for helping make Peaam better.
 ## Report a bug
 - Open an [issue](https://github.com/krisxsee/peaam-icloud/issues/new): what you asked your AI, what happened, what you expected.
 - Keep note content, passwords and personal data out of it.
