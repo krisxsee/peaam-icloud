@@ -22,8 +22,8 @@ export type Report = { kind: "feedback" | "idea" | "bug"; summary: string; code:
 /** A fault with quoted text and addresses removed: where it happened, its message and first frames, and the user's support code when a call raised it. */
 export type Fault = { where: string; message: string; stack: string; code?: string };
 export type AddonUser = { id: string; key: string; email: string };
-/** A row in settings that can pause AI access: `open` allows it, `bad` asks the user to act. `waiting` and `refusal` are what settings and the AI say. */
-export type Access = { open: boolean; bad: boolean; icon: string; title: string; sub: string; action: { label: string; path: string; post: boolean }; waiting: string; refusal: string };
+/** A row in settings that can pause AI access: `open` allows it, `bad` asks the user to act. `waiting` and `refusal` are what settings and the AI say. `leaving` is what the sign out all devices step adds. */
+export type Access = { open: boolean; bad: boolean; icon: string; title: string; sub: string; action: { label: string; path: string; post: boolean }; waiting: string; refusal: string; leaving?: string };
 export type Host = { dir: string; origin: string; page: typeof page };
 
 const path = resolve(DATA_DIR, "addon.js");

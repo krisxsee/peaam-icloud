@@ -451,7 +451,7 @@ export function settingsPage(input: SettingsInput): string {
   const title = needs && access?.bad ? "Two things need you" : needs || access?.bad ? "One thing needs you" : "Settings";
   return page("Settings", [
     { id: "settings", title, content: rows.join("\n") },
-    { id: "erase", hidden: true, title: "Sign out all devices?", note: "Ends AI access and erases your folder choices and 7 days of undo. Your Apple notes stay as is. Signing in again takes a few minutes.", content: `${row({ ...apple, title: "Apple account", state: "ok", sub: account.apple_id })}
+    { id: "erase", hidden: true, title: "Sign out all devices?", note: `Ends AI access and erases your folder choices and 7 days of undo. Your Apple notes stay as is. Signing in again takes a few minutes.${access?.leaving ? ` ${esc(access.leaving)}` : ""}`, content: `${row({ ...apple, title: "Apple account", state: "ok", sub: account.apple_id })}
 <form class="pair" method="post" action="/erase"><button type="button" class="button" data-click="show" data-show="settings">Stay</button><button type="submit" class="button primary revoke">Sign out</button></form>` },
   ], { data: { next: input.next ?? "/settings", mark: input.mark, ...(needs ? {} : { apps: String(apps.length), unused: String(!lastCall) }) } });
 }
