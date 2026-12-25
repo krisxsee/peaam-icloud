@@ -24,6 +24,8 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - When Apple needs something, such as new terms or an approval, the user learns what, and folder choices stay.
 - When iCloud web access is off, only that user sees how to turn it on, and Try again continues.
 - Only a clear refusal from Apple signs the user out, never an outage.
+- A failed sign-in shows one reason: Apple is busy or refused, wrong password, account locked at Apple, or device limit.
+- When Apple refuses an account already signed in on 3 devices, the reason is the device limit.
 - When the connection to Apple ends, the AI gets the settings link to pass on.
 ## Sharing
 - An AI reaches only shared folders. Everything else reads as not found.

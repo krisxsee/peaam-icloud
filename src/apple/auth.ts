@@ -16,6 +16,16 @@ function refused(step: string, why: unknown) {
   alert("sign-in", new Error(`${step}: ${why}`));
 }
 
+const WRONG_PASSWORD = "That password doesn't match this Apple ID.";
+const LOCKED = "-20209";
+const DEVICE_LIMIT = 3;
+// Why Apple turned a sign-in down, in one line for the user.
+function reason(s: Session, code: unknown): string {
+  if (String(code) === LOCKED) return "Your account is locked at Apple. Unlock it at iforgot.apple.com.";
+  if (webSessions.count(s.accountName) >= DEVICE_LIMIT) return "Device limit reached. Sign out on another device.";
+  return "Apple is busy and refused this sign-in. Try again in a minute.";
+}
+
 const APPLE_AUTH = "https://idmsa.apple.com/appleauth/auth";
 const WIDGET_KEY = "d39ba9916b7251055b22c7f910e2ea796ee65e98b2ddecea8f5dde8d9d1a815d";
 const IDMSA_COOKIES = ["aasp", "idp01", "acn01"];
@@ -173,7 +183,7 @@ authRoutes.post("/signin-init", async (c) => {
       return c.json({ ok: false, again: true });
     }
     refused("start", `${res.status} ${code ?? ""}`);
-    return c.json({ ok: false, error: json?.serviceErrors?.[0]?.message ?? `Apple refused the sign-in (${res.status}). Wait a minute and try again.` });
+    return c.json({ ok: false, error: reason(s, code) });
   }
   return c.json({ ok: true, body: json });
 });
@@ -184,13 +194,14 @@ authRoutes.post("/signin-complete", async (c) => {
     body: { accountName: s.accountName, rememberMe: true, trustTokens: [], m1: body.m1, m2: body.m2, c: body.cc },
   });
   // Only Apple's clear "wrong" counts as a guess, never an outage or a throttle.
-  const wrong = res.status === 401 || res.status === 403;
+  const code = res.ok || res.status === 409 ? null : ((await res.json().catch(() => null)) as any)?.serviceErrors?.[0]?.code;
+  const wrong = (res.status === 401 || res.status === 403) && String(code) !== LOCKED;
   if (wrong) noteFail(failKeys(c, s.accountName));
-  if (!wrong && ![200, 409].includes(res.status)) refused("password", res.status);
+  if (!wrong && ![200, 409].includes(res.status)) refused("password", `${res.status} ${code ?? ""}`);
   return c.json({
     ok: res.status === 200,
     needsMfa: res.status === 409,
-    error: res.ok || res.status === 409 ? null : wrong ? "The Apple ID or password is incorrect." : `Apple refused the sign-in (${res.status}). Wait a minute and try again.`,
+    error: res.ok || res.status === 409 ? null : wrong ? WRONG_PASSWORD : reason(s, code),
   });
 });
 
@@ -310,7 +321,7 @@ authRoutes.post("/guest", async (c) => {
   const opened = addon.guest.open(typeof body.password === "string" ? body.password : "");
   if (opened === "wrong") {
     noteFail(failKeys(c, s.accountName));
-    return c.json({ ok: false, error: "The Apple ID or password is incorrect." });
+    return c.json({ ok: false, error: WRONG_PASSWORD });
   }
   if (opened === "missing" || !accounts.get(opened.id)) return c.json({ ok: false, error: "This account isn't ready yet. Try again later." });
   const { id, key } = opened;

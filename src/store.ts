@@ -235,6 +235,9 @@ export const webSessions = {
     if (!row || row.expires_at < now() || !unlockWith(row.account_id, id, row.key)) return null;
     return accounts.get(row.account_id);
   },
+  /** How many browsers are signed in to this Apple ID. */
+  count: (appleId: string): number =>
+    db.query<{ n: number }, [string, number]>("SELECT count(*) n FROM web_sessions JOIN accounts ON accounts.id = account_id WHERE apple_key = ? AND expires_at > ?").get(lookupHash(appleId), now())!.n,
   // Each visit moves the end 30 days out.
   renew(id: string) {
     db.run("UPDATE web_sessions SET expires_at = ? WHERE id = ?", [now() + WEB_SESSION_TTL, sha256(id)]);
