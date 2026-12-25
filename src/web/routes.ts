@@ -1,10 +1,11 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { streamSSE } from "hono/streaming";
 import { AppleClient, ReconnectError, reasonOf, type ReconnectReason } from "../apple/client";
 import { allowedFromGrants, foldersIndex, forgetAccount, loadIndex, regrant, resumeIndex, watch } from "../core/index";
 import { folderTree, grantsFromSelection, loadTree, treeMark, type FolderNode } from "../core/scope";
 import { BASE_URL, WEB_COOKIE, WEB_COOKIE_OPTIONS } from "../config";
+import { sha256 } from "../crypto";
 import { allowBridge, connectedApp, foreign, issueCode, resolveClient, returnsTo } from "../oauth";
 import { addon, addonUser } from "../addon";
 import { accounts, grants, kept, oauth, webSessions, type Account, type Grant } from "../store";
@@ -13,6 +14,15 @@ import { connectPage, consentPage, expiredPage, foldersPage, settingsPage, signI
 type Env = { Variables: { account: Account } };
 
 export const webRoutes = new Hono<Env>();
+
+// An iPad says it is a Mac, but only an iPad has a touch screen.
+const deviceOf = (agent = "", touch: boolean): string =>
+  /iPhone/.test(agent) ? "iPhone" : /iPad/.test(agent) || (/Macintosh/.test(agent) && touch) ? "iPad" : (agent.match(/Android|Windows|Linux/)?.[0] ?? (/Macintosh/.test(agent) ? "Mac" : "Browser"));
+// People share an account the host keeps, so each sees only their own browser there and can't erase it.
+const devices = (c: Context, account: Account) => {
+  const own = sha256(getCookie(c, WEB_COOKIE)!);
+  return webSessions.list(account.id).map((d) => ({ ...d, device: d.device ?? (d.id === own ? deviceOf(c.req.header("User-Agent"), false) : null), here: d.id === own })).filter((d) => d.here || !addon?.keeps(account.id));
+};
 
 // Pages always show the account as it is now, so Back asks again.
 webRoutes.use("*", async (c, next) => {
@@ -135,6 +145,7 @@ function reconnectHtml(c: any, e: unknown) {
 // Pushes the page's live state: the folder walk, the connected apps and the AI's first call.
 webRoutes.get("/events", (c) => {
   const id = c.get("account").id;
+  webSessions.name(getCookie(c, WEB_COOKIE)!, deviceOf(c.req.header("User-Agent"), Number(c.req.query("touch")) > 1));
   return streamSSE(c, async (stream) => {
     let needs: ReconnectReason | null = null;
     const client = await AppleClient.load(id).catch((e) => {
@@ -217,14 +228,14 @@ webRoutes.get("/settings", async (c) => {
   if (live.length < current.length && complete) grants.replace(account.id, live);
   const revoked = !!kept.get(account.id, "revoked");
   if (!(complete ? live : current).length && !needs && !revoked) return c.redirect("/folders");
-  return c.html(settingsPage({ account: accounts.get(account.id)!, grants: live, shared: allowedFromGrants(live, index), tree: nodes, lastCall: kept.get<number>(account.id, "last_call"), apps: await Promise.all(oauth.clients(account.id).map(connectedApp)), building, needs, revoked, next, mark: treeMark(index), access: addon?.access(addonUser(account)) ?? null }));
+  return c.html(settingsPage({ account: accounts.get(account.id)!, grants: live, shared: allowedFromGrants(live, index), tree: nodes, lastCall: kept.get<number>(account.id, "last_call"), apps: await Promise.all(oauth.clients(account.id).map(connectedApp)), building, needs, revoked, next, mark: treeMark(index), access: addon?.access(addonUser(account)) ?? null, devices: devices(c, account), erasable: !addon?.keeps(account.id), open: c.req.query("open") }));
 });
 
 // Disconnect ends one app: its tokens stop on the next call, the others keep working.
 webRoutes.post("/disconnect", async (c) => {
   const { client } = await c.req.parseBody();
   if (typeof client === "string") oauth.revokeClient(c.get("account").id, client);
-  return c.redirect("/settings");
+  return c.redirect("/settings?open=ai");
 });
 
 webRoutes.post("/terms/check", async (c) => {
@@ -249,12 +260,22 @@ webRoutes.post("/pcs", async (c) => {
   }
 });
 
-// Sign out deletes the account and everything it owns: Apple session, keys, folder choices, index, tokens, kept values.
-// On an account the host keeps, it ends only this browser's sign-in.
-webRoutes.post("/logout", (c) => {
-  const id = c.get("account").id;
-  if (addon?.keeps(id)) webSessions.end(getCookie(c, WEB_COOKIE)!);
-  else forgetAccount(id);
+// Ends one browser's sign-in, this one or another. The account and its apps stay.
+webRoutes.post("/logout", async (c) => {
+  const account = c.get("account");
+  const { device } = await c.req.parseBody();
+  const chosen = devices(c, account).find((d) => d.id === device);
+  if (chosen) webSessions.end(account.id, chosen.id);
+  if (!chosen?.here) return c.redirect("/settings?open=devices");
+  deleteCookie(c, WEB_COOKIE, { path: "/" });
+  return c.redirect("/");
+});
+
+// Deletes the account and everything it owns: Apple session, keys, folder choices, index, sign-ins, tokens, kept values.
+webRoutes.post("/erase", (c) => {
+  const { id } = c.get("account");
+  if (addon?.keeps(id)) return c.redirect("/settings");
+  forgetAccount(id);
   deleteCookie(c, WEB_COOKIE, { path: "/" });
   return c.redirect("/");
 });

@@ -48,7 +48,7 @@ Your notes stay in Apple. We keep only what's needed to work with your notes.
 - Your AI reaches only the folders you share. Password-locked notes stay read-only.
 - One account never sees another's data.
 - For 7 days, an earlier version of a note can come back, exactly as it was. Deleted notes go to Recently Deleted.
-- Sign out, or 30 idle days, deletes everything we hold.
+- Sign out all devices in Settings, or 30 idle days, deletes everything we hold.
 
 > [!NOTE]
 > Found a way to break one? Report it through [GitHub](https://github.com/krisxsee/peaam-icloud/security/advisories/new)

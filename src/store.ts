@@ -108,6 +108,8 @@ CREATE INDEX IF NOT EXISTS calls_at ON calls (at);
 `);
 // Calls saved before reasons were kept have none.
 if (!db.query("SELECT 1 FROM pragma_table_info('calls') WHERE name = 'why'").get()) db.exec("ALTER TABLE calls ADD COLUMN why TEXT");
+// Sign-ins saved before devices were listed have none; their next visit names them.
+if (!db.query("SELECT 1 FROM pragma_table_info('web_sessions') WHERE name = 'device'").get()) db.exec("ALTER TABLE web_sessions ADD COLUMN device TEXT");
 // The shape of each note's text; an older one is fetched again, while versions and everything else stay.
 const TEXT_SCHEMA = "2";
 if (metaGet("text_schema") !== TEXT_SCHEMA) {
@@ -238,12 +240,18 @@ export const webSessions = {
   /** How many browsers are signed in to this Apple ID. */
   count: (appleId: string): number =>
     db.query<{ n: number }, [string, number]>("SELECT count(*) n FROM web_sessions JOIN accounts ON accounts.id = account_id WHERE apple_key = ? AND expires_at > ?").get(lookupHash(appleId), now())!.n,
+  /** The account's signed-in browsers, last used first. */
+  list: (accountId: string): { id: string; device: string | null; visited: number }[] =>
+    db.query<{ id: string; device: string | null; visited: number }, [number, string, number]>("SELECT id, device, expires_at - ? visited FROM web_sessions WHERE account_id = ? AND expires_at > ? ORDER BY expires_at DESC").all(WEB_SESSION_TTL, accountId, now()),
+  name(cookie: string, device: string) {
+    db.run("UPDATE web_sessions SET device = ? WHERE id = ? AND device IS NULL", [device, sha256(cookie)]);
+  },
   // Each visit moves the end 30 days out.
   renew(id: string) {
     db.run("UPDATE web_sessions SET expires_at = ? WHERE id = ?", [now() + WEB_SESSION_TTL, sha256(id)]);
   },
-  end(id: string) {
-    db.run("DELETE FROM web_sessions WHERE id = ?", [sha256(id)]);
+  end(accountId: string, id: string) {
+    db.run("DELETE FROM web_sessions WHERE id = ? AND account_id = ?", [id, accountId]);
   },
 };
 
