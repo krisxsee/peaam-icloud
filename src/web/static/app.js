@@ -23,10 +23,12 @@ const show = (id) => change(() => {
 });
 
 const folders = () => [...document.querySelectorAll(".item")].map((e) => ({ box: e.querySelector(".check"), fold: e.querySelector(".fold"), above: e.closest(".children")?.previousElementSibling.querySelector(".check") }));
-// A refreshed picker keeps the user's folds and ticks; a new folder takes its parent's.
+// A refreshed page keeps the user's folds and ticks; a new folder takes its parent's.
 function keepChoices() {
   const was = new Map(folders().map(({ box, fold }) => [box.value, { on: box.checked, open: fold?.ariaExpanded, focused: box === document.activeElement }]));
+  const open = [...document.querySelectorAll("details")].map((d) => d.open);
   return () => {
+    document.querySelectorAll("details").forEach((d, i) => { d.open = open[i]; });
     for (const { box, fold, above } of folders()) {
       const old = was.get(box.value);
       if (fold && old?.open) fold.ariaExpanded = old.open;
@@ -289,7 +291,7 @@ let touched = false;
 let ticked = false;
 const page = { next: "/settings", ...document.body.dataset };
 function follow() {
-  live = new EventSource("/events");
+  live = new EventSource("/events?touch=" + navigator.maxTouchPoints);
   live.onmessage = (e) => {
     const r = JSON.parse(e.data);
     if (page.apps && (r.apps > Number(page.apps) || (page.unused === "true" && r.lastCall))) return go("/settings");

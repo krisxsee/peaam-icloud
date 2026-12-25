@@ -93,7 +93,7 @@ export function watch(accountId: string, fn: () => void): () => void {
 }
 export const changed = (accountId: string) => { for (const fn of watchers.get(accountId) ?? []) fn(); };
 
-/** Sign out and the 30-day purge: removes the account from the database and memory. */
+/** Signing out all devices and the 30-day purge: removes the account from the database and memory. */
 export function forgetAccount(accountId: string) {
   cache.delete(accountId);
   lock(accountId);

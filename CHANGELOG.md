@@ -2,6 +2,11 @@
 ## Unreleased
 ### Added
 - Math is live: change a price and Notes recalculates the answers.
+- Settings lists your signed-in devices, and you can disconnect any of them.
+- Sign out all devices in Settings deletes everything we hold.
+### Changed
+- Disconnecting a device ends only that one. Your AI stays connected.
+- Sign out says what it ends and erases before you confirm.
 ### Fixed
 - Bug fixes and improvements.
 ## 0.9.4 - 2026-12-24

@@ -12,7 +12,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 
 // Values and names follow the Figma file. Light only, like it.
 const CSS = `
-:root { --color-blue-50: #f0f8fe; --color-blue-500: #2f6bea; --color-blue-700: #475680; --color-blue-900: #17306b; --color-white-100: #fff; --color-pink-500: #e94695;
+:root { --color-blue-50: #f0f8fe; --color-blue-500: #2f6bea; --color-blue-700: #475680; --color-blue-900: #17306b; --color-white-100: #fff; --color-pink-500: #e94695; --color-red-500: #d4254a;
   --space-4: 4px; --space-8: 8px; --space-12: 12px; --space-16: 16px; --space-24: 24px; --space-48: 48px; --radius-16: 16px; --radius-48: 48px; --radius-999: 999px;
   --snap: cubic-bezier(.2,.7,.2,1); --opacity-white-30: rgba(255,255,255,.3); --opacity-blue-900-3: rgba(23,48,107,.03); --glass-edge: inset .8px .8px #fff, inset -.8px -.8px #fff, inset 7px 7px 12px rgba(0,0,0,.023), inset -7px -7px 12px rgb(250,255,255); --glass: var(--glass-edge), 0 44px 100px var(--opacity-blue-900-3);
   --sf-pro: -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif; --settle: cubic-bezier(.22,1,.36,1);
@@ -50,10 +50,13 @@ footer { margin-top: auto; padding-top: var(--space-24); text-align: center; fon
 /* A line that opens into its explanation. */
 details, .note { width: 100%; max-width: 480px; text-align: center; font: var(--text-caption); }
 summary { display: flex; align-items: center; justify-content: center; gap: var(--space-4); padding: var(--space-12); margin-block: -12px; font: var(--text-button-small); color: var(--color-blue-500); cursor: pointer; list-style: none; -webkit-user-select: none; user-select: none; } summary::-webkit-details-marker { display: none; }
-summary svg { transition: rotate .3s var(--snap); } [open] > summary svg { rotate: 180deg; }
+summary > svg { transition: rotate .3s var(--snap); } [open] > summary > svg { rotate: 180deg; }
 details::details-content { content-visibility: visible; visibility: hidden; display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .3s var(--snap), opacity .2s, visibility .3s; }
 details[open]::details-content { grid-template-rows: 1fr; visibility: visible; opacity: 1; }
 details p, .note { line-height: 1.4; text-wrap: balance; } details p { min-height: 0; overflow: hidden; } details p::before { content: ""; display: block; height: var(--space-12); }
+/* A settings row that opens into more rows. */
+.group { max-width: none; text-align: left; } .group > summary { justify-content: flex-start; padding: 0; margin: 0; } .group > summary > svg { margin-right: calc(-1 * var(--space-4)); }
+.group .texts { color: var(--color-blue-700); } .group > div { min-height: 0; overflow: hidden; } .group .stack { padding-top: var(--space-24); }
 footer a { color: inherit; }
 .button { display: flex; align-items: center; justify-content: center; gap: var(--space-12); width: 100%; padding: var(--space-16) var(--space-12); border-radius: var(--radius-999); font: var(--text-button); color: var(--color-blue-900); background: var(--opacity-white-30); box-shadow: var(--glass); }
 /* Under the mouse a main button fades to a brighter fill, and on HDR screens its text to a brighter white. Both are backgrounds, so nothing covers the text. */
@@ -136,10 +139,12 @@ main:has([value=claude]:checked) [data-ai=claude], main:has([value=chatgpt]:chec
 .row.dim { opacity: .5; }
 .badge { flex: none; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; color: var(--color-blue-700); background: var(--opacity-white-30); box-shadow: var(--glass); }
 .badge.ok { background: var(--color-blue-500); color: var(--color-white-100); box-shadow: none; }
+.badge.danger { color: var(--color-red-500); }
 .badge.bad { background: var(--color-pink-500); color: var(--color-white-100); box-shadow: none; }
 .texts { flex: 1; display: grid; gap: var(--space-4); font: var(--text-caption); overflow-wrap: anywhere; }
 .texts b { font: var(--text-title); color: var(--color-blue-900); }
 .link { position: relative; font: var(--text-button-small); color: var(--color-blue-500); white-space: nowrap; }
+.danger { color: var(--color-red-500); }
 .link::after { content: ""; position: absolute; inset: -13px -8px; }
 .item, .ghost { display: flex; align-items: center; gap: var(--space-12); min-height: 44px; }
 .item label { flex: 1; display: flex; align-items: center; gap: var(--space-12); padding: var(--space-8) 0; font: var(--text-body); cursor: pointer; }
@@ -185,10 +190,15 @@ header { view-transition-name: title; } .glass { view-transition-name: box; } .c
 const LOGO = await Bun.file(new URL("./logo.svg", import.meta.url)).text();
 
 const ICONS = {
-  apple: `<path d="M16.4 12.6c0-2.3 1.9-3.4 2-3.5-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.8-3.5.8-.7 0-1.8-.8-3-.8-1.6 0-3 .9-3.8 2.3-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.7 3-.7s1.8.7 3 .7c1.3 0 2.1-1.1 2.8-2.3.9-1.3 1.3-2.6 1.3-2.6s-2.5-1-2.5-3.7zM14.1 5.8c.6-.8 1.1-1.9.9-3-.9 0-2 .6-2.7 1.4-.6.7-1.1 1.8-1 2.9 1.1.1 2.1-.5 2.8-1.3z" fill="currentColor"/>`,
+  apple: `<path transform="translate(1 -1)" d="M16.4 12.6c0-2.3 1.9-3.4 2-3.5-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.8-3.5.8-.7 0-1.8-.8-3-.8-1.6 0-3 .9-3.8 2.3-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.7 3-.7s1.8.7 3 .7c1.3 0 2.1-1.1 2.8-2.3.9-1.3 1.3-2.6 1.3-2.6s-2.5-1-2.5-3.7zM14.1 5.8c.6-.8 1.1-1.9.9-3-.9 0-2 .6-2.7 1.4-.6.7-1.1 1.8-1 2.9 1.1.1 2.1-.5 2.8-1.3z" fill="currentColor"/>`,
   folder: `<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4l2 2h9A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="currentColor"/>`,
   spark: `<path d="M12 5l1.8 5.2L19 12l-5.2 1.8L12 19l-1.8-5.2L5 12l5.2-1.8z" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>`,
   chev: `<path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`,
+  newSpark: `<path d="M12 4.6l2 5.4 5.4 2-5.4 2-2 5.4-2-5.4-5.4-2 5.4-2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>`,
+  phone: `<path d="M8.5 2.5h7A1.8 1.8 0 0 1 17.3 4.3v15.4a1.8 1.8 0 0 1-1.8 1.8h-7a1.8 1.8 0 0 1-1.8-1.8V4.3a1.8 1.8 0 0 1 1.8-1.8z" fill="currentColor"/>`,
+  tablet: `<path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="currentColor"/>`,
+  computer: `<path d="M6 5h12a1.5 1.5 0 0 1 1.5 1.5V15h-15V6.5A1.5 1.5 0 0 1 6 5zM2.5 16.5h19a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2z" fill="currentColor"/>`,
+  trash: `<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10.2 10.5v5.5M13.8 10.5v5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
   attention: `<path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 7.5v5M12 16.2v.1" fill="none" stroke="var(--color-pink-500)" stroke-width="2" stroke-linecap="round"/>`,
   info: `<path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 11v5M12 7.8v.1" fill="none" stroke="var(--color-blue-500)" stroke-width="2" stroke-linecap="round"/>`,
 };
@@ -389,6 +399,10 @@ type SettingsInput = {
   mark: string;
   /** The host's own row, when it adds one. */
   access: Access | null;
+  devices: { id: string; device: string | null; visited: number; here: boolean }[];
+  erasable: boolean;
+  /** The group to show open: `devices` or `ai`. */
+  open?: string;
 };
 
 const ago = (ms: number) => {
@@ -396,7 +410,11 @@ const ago = (ms: number) => {
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(ms).toLocaleDateString();
 };
 
-const row = (r: { icon: string; state?: "ok" | "bad"; title: string; sub: string; action?: string; dim?: boolean; id?: string }) => `<div class="row${r.dim ? " dim" : ""}"><div class="badge ${r.state ?? ""}">${svg(r.icon)}</div><div class="texts"><b>${esc(r.title)}</b><span${r.id ? ` id="${r.id}" role="status"` : ""}>${esc(r.sub)}</span></div>${r.action ?? ""}</div>`;
+type Row = { icon: string; state?: "ok" | "bad" | "danger"; title: string; sub: string; action?: string; dim?: boolean; id?: string };
+const row = (r: Row, tag = "div") => `<${tag} class="row${r.dim ? " dim" : ""}"><div class="badge ${r.state ?? ""}">${svg(r.icon)}</div><div class="texts"><b>${esc(r.title)}</b><span${r.id ? ` id="${r.id}" role="status"` : ""}>${esc(r.sub)}</span></div>${r.action ?? ""}</${tag}>`;
+const group = (r: Row, rows: string[], open: boolean) => `<details class="group"${open ? " open" : ""}>${row({ ...r, action: icon("chev", 20) }, "summary")}<div><div class="stack">${rows.join("\n")}</div></div></details>`;
+const post = (path: string, name: string, value: string, label: string) => `<form method="post" action="${path}"><input type="hidden" name="${name}" value="${esc(value)}"><button type="submit" class="link">${bold(label)}</button></form>`;
+const DEVICE_ICONS: Record<string, string> = { iPhone: ICONS.phone, Android: ICONS.phone, iPad: ICONS.tablet };
 
 const accessAction = ({ bad, action: { label, path, post } }: Access) => {
   const look = bad ? "button small primary" : "link", text = bad ? label : bold(label);
@@ -411,25 +429,30 @@ export function settingsPage(input: SettingsInput): string {
   const folders = revoked ? "Access revoked" : !input.grants.length ? "Nothing shared yet" : `${input.grants.length} folder${input.grants.length === 1 ? "" : "s"}, ${input.building ? "finding your notes" : `${notes} note${notes === 1 ? "" : "s"}`}`;
 
   const apple = { icon: ICONS.apple, title: "Apple account" } as const;
+  const ai = { icon: ICONS.spark, title: "Your AI" } as const;
   const rows = [
     needs === "signin" ? row({ ...apple, state: "bad", sub: "Apple sign-in expired", action: `<a class="button small primary" href="/?next=%2Fsettings">Reconnect</a>` })
       : needs === "device" ? row({ ...apple, state: "bad", sub: "Needs approval on your device", id: "pcs", action: `<button type="button" class="button small primary" data-click="armPcs" data-busy="Approve">Approve</button>` })
-      : row({ ...apple, state: "ok", sub: account.apple_id, action: `<button type="button" class="link" data-click="show" data-show="sign-out">${bold("Sign out")}</button>` }),
+      : group({ ...apple, state: "ok", sub: account.apple_id }, [
+        ...input.devices.map((d) => row({ icon: DEVICE_ICONS[d.device ?? ""] ?? ICONS.computer, title: d.device ?? "Browser", sub: d.here ? "This device" : `Used ${ago(d.visited)}`, action: post("/logout", "device", d.id, "Disconnect") })),
+        ...(input.erasable ? [row({ icon: ICONS.trash, state: "danger", title: "All devices", sub: "Erases all Peaam data", action: `<button type="button" class="link danger" data-click="show" data-show="erase">${bold("Sign out")}</button>` })] : []),
+      ], input.open === "devices"),
     ...(access ? [row({ ...access, state: access.bad ? "bad" : "ok", action: accessAction(access) })] : []),
     row({ icon: ICONS.folder, state: needs || input.building ? undefined : revoked ? "bad" : "ok", title: "Shared folders", sub: folders, dim: !!needs, action: needs ? "" : `<a class="link" href="/folders">${bold("Edit")}</a>` }),
-    row({
-      icon: ICONS.spark, state: !needs && !paused && apps.length && lastCall ? "ok" : undefined, title: "Your AI", dim: !!needs,
-      sub: needs ? "Waiting for your Apple account" : paused ? paused : !apps.length ? "Not connected yet" : lastCall ? `Last used ${ago(lastCall)}` : "Connected. Try: “Find my notes about travel.”",
-      action: needs || paused ? "" : `<a class="${apps.length ? "link" : "button small primary"}" href="/connect">${apps.length ? bold("Connect more") : "Connect"}</a>`,
-    }),
-    ...apps.map((a) => row({ icon: ICONS.spark, title: a.name, sub: a.name === a.host ? "" : a.host, action: `<form method="post" action="/disconnect"><input type="hidden" name="client" value="${esc(a.id)}"><button type="submit" class="link">${bold("Disconnect")}</button></form>` })),
+    apps.length && !needs && !paused
+      ? group({ ...ai, state: lastCall ? "ok" : undefined, sub: lastCall ? `Last used ${ago(lastCall)}` : "Connected. Try: “Find my notes about travel.”" }, [
+        ...apps.map((a) => row({ icon: ICONS.spark, title: a.name, sub: a.name === a.host ? "" : a.host, action: post("/disconnect", "client", a.id, "Disconnect") })),
+        row({ icon: ICONS.newSpark, title: "Connect more", sub: "Add another AI", action: `<a class="link" href="/connect">${bold("Connect")}</a>` }),
+      ], input.open === "ai")
+      : row({ ...ai, dim: !!needs, sub: needs ? "Waiting for your Apple account" : paused || "Not connected yet", action: needs || paused ? "" : `<a class="button small primary" href="/connect">Connect</a>` }),
+    ...(apps.length && (needs || paused) ? apps.map((a) => row({ icon: ICONS.spark, title: a.name, sub: a.name === a.host ? "" : a.host, action: post("/disconnect", "client", a.id, "Disconnect") })) : []),
   ];
 
   // The title changes only when something is broken; each row tells its own state.
   const title = needs && access?.bad ? "Two things need you" : needs || access?.bad ? "One thing needs you" : "Settings";
   return page("Settings", [
     { id: "settings", title, content: rows.join("\n") },
-    { id: "sign-out", hidden: true, title: "Sign out?", note: "This ends AI access and erases temporary data. Next time, Peaam will need a while to index your notes again.", content: `${row({ ...apple, state: "ok", sub: account.apple_id })}
-<form class="pair" method="post" action="/logout"><button type="button" class="button" data-click="show" data-show="settings">Stay</button><button type="submit" class="button primary">Sign out</button></form>` },
+    { id: "erase", hidden: true, title: "Sign out all devices?", note: "Ends AI access and erases your folder choices and 7 days of undo. Your Apple notes stay as is. Signing in again takes a few minutes.", content: `${row({ ...apple, state: "ok", sub: account.apple_id })}
+<form class="pair" method="post" action="/erase"><button type="button" class="button" data-click="show" data-show="settings">Stay</button><button type="submit" class="button primary revoke">Sign out</button></form>` },
   ], { data: { next: input.next ?? "/settings", mark: input.mark, ...(needs ? {} : { apps: String(apps.length), unused: String(!lastCall) }) } });
 }
