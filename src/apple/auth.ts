@@ -9,19 +9,20 @@ import { dropIndex, resumeIndex } from "../core/index";
 import { WEB_COOKIE, WEB_COOKIE_OPTIONS } from "../config";
 import { alert } from "../alert";
 
-// Apple turned a sign-in step down for a reason other than a wrong password or code.
-function refused(step: string, why: unknown) {
+// Apple turned a sign-in step down for a reason other than a wrong password or code. The device limit is only logged.
+function refused(step: string, why: unknown, told?: string | null) {
   console.error(`[signin] ${step}: ${why}`);
-  alert("sign-in", new Error(`${step}: ${why}`));
+  if (told !== TOO_MANY_DEVICES) alert("sign-in", new Error(`${step}: ${why}`));
 }
 
 const WRONG_PASSWORD = "That password doesn't match this Apple ID.";
 const LOCKED = "-20209";
 const DEVICE_LIMIT = 3;
+const TOO_MANY_DEVICES = "Device limit reached. Sign out on another device.";
 // Why Apple turned a sign-in down, in one line for the user.
 function reason(s: Session, code: unknown): string {
   if (String(code) === LOCKED) return "Your account is locked at Apple. Unlock it at iforgot.apple.com.";
-  if (webSessions.count(s.accountName) >= DEVICE_LIMIT) return "Device limit reached. Sign out on another device.";
+  if (webSessions.count(s.accountName) >= DEVICE_LIMIT) return TOO_MANY_DEVICES;
   return "Apple is busy and refused this sign-in. Try again in a minute.";
 }
 
@@ -179,8 +180,9 @@ authRoutes.post("/signin-init", async (c) => {
       s.signinStarted = false;
       return c.json({ ok: false, again: true });
     }
-    refused("start", `${res.status} ${code ?? ""}`);
-    return c.json({ ok: false, error: reason(s, code) });
+    const error = reason(s, code);
+    refused("start", `${res.status} ${code ?? ""}`, error);
+    return c.json({ ok: false, error });
   }
   return c.json({ ok: true, body: json });
 });
@@ -194,11 +196,12 @@ authRoutes.post("/signin-complete", async (c) => {
   const code = res.ok || res.status === 409 ? null : ((await res.json().catch(() => null)) as any)?.serviceErrors?.[0]?.code;
   const wrong = (res.status === 401 || res.status === 403) && String(code) !== LOCKED;
   if (wrong) noteFail(failKeys(c, s.accountName));
-  if (!wrong && ![200, 409].includes(res.status)) refused("password", `${res.status} ${code ?? ""}`);
+  const error = res.ok || res.status === 409 ? null : wrong ? WRONG_PASSWORD : reason(s, code);
+  if (!wrong && ![200, 409].includes(res.status)) refused("password", `${res.status} ${code ?? ""}`, error);
   return c.json({
     ok: res.status === 200,
     needsMfa: res.status === 409,
-    error: res.ok || res.status === 409 ? null : wrong ? WRONG_PASSWORD : reason(s, code),
+    error,
   });
 });
 
