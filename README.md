@@ -43,8 +43,8 @@ Sign in with your Apple ID, pick folders, ask.
 ## Trust
 Your notes stay in Apple. We keep only what's needed to work with your notes.
 - Your Apple password never leaves your browser. A separate key made from it opens your stored data, can't sign in to Apple, and is never stored.
-- Stored data is locked with your own key. Our key and disk alone open nothing.
-- Works with Advanced Data Protection, approved on your device.
+- Someone who steals our disk still can't read your notes.
+- Advanced Data Protection can stay on. You approve access on your iPhone, iPad or Mac.
 - Your AI reaches only the folders you share. Password-locked notes stay read-only.
 - One account never sees another's data.
 - For 7 days, an earlier version of a note can come back, exactly as it was. Deleted notes go to Recently Deleted.
