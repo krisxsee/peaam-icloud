@@ -43,8 +43,8 @@ All lowercase. type: what was done in 1-7 words. Types: feat, fix, refactor, per
 - Every user-visible change adds one line under Unreleased, in the same commit.
 - Group lines under Added, Changed, Deprecated, Removed, Fixed, Security, in that order.
 - One line per change, what a user notices, in README words. Leave out refactors, docs and internals.
-- Release: rename Unreleased to the version and date, set package.json to match, tag `vX.Y.Z`.
-- Patch for fixes and polish, minor for new features, major for breaking changes. Before 1.0.0, breaking changes go in a minor.
+- Release: date the changelog, match the versions, commit, tag `vX.Y.Z`. No version in commit messages.
+- Bump means a minor version, (0.0.1), unless specified. After 0.9.9 goes 1.0.0.
 - When a README feature changes, its changelog line and README line say the same thing.
 ### Where docs live
 - [requirements.md](docs/requirements.md): what, the user's page.

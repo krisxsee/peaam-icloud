@@ -1,13 +1,16 @@
 # Changelog
-## Unreleased
+## 0.9.5 - 2026-12-25
 ### Added
 - Math is live: change a price and Notes recalculates the answers.
-- Settings lists your signed-in devices, and you can disconnect any of them.
-- Sign out all devices in Settings deletes everything we hold.
+- AI sees each drawing it makes.
+- Earlier versions of a note show their files.
+- Settings lists your devices. Disconnect any of them, and your AI stays connected.
 ### Changed
-- Disconnecting a device ends only that one. Your AI stays connected.
-- Sign out says what it ends and erases before you confirm.
+- Sign out all devices in Settings deletes everything we hold, and says so first.
+- When sign-in fails, the message says why.
 ### Fixed
+- Sign-in codes show up on your Apple devices.
+- Files open again, and AI finds notes you just moved.
 - Bug fixes and improvements.
 ## 0.9.4 - 2026-12-24
 ### Changed
