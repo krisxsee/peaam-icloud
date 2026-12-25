@@ -9,7 +9,7 @@ Cowork with Apple Notes. Think together with Claude, ChatGPT or any other favori
 
 
 ## What you get
-- **Work with your voice.** Just talk. Your notes get written, fixed and organized hands-free.
+- **Work with your voice.** Just talk. Your notes get written, fixed and organized hands-free: sorted into folders, merged, split and tagged.
 - **Rich notes.** Works with headings, checklists, tables, highlights, links, tags, drawings, math and code.
 - **Any attachment.** Opens photos, scans and PDFs, or brings them in from the web.
 - **Cloud based.** Works with iPhone, iPad and Mac, even while they sleep.
@@ -17,15 +17,17 @@ Cowork with Apple Notes. Think together with Claude, ChatGPT or any other favori
 - **Control access.** Pick the folders AI works with. Update access any time.
 - **Edit together.** Write in the same note as AI. Your changes stay.
 - **Easy undo.** Brings back earlier versions of a note for 7 days.
-- **Tidy folders.** Sorts notes into folders, merges and splits them, adds tags.
 ## Use cases
-- **Year recap.** The themes, wins and forgotten ideas from your year, each linked to its note.
-- **Context you own.** A Notes folder you choose becomes the shared brain for every AI: decisions, preferences, project context.
-- **Idea collider.** Bumps your notes together to find hidden links and turn them into something new.
-- **Personal wiki.** Turns scattered notes into a wiki, linked both ways and tagged, so every idea stays within reach.
-- **Library.** Tell it what you read, watch or play, and it keeps track with covers, ratings and links to your notes.
-- **Study buddy.** Learns with you: lessons in your notes, and quizzes to check you've got it.
-- **Draw together.** Draws diagrams and doodles in your note, adds to your sketches, and turns your handwriting into notes, lists or plans.
+- **Tidy up.** Sort and clean up your messy notes, so many become a few clear ones.
+- **Skip the copy-paste.** Ask AI to save the useful part of a chat straight to your notes, formatted and in the right place.
+- **Year recap.** See what your year was about: the themes, the wins and the ideas you forgot.
+- **Context you own.** A Notes folder you choose becomes the shared brain for all chats and AI apps.
+- **Idea collider.** Bump your notes together to find hidden links and turn them into something new.
+- **Personal wiki.** Turn scattered notes into a wiki, linked both ways, so every idea stays within reach.
+- **Library.** Keep track of what you read, watch and play, with ratings and links to your notes.
+- **Study buddy.** Learn with lessons in your notes, and quizzes to check you've got it.
+- **Draw together.** Draw diagrams and doodles in your note, and turn your handwriting into notes and back.
+- **Plan anything.** Plan a trip, a wedding or a move in chat, and keep the note up to date as you talk.
 ## Connect
 Beta address: `https://peaam.com/mcp`
 - **Claude** (any plan, Free allows one connector): on the web, Customize > Connectors > Add > Add custom connector. Then use it on any device.
