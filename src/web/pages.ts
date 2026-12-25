@@ -19,9 +19,9 @@ const CSS = `
   --text-page-title: 700 34px/1.125 var(--sf-pro); --text-title: 600 18px/normal var(--sf-pro);
   --text-body: 400 16px/1.5 var(--sf-pro); --text-button: 600 16px/20px var(--sf-pro); --text-button-small: 600 15px/20px var(--sf-pro); --text-caption: 400 15px/normal var(--sf-pro);
   font: var(--text-body); color: var(--color-blue-700); background: var(--color-blue-50); color-scheme: light; -webkit-text-size-adjust: 100%; -webkit-font-smoothing: antialiased; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
-/* On an HDR screen the light shines past white, which CSS colors can't name, so each is a one pixel HDR image. */
-:root { --bright-blue: linear-gradient(color-mix(in srgb, var(--color-blue-500) 95%, var(--color-white-100)) 0 0); --soft-white: linear-gradient(#fff, #fff); }
-@media (dynamic-range: high) { @supports (dynamic-range-limit: no-limit) { :root { --bright-blue: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABEAIAAADA54+dAAAABGNJQ1AJEAABTSMj/gAAAAhjTExJADRKuAA0Srgw6psuAAAAD0lEQVR42mPIkCu4MJsZAAh2AmUvDkdfAAAAAElFTkSuQmCC); --soft-white: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABEAIAAADA54+dAAAABGNJQ1AJEAABTSMj/gAAAAhjTExJACmoEAApqBCNg4JpAAAADElEQVR42mOYswgEAQ0JA7uJ1dB/AAAAAElFTkSuQmCC); } } }
+/* On an HDR screen the light shines past white, which CSS colors can't name, so each is a one pixel HDR image. Safari draws those grey, so it keeps the plain ones. */
+:root { --bright-blue: linear-gradient(color-mix(in srgb, var(--color-blue-500) 95%, var(--color-white-100)) 0 0); --bright-pink: linear-gradient(color-mix(in srgb, var(--color-pink-500) 95%, var(--color-white-100)) 0 0); --soft-white: linear-gradient(#fff, #fff); }
+@media (dynamic-range: high) { @supports (dynamic-range-limit: no-limit) and (not (font: -apple-system-body)) { :root { --bright-white: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABEAIAAADA54+dAAAABGNJQ1AJEAABTSMj/gAAAAhjTExJAE1wOABNcDjOLJQJAAAADElEQVR42mNYOxcEAQ2oA9+yPzNpAAAAAElFTkSuQmCC); --bright-blue: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABEAIAAADA54+dAAAABGNJQ1AJEAABTSMj/gAAAAhjTExJADoLWgA6C1pbPX0fAAAAD0lEQVR42mMorK9qXLoOAAqLAz/lGUn0AAAAAElFTkSuQmCC); --bright-pink: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABEAIAAADA54+dAAAABGNJQ1AJEAABTSMj/gAAAAhjTExJACodzgAqHc46NsB9AAAAD0lEQVR42mOY865kU/dzAA44BCMFy4zCAAAAAElFTkSuQmCC); --soft-white: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABEAIAAADA54+dAAAABGNJQ1AJEAABTSMj/gAAAAhjTExJADSoeAA0qHh1X5qiAAAADElEQVR42mNYzAyCAAfGAfP62zBUAAAAAElFTkSuQmCC); } } }
 html { scrollbar-gutter: stable both-edges; }
 /* Pulling down would reload the page and lose the ticked folders or the code step. */
 html:has(.tree, #code:not([hidden])) { overscroll-behavior-y: none; }
@@ -56,11 +56,12 @@ details[open]::details-content { grid-template-rows: 1fr; visibility: visible; o
 details p, .note { line-height: 1.4; text-wrap: balance; } details p { min-height: 0; overflow: hidden; } details p::before { content: ""; display: block; height: var(--space-12); }
 footer a { color: inherit; }
 .button { display: flex; align-items: center; justify-content: center; gap: var(--space-12); width: 100%; padding: var(--space-16) var(--space-12); border-radius: var(--radius-999); font: var(--text-button); color: var(--color-blue-900); background: var(--opacity-white-30); box-shadow: var(--glass); }
-/* Under the mouse a main button fades to a brighter fill. */
+/* Under the mouse a main button fades to a brighter fill, and on HDR screens its text to a brighter white. Both are backgrounds, so nothing covers the text. */
 @property --fill { syntax: "<percentage>"; inherits: false; initial-value: 100%; }
 .button.primary { --color: var(--color-blue-500); --shown: min(100%, (100% - var(--fill)) * 10000) 100%; color: var(--color-white-100); box-shadow: none;
-  background: linear-gradient(color-mix(in srgb, var(--color) var(--fill), transparent) 0 0), var(--bright, var(--bright-blue)) 0 0 / var(--shown); }
-.button.revoke { --color: var(--color-pink-500); --bright: linear-gradient(color-mix(in srgb, var(--color-pink-500) 95%, var(--color-white-100)) 0 0); }
+  background: var(--bright-white, none) 0 0 / var(--shown), linear-gradient(color-mix(in srgb, var(--color) var(--fill), transparent) 0 0), var(--bright, var(--bright-blue)) 0 0 / var(--shown); -webkit-background-clip: text, border-box, border-box; background-clip: text, border-box, border-box; }
+@media (dynamic-range: high) { @supports (dynamic-range-limit: no-limit) and (not (font: -apple-system-body)) { .button.primary { color: color-mix(in srgb, var(--color-white-100) var(--fill), transparent); } } }
+.button.revoke { --color: var(--color-pink-500); --bright: var(--bright-pink); }
 /* A glass button turns white under the mouse: a white copy fades in behind its text. */
 .button { position: relative; isolation: isolate; }
 .button:not(.primary, .switch *)::after { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--soft-white); box-shadow: 0 4px 16px rgba(23,48,107,.05); opacity: 0; transition: opacity .25s; }
