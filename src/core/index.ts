@@ -38,7 +38,7 @@ export type ReplicaMaps = { notesVersion?: string; userId?: string; attachments?
 
 type Progress = { pages: number; records: number; startedAt: number; error?: string };
 
-/** Everything the service holds in memory for one account; forgetting the account forgets all of it. */
+/** Everything the service holds in memory for one account. */
 export type AccountIndex = {
   folders: Map<string, FolderMeta>;
   notes: Map<string, NoteMeta>;

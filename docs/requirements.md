@@ -1,9 +1,8 @@
 # Requirements
 Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Each line is one behavior to check.
 ## Privacy
-- Notes stay in Apple. Peaam keeps the Apple ID and session, the names of all folders, and the text, tags, drawings and earlier versions of notes in shared ones, encrypted with the user's own key.
+- Notes stay in Apple. Peaam keeps the Apple ID and session, the names of all folders, and the text, tags, drawings and earlier versions of notes in shared ones, encrypted.
 - The time, tool, duration and outcome of each call, with the reason when it failed, stay 90 days.
-- The service's key and disk alone open nothing.
 - The Apple password stays in the browser.
 - One account never sees another's data.
 - The user's AI sends a report only after the user says yes, with no note text or personal data.
@@ -15,7 +14,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - Pages open at once from what Peaam knows, while Apple is asked.
 - One person's page, file or drawing never slows down others.
 ## Connect
-- Anyone with an Apple ID signs in with 2FA. Advanced Data Protection can stay on.
+- Anyone with an Apple ID signs in with 2FA. Works with Advanced Data Protection.
 - A newcomer signs in, picks folders, then connects an AI.
 - When an AI opens Peaam first, the user signs in, picks folders, allows access and returns to the chat.
 - When the user is signed in already, the AI asks only for Allow.
@@ -50,7 +49,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - When a note changed since the AI read it, both changes land.
 - When both changed the same line, the user's wins and the reply shows both.
 - When two chats edit one note, the same rules hold, but a rewrite of the whole note wins over the other chat's change.
-- Locked notes, and huge ones Apple stores as a file, stay read-only.
+- AI can't open locked notes.
 ## Undo
 - For 7 days, the user can bring back an earlier version of a note exactly as it was, files included.
 - A version is kept after every AI edit, and before one when the user changed the note since. After a day, the last of each hour stays, and the oldest.

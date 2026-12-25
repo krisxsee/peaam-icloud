@@ -30,7 +30,7 @@ Everything a user wrote or signs in with is sealed with the account's key or has
 An account and all of this lives until the user signs out all devices or 30 idle days.
 ## Keys
 - Each account has a random key. Disk holds it only locked.
-- What opens it: the Apple password, a browser sign-in or an app's token. Each is mixed with `DATA_KEY`.
+- What opens it: a key the browser makes from the Apple password, a browser sign-in or an app's token. The password key is never stored and can't sign in to Apple. Each is mixed with `DATA_KEY`.
 - Memory holds an open key until the account idles an hour. After a restart, work waits for the account's next request.
 ## Read
 The note decodes into markdown, and each line maps to its place in the note.

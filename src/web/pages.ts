@@ -219,7 +219,7 @@ ${s.note ? `<div class="note">${s.note}</div>` : ""}
 // Each script's address carries its last change, so browsers cache it and never run an old one. A page shows once they ran.
 const script = (name: string) => `<script defer blocking="render" src="/static/${name}?v=${Bun.file(new URL(`./static/${name}`, import.meta.url)).lastModified}"></script>`;
 
-// Every app page names the running version and links its commit, so anyone can read the code that serves them.
+// Every app page names the running version and links its commit.
 const TAG = `v${version}${COMMIT_URL ? ` · <a href="${esc(COMMIT_URL)}">${esc(COMMIT)}</a>` : ""}`;
 
 const appFoot = (line = "Not affiliated with Apple") => `${line}<br>${TAG}`;
@@ -302,7 +302,7 @@ export const termsPage = (next: string | null) => page("Apple terms", [termsScre
 // Web access off keeps Apple from handing over notes: the same screen during sign-in and later. An error replaces the notice.
 const webScreen = (action: "finishLogin" | "checkWeb", hidden = false): Screen => ({
   id: "web", hidden, title: "Turn on web access",
-  content: `${notice("info", "Peaam reads your notes the way iCloud.com does, so Apple needs web access turned on.")}
+  content: `${notice("info", "Peaam needs iCloud web access to reach your notes.")}
 ${notice("attention")}
 ${step(1, "In iPhone Settings, tap your name &gt; iCloud")}
 ${step(2, "Turn on Access iCloud Data on the Web. On iOS 26.4 or later: iCloud.com &gt; Allow Data Access")}
@@ -314,7 +314,7 @@ export const webAccessPage = (next: string | null) => page("Web access", [webScr
 
 export function signInPage(next: string, prefillEmail?: string): string {
   return page("Sign in", [
-    { id: "signin", title: "Sign in to iCloud", note: `<details><summary>How your sign-in stays private${icon("chev", 20)}</summary><p>We don't see your password. Your browser sends Apple a proof that you know it. This is called a zero-knowledge proof. Your email is stored encrypted.</p></details>`, content: `<form class="stack" data-submit="startSignIn" novalidate>
+    { id: "signin", title: "Sign in to iCloud", note: `<details><summary>How your sign-in stays private${icon("chev", 20)}</summary><p>We don't see your password. Your browser sends Apple a proof that you know it. This is called a zero-knowledge proof.</p></details>`, content: `<form class="stack" data-submit="startSignIn" novalidate>
 <label class="field">Apple ID<input id="email" type="email" autocomplete="username" enterkeyhint="next" placeholder="you@icloud.com" value="${esc(prefillEmail ?? "")}" required></label>
 <label class="field">Password<input id="password" type="password" autocomplete="current-password" enterkeyhint="go" placeholder="Your Apple password" required></label>
 ${errorLine}

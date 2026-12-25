@@ -2,16 +2,17 @@
 ## Unreleased
 ### Changed
 - AI knows which totals update by themselves and which it has to update.
-- AI sees the time a note last changed, so it knows which is newer.
-- Settings has clearer names: Account & devices, and Connect AI, now above Shared folders.
+- AI sees the time a note last changed.
+- Settings sections are now Account & devices and Connect AI, above Shared folders.
+- Unslopped the copy.
 ## 0.9.5 - 2026-12-25
 ### Added
-- Math is live: change a price and Notes recalculates the answers.
+- Math results update when you change a number.
 - AI sees each drawing it makes.
 - Earlier versions of a note show their files.
-- Settings lists your devices. Disconnect any of them, and your AI stays connected.
+- Settings lists your devices, and you can disconnect any of them.
 ### Changed
-- Sign out all devices in Settings deletes everything we hold, and says so first.
+- Sign out all devices in Settings deletes your data.
 - When sign-in fails, the message says why.
 ### Fixed
 - Sign-in codes show up on your Apple devices.
@@ -19,16 +20,16 @@
 - Bug fixes and improvements.
 ## 0.9.4 - 2026-12-24
 ### Changed
-- AI rereads a note before answering, so it sees your latest changes.
+- AI rereads a note before answering.
 - Notes with many links and photos save faster.
-- Drawings come in pencil with one neon accent, until you ask for another look.
+- Drawings are in pencil with one neon accent by default.
 ### Fixed
 - AI reads Word, Excel, PowerPoint and EPUB files, and PDFs to the last page.
 - Search shows what you just changed, and forgives more typos.
 - One mistake no longer stops AI's other changes to a note.
 - AI says what was saved and what wasn't.
-- Undo brings a note back exactly as it was.
-- Formatting, tables and links stay as you made them.
+- Undo restores the whole note.
+- AI edits keep your formatting, tables and links.
 - Lines no longer go missing from drawings, and your own strokes stay whole.
 - ChatGPT connects, and an outage at Apple no longer signs you out.
 ### Security
@@ -39,7 +40,7 @@
 - Files of any type attach from the web, up to 25 MB.
 - AI writes up to 80 notes at once, linked to each other.
 - Search shows which files in a note match.
-- AI can report a problem for you, only after you say yes.
+- AI can report a problem for you, with your permission.
 - When iCloud web access is off, a screen shows how to turn it on.
 ### Changed
 - Peaam's address is now `https://peaam.com/mcp`.
@@ -62,8 +63,8 @@ First public release.
 - **Drawings:** native and editable with Apple Pencil, in seven inks. AI adds to your sketches.
 - **Files:** photos, videos, recordings and PDFs attached from the web. AI reads images and PDFs.
 - **Safe edits:** your edits and the AI's merge. On the same line, yours wins.
-- **Undo:** any earlier version of a note comes back for 7 days.
+- **Undo:** earlier versions of a note stay for 7 days.
 - **Organize:** notes and folders created, renamed, moved, merged, split and deleted to Recently Deleted.
-- **Privacy:** stored data locked with your own key. Sign out or 30 idle days deletes it all.
+- **Privacy:** stored data is encrypted. Sign out or 30 idle days deletes it.
 - **Claude plugin:** reflect, link, merge, split, tidy and conflicts skills.
 - **Self-host:** one Docker container and one SQLite file.

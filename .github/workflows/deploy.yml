@@ -1,4 +1,4 @@
-# Each push to main deploys it to the hosted service, so anyone can see what runs. A new version in package.json gets its tag and release here, with its notes from CHANGELOG.md.
+# Each push to main deploys it to the hosted service. A new version in package.json gets its tag and release here, with its notes from CHANGELOG.md.
 name: deploy
 on:
   push:

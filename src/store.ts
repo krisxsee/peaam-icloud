@@ -224,7 +224,7 @@ export const grants = {
   },
 };
 
-// Holds the cookie's hash and the account key locked by the cookie, so the database alone opens nothing.
+// Holds the cookie's hash and the account key locked by the cookie.
 export const webSessions = {
   create(accountId: string): string {
     const id = crypto.randomUUID();
@@ -283,7 +283,7 @@ export const calls = {
   },
 };
 
-// A code or token is held as its hash, and the account key locked by it, so the database alone opens nothing.
+// A code or token is held as its hash, and the account key locked by it.
 export const oauth = {
   saveCode(input: { code: string; client_id: string; account_id: string; redirect_uri: string; code_challenge: string; scope: string; ttlMs: number }) {
     db.run(

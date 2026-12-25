@@ -7,6 +7,10 @@ Requirements, specifications, constraints, decisions, and architectural choices 
 Acceptance, stress, and unit tests are designed based on docs before implementation. A passing test must mean the feature actually works for a user, not that code called code. A failure means fix the code, or fix the docs first and say why.
 ### Docs and comments style
 Prefer one liners. Plain logic, everyday language. Cut every word. Affirmative phrasing over negative statements. Active voice over passive. No clichéd figures of speech. No em dashes, no blank lines around headers. No preamble, no narration, no code, and no jargon.
+- State the fact, then stop. Cut any ending that explains, reassures or sells: "Stored data is encrypted.", without "Our key and disk alone open nothing."
+- Keep a reason only when the reader would act differently without it.
+- Write only what the code does. Check it before you write it.
+- This holds for docs, changelogs, comments and page text.
 ### How to write specs
 - Describe the product as it is now, as if written today. History lives in git.
 - One line, one behavior anyone can check, with a number where there is one: "When X, Y happens."

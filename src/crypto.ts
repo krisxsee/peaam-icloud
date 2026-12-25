@@ -27,10 +27,10 @@ const subkey = (info: string) => Buffer.from(hkdfSync("sha256", master, new Uint
 const lookupKey = subkey("lookup");
 const signKey = subkey("sign");
 
-// Keyed hash for lookups: the Apple ID is found by this, never stored in the clear.
+// Keyed hash that finds an Apple ID.
 export const lookupHash = (value: string): string => createHmac("sha256", lookupKey).update(value.trim().toLowerCase()).digest("hex");
 
-/** A short code the user reads out from Settings: it marks their log lines, so a report finds them. It names no one. */
+/** A short code the user reads out from Settings: it marks their log lines, so a report finds them. */
 export const supportCode = (accountId: string): string => createHash("sha256").update(`support:${accountId}`).digest("hex").slice(0, 8).toUpperCase();
 /** A keyed signature: a value the service handed out comes back only unchanged. */
 export const sign = (value: string): string => createHmac("sha256", signKey).update(value).digest("base64url");
@@ -49,8 +49,8 @@ function openWith(key: Uint8Array, blob: Uint8Array): string {
   return Buffer.concat([decipher.update(b.subarray(12, b.length - 16)), decipher.final()]).toString("utf8");
 }
 
-// Each account's random key seals all it owns. Disk holds it only locked by the user's secret mixed with the master,
-// so disk and master alone can't open it. Memory holds it until the account idles.
+// Each account's random key seals all it owns. Disk holds it locked by the user's secret mixed with the master.
+// Memory holds it until the account idles.
 const unlocked = new Map<string, { key: Buffer; usedAt: number }>();
 const slotKey = (secret: string) => Buffer.from(hkdfSync("sha256", secret, master, "slot", 32));
 
