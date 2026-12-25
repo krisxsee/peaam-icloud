@@ -13,6 +13,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - Inputs take the forms AIs send: one item or a list, a title or path as reference.
 - References: `note:<id>`, `folder:<id>`, a note title, a folder path or its end.
 - When a title fits several notes, the reply lists them to choose from. When a name fits nothing, the reply says create makes that folder.
+- Notes show when they last changed to the minute, in UTC.
 - Many items answer one by one. Edits to one note land as one write.
 - A refusal names the fix.
 - Every tool sets a title, `readOnlyHint` and `destructiveHint`. `openWorldHint` is true for create and edit, which fetch web pages and files, and for report_problem. search and read only read. edit and delete are destructive.
