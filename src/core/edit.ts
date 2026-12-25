@@ -246,7 +246,7 @@ export function normalize(markdown: string, keep: ReadonlySet<string> = new Set(
   const held: string[] = [];
   const isRowLine = (l: string) => /^(?:\s*>)*\s*\|/.test(l);
   for (let raw of markdown.split("\n")) {
-    // An escaped fence, \`\`\`, is still a fence: nobody means those backslashes as text.
+    // An escaped fence, \`\`\`, is still a fence.
     raw = raw.replace(/^((?:\s*>)*\s*)\\`\\`\\`(\S*\s*)$/, "$1```$2");
     const block = scan(raw);
     if (held.length && (block || !isRowLine(raw))) push(false, ...held.splice(0));

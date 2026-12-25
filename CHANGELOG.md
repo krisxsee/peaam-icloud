@@ -2,16 +2,16 @@
 ## Unreleased
 ### Changed
 - AI knows which totals update by themselves and which it has to update.
-- AI sees the time a note last changed, so it knows which is newer.
+- AI sees the time a note last changed.
 - Settings has clearer names: Account & devices, and Connect AI, now above Shared folders.
 ## 0.9.5 - 2026-12-25
 ### Added
-- Math is live: change a price and Notes recalculates the answers.
+- Math results update when you change a number.
 - AI sees each drawing it makes.
 - Earlier versions of a note show their files.
-- Settings lists your devices. Disconnect any of them, and your AI stays connected.
+- Settings lists your devices, and you can disconnect any of them.
 ### Changed
-- Sign out all devices in Settings deletes everything we hold, and says so first.
+- Sign out all devices in Settings deletes your data.
 - When sign-in fails, the message says why.
 ### Fixed
 - Sign-in codes show up on your Apple devices.
@@ -19,7 +19,7 @@
 - Bug fixes and improvements.
 ## 0.9.4 - 2026-12-24
 ### Changed
-- AI rereads a note before answering, so it sees your latest changes.
+- AI rereads a note before answering.
 - Notes with many links and photos save faster.
 - Drawings come in pencil with one neon accent, until you ask for another look.
 ### Fixed
@@ -64,6 +64,6 @@ First public release.
 - **Safe edits:** your edits and the AI's merge. On the same line, yours wins.
 - **Undo:** any earlier version of a note comes back for 7 days.
 - **Organize:** notes and folders created, renamed, moved, merged, split and deleted to Recently Deleted.
-- **Privacy:** stored data locked with your own key. Sign out or 30 idle days deletes it all.
+- **Privacy:** stored data is encrypted. Sign out or 30 idle days deletes it.
 - **Claude plugin:** reflect, link, merge, split, tidy and conflicts skills.
 - **Self-host:** one Docker container and one SQLite file.

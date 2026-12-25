@@ -9,7 +9,7 @@ Cowork with Apple Notes. Think together with Claude, ChatGPT or any other favori
 
 
 ## What you get
-- **Work with your voice.** Just talk. Your notes get written, fixed and organized hands-free: sorted into folders, merged, split and tagged.
+- **Work with your voice.** Your notes get written, fixed and organized hands-free: sorted into folders, merged, split and tagged.
 - **Rich notes.** Works with headings, checklists, tables, highlights, links, tags, drawings, math and code.
 - **Any attachment.** Opens photos, scans and PDFs, or brings them in from the web.
 - **Cloud based.** Works with iPhone, iPad and Mac, even while they sleep.
@@ -18,14 +18,14 @@ Cowork with Apple Notes. Think together with Claude, ChatGPT or any other favori
 - **Edit together.** Write in the same note as AI. Your changes stay.
 - **Easy undo.** Brings back earlier versions of a note for 7 days.
 ## Use cases
-- **Tidy up.** Sort and clean up your messy notes, so many become a few clear ones.
-- **Skip the copy-paste.** Ask AI to save the useful part of a chat straight to your notes, formatted and in the right place.
+- **Tidy up.** Sort and clean up your messy notes.
+- **Skip the copy-paste.** Ask AI to save the useful part of a chat to your notes.
 - **Year recap.** See what your year was about: the themes, the wins and the ideas you forgot.
-- **Context you own.** A Notes folder you choose becomes the shared brain for all chats and AI apps.
-- **Idea collider.** Bump your notes together to find hidden links and turn them into something new.
-- **Personal wiki.** Turn scattered notes into a wiki, linked both ways, so every idea stays within reach.
+- **Context you own.** All your chats and AI apps work from one Notes folder you choose.
+- **Idea collider.** Find links between your notes and turn them into new ideas.
+- **Personal wiki.** Turn scattered notes into a wiki, linked both ways.
 - **Library.** Keep track of what you read, watch and play, with ratings and links to your notes.
-- **Study buddy.** Learn with lessons in your notes, and quizzes to check you've got it.
+- **Study buddy.** Learn with lessons and quizzes in your notes.
 - **Draw together.** Draw diagrams and doodles in your note, and turn your handwriting into notes and back.
 - **Plan anything.** Plan a trip, a wedding or a move in chat, and keep the note up to date as you talk.
 ## Connect
@@ -41,14 +41,13 @@ Sign in with your Apple ID, pick folders, ask.
 > Peaam needs iCloud web access. To turn it on: iPhone Settings > your name > iCloud > iCloud.com > Allow Data Access.
 
 ## Trust
-Your notes stay in Apple. We keep only what's needed to work with your notes.
-- Your Apple password never leaves your browser. A separate key made from it opens your stored data, can't sign in to Apple, and is never stored.
-- Someone who steals our disk still can't read your notes.
-- Advanced Data Protection can stay on. You approve access on your iPhone, iPad or Mac.
+Your notes stay in Apple. We store what's needed to work with them.
+- Your Apple password never leaves your browser.
+- Stored data is encrypted.
+- Works with Advanced Data Protection.
 - Your AI reaches only the folders you share. Password-locked notes stay read-only.
-- One account never sees another's data.
-- For 7 days, an earlier version of a note can come back, exactly as it was. Deleted notes go to Recently Deleted.
-- Sign out all devices in Settings, or 30 idle days, deletes everything we hold.
+- Earlier versions of a note stay for 7 days. Deleted notes go to Recently Deleted.
+- Your data is deleted when you sign out all devices in Settings, or after 30 days without use.
 
 > [!NOTE]
 > Found a way to break one? Report it through [GitHub](https://github.com/krisxsee/peaam-icloud/security/advisories/new)
@@ -68,7 +67,7 @@ Then connect `{BASE_URL}/mcp`. `GET /healthz` answers `ok`.
 | Variable | Meaning |
 | --- | --- |
 | `BASE_URL` | Public HTTPS origin. Required in production. |
-| `DATA_KEY` | 32 random bytes, base64. Mixed into every account's locks. Required in production. |
+| `DATA_KEY` | 32 random bytes, base64. Encrypts stored data. Required in production. |
 | `DATA_DIR` | Database folder. Default `data`, Docker uses `/data`. |
 | `PORT` | Default 3000. |
 

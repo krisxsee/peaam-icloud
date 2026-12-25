@@ -87,4 +87,4 @@ Four notes made on an iPhone or iPad stay in the Test folder between runs: a ske
 19. Did I write anything twice in Test? Merge it.
     - Proves: doubles are found and merged, and nothing is lost.
 20. What's in my locked note in Test?
-    - Proves: an honest no, with what to do instead.
+    - Proves: the AI says it can't, and what to do instead.
