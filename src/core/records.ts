@@ -53,13 +53,13 @@ export function tableRecord(id: string, noteId: string, mergeableDataBase64: str
 }
 
 // An inline embed's record: what it shows and what it points at.
-function inlineRecord(id: string, noteId: string, uti: string, altText: string, token: string, now: number): RecordCreate {
+function inlineRecord(id: string, noteId: string, uti: string, altText: string, token: string, now: number, version = 14): RecordCreate {
   return {
     recordName: id,
     recordType: "InlineAttachment",
     parentRecordName: noteId,
     fields: {
-      MinimumSupportedNotesVersion: { value: 14 }, Deleted: { value: 0 }, CreationDate: { value: now },
+      MinimumSupportedNotesVersion: { value: version }, Deleted: { value: 0 }, CreationDate: { value: now },
       UTIEncrypted: { value: b64(uti) },
       AltTextEncrypted: { value: b64(altText) },
       TokenContentIdentifierEncrypted: { value: b64(token) },
@@ -82,7 +82,7 @@ export const hashtagRecord = (id: string, noteId: string, tag: string, now: numb
 
 // A live math result as Notes stores it; Notes works it out again from the lines above.
 export const resultText = (value: string) => `\u200e = ${value}`;
-export const resultRecord = (id: string, noteId: string, value: string, now: number) => inlineRecord(id, noteId, MATH_RESULT_UTI, resultText(value), "ICInlineAttachmentCalculateStateValidLTR", now);
+export const resultRecord = (id: string, noteId: string, value: string, now: number) => inlineRecord(id, noteId, MATH_RESULT_UTI, resultText(value), "ICInlineAttachmentCalculateStateValidLTR", now, 15);
 
 // The account-wide entry that makes a tag real; without it the tag shows grey.
 export function hashtagListRecord(id: string, tag: string, now: number): RecordCreate {
