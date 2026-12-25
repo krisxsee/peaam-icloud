@@ -97,10 +97,6 @@ async function startSignIn(form) {
     const start = await post("/auth/start", { accountName: email });
     if (!start.ok) return stop(start.error || "Could not reach Apple.");
     sid = start.sid;
-    if (start.guest) {
-      const guest = await post("/auth/guest", { password });
-      return guest.ok ? go(page.next) : stop(guest.error || "Sign-in failed.");
-    }
 
     let client, srpInit;
     do {

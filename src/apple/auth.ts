@@ -3,11 +3,10 @@ import { Hono, type Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { UA, absorbCookies, cookieHeader, createSession, endSession, getSession, type Session } from "./session";
 import { accounts, signinFails, webSessions } from "../store";
-import { keyOf, lookupHash, unlock } from "../crypto";
-import { accountLogin, AppleClient, ReconnectError } from "./client";
+import { lookupHash } from "../crypto";
+import { accountLogin, AppleClient } from "./client";
 import { dropIndex, resumeIndex } from "../core/index";
 import { WEB_COOKIE, WEB_COOKIE_OPTIONS } from "../config";
-import { addon, addonUser } from "../addon";
 import { alert } from "../alert";
 
 // Apple turned a sign-in step down for a reason other than a wrong password or code.
@@ -153,8 +152,6 @@ authRoutes.post("/start", async (c) => {
   const wait = blockedFor(failKeys(c, accountName));
   if (wait) return c.json({ ok: false, error: wait }, 429);
   const { sid, session } = createSession(accountName);
-  // A guest login never reaches Apple: its password goes to /guest.
-  if (addon?.guest.is(accountName)) return c.json({ ok: true, sid, guest: true });
 
   const initRes = await fetch(`${APPLE_AUTH}/authorize/signin?widgetKey=${WIDGET_KEY}`, {
     headers: appleHeaders(session),
@@ -305,33 +302,9 @@ authRoutes.post("/account-login", async (c) => {
     },
   });
   if (fresh) dropIndex(account.id);
-  addon?.signedIn(addonUser(account), keyOf(account.id));
   for (const k of failKeys(c, s.accountName)) signinFails.delete(k);
   resumeIndex(await AppleClient.load(account.id));
   setCookie(c, WEB_COOKIE, webSessions.create(account.id), WEB_COOKIE_OPTIONS);
   endSession(s);
-  return c.json({ ok: true });
-});
-
-// A guest password opens the host's account in one step. A lapsed Apple session still signs in: settings shows it.
-authRoutes.post("/guest", async (c) => {
-  const { s, body } = ctx(c);
-  if (!addon?.guest.is(s.accountName) || s.signinStarted) return c.json({ ok: false, error: "Session expired. Sign in again." }, 401);
-  s.signinStarted = true;
-  const opened = addon.guest.open(typeof body.password === "string" ? body.password : "");
-  if (opened === "wrong") {
-    noteFail(failKeys(c, s.accountName));
-    return c.json({ ok: false, error: WRONG_PASSWORD });
-  }
-  if (opened === "missing" || !accounts.get(opened.id)) return c.json({ ok: false, error: "This account isn't ready yet. Try again later." });
-  const { id, key } = opened;
-  const current = webSessions.account(getCookie(c, WEB_COOKIE));
-  if (current && current.id !== id) return c.json({ ok: false, error: `This browser is signed in as ${current.apple_id}. Log out first to use another Apple ID.` });
-  unlock(id, key);
-  for (const k of failKeys(c, s.accountName)) signinFails.delete(k);
-  await AppleClient.load(id).then(resumeIndex, (e) => {
-    if (!(e instanceof ReconnectError)) throw e;
-  });
-  setCookie(c, WEB_COOKIE, webSessions.create(id), WEB_COOKIE_OPTIONS);
   return c.json({ ok: true });
 });

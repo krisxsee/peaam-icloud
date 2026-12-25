@@ -76,8 +76,8 @@ app.onError((e, c) => {
   return c.text("Something went wrong.", 500);
 });
 
-// Hourly: deletes expired logins and kept values, calls past 90 days and accounts idle 30 days but those the host keeps; unloads accounts idle an hour; renews iCloud's version numbers.
-setInterval(() => { oauth.sweep(); kept.sweep(); signinFails.sweep(); calls.sweep(); for (const id of accounts.idle()) if (!addon?.keeps(id)) forgetAccount(id); unloadIdle(); void refreshWebVersion(); }, 60 * 60 * 1000).unref();
+// Hourly: deletes expired logins and kept values, calls past 90 days and accounts idle 30 days; unloads accounts idle an hour; renews iCloud's version numbers.
+setInterval(() => { oauth.sweep(); kept.sweep(); signinFails.sweep(); calls.sweep(); for (const id of accounts.idle()) forgetAccount(id); unloadIdle(); void refreshWebVersion(); }, 60 * 60 * 1000).unref();
 void refreshWebVersion();
 // An error no request was waiting for reaches the host and stops nobody else's work.
 for (const event of ["unhandledRejection", "uncaughtException"]) process.on(event, (e) => { console.error("[crash]", e); alert("crash", e); });

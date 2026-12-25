@@ -18,10 +18,9 @@ export const webRoutes = new Hono<Env>();
 // An iPad says it is a Mac, but only an iPad has a touch screen.
 const deviceOf = (agent = "", touch: boolean): string =>
   /iPhone/.test(agent) ? "iPhone" : /iPad/.test(agent) || (/Macintosh/.test(agent) && touch) ? "iPad" : (agent.match(/Android|Windows|Linux/)?.[0] ?? (/Macintosh/.test(agent) ? "Mac" : "Browser"));
-// People share an account the host keeps, so each sees only their own browser there and can't erase it.
 const devices = (c: Context, account: Account) => {
   const own = sha256(getCookie(c, WEB_COOKIE)!);
-  return webSessions.list(account.id).map((d) => ({ ...d, device: d.device ?? (d.id === own ? deviceOf(c.req.header("User-Agent"), false) : null), here: d.id === own })).filter((d) => d.here || !addon?.keeps(account.id));
+  return webSessions.list(account.id).map((d) => ({ ...d, device: d.device ?? (d.id === own ? deviceOf(c.req.header("User-Agent"), false) : null), here: d.id === own }));
 };
 
 // Pages always show the account as it is now, so Back asks again.
@@ -228,7 +227,7 @@ webRoutes.get("/settings", async (c) => {
   if (live.length < current.length && complete) grants.replace(account.id, live);
   const revoked = !!kept.get(account.id, "revoked");
   if (!(complete ? live : current).length && !needs && !revoked) return c.redirect("/folders");
-  return c.html(settingsPage({ account: accounts.get(account.id)!, grants: live, shared: allowedFromGrants(live, index), tree: nodes, lastCall: kept.get<number>(account.id, "last_call"), apps: await Promise.all(oauth.clients(account.id).map(connectedApp)), building, needs, revoked, next, mark: treeMark(index), access: addon?.access(addonUser(account)) ?? null, devices: devices(c, account), erasable: !addon?.keeps(account.id), open: c.req.query("open") }));
+  return c.html(settingsPage({ account: accounts.get(account.id)!, grants: live, shared: allowedFromGrants(live, index), tree: nodes, lastCall: kept.get<number>(account.id, "last_call"), apps: await Promise.all(oauth.clients(account.id).map(connectedApp)), building, needs, revoked, next, mark: treeMark(index), access: addon?.access(addonUser(account)) ?? null, devices: devices(c, account), open: c.req.query("open") }));
 });
 
 // Disconnect ends one app: its tokens stop on the next call, the others keep working.
@@ -274,7 +273,6 @@ webRoutes.post("/logout", async (c) => {
 // Deletes the account and everything it owns: Apple session, keys, folder choices, index, sign-ins, tokens, kept values.
 webRoutes.post("/erase", (c) => {
   const { id } = c.get("account");
-  if (addon?.keeps(id)) return c.redirect("/settings");
   forgetAccount(id);
   deleteCookie(c, WEB_COOKIE, { path: "/" });
   return c.redirect("/");
