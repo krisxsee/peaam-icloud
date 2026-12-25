@@ -1,4 +1,7 @@
 # Changelog
+## Unreleased
+### Changed
+- AI knows which totals update by themselves and which it has to update.
 ## 0.9.5 - 2026-12-25
 ### Added
 - Math is live: change a price and Notes recalculates the answers.
