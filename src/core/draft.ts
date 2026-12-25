@@ -34,6 +34,8 @@ export type DraftContext = {
   link: (raw: string) => Promise<LinkTarget | null>;
   /** [[Title]] links that matched no shared note and stay text. */
   unlinked: Set<string>;
+  /** Math answers written: live ones, and those left as plain text. */
+  answers: { live: string[]; plain: string[] };
   /** Whether the account's tag list is known, so #word can become a real tag: true a few minutes after sign-in. */
   tagsReady: boolean;
 };
@@ -325,8 +327,13 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
         const math = hits.length ? null : MATH.exec(para.text);
         if (math) {
           const [, name, tail, value] = math as unknown as [string, string, string, string], start = para.text.indexOf(tail), own = names.get(name);
-          if (own?.sum && NUMBER.test(value) && own.money === (value.match(CURRENCY) !== null) && plainAt(para, start)) hits.push({ start, end: start + tail.length, use: { kind: "result", value } });
-          else define(names, name, value);
+          if (own?.sum && NUMBER.test(value) && own.money === (value.match(CURRENCY) !== null) && plainAt(para, start)) {
+            hits.push({ start, end: start + tail.length, use: { kind: "result", value } });
+            ctx.answers.live.push(`${name} = ${value}`);
+          } else {
+            if (own !== undefined && own?.sum !== false && NUMBER.test(value)) ctx.answers.plain.push(`${name} = ${value}`);
+            define(names, name, value);
+          }
         }
         for (const h of [...hits].reverse()) {
           // A link to no shared note becomes its title as plain text: Notes has no [[ ]].

@@ -60,6 +60,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - Going back makes a version too, so the one left can come back.
 - The reply counts the lines changed and lists files attached with their ids, lines others changed and lines that differ from those sent.
 - After `markdown` it also lists the lines taken out, as `restore` does.
+- create and edit say which new or changed math answers are saved live and which as plain text.
 ### move
 `{reference | references, folder?, name?}`
 - Moves notes and folders, and brings back a deleted note.
