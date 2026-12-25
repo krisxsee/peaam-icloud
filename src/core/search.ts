@@ -7,6 +7,8 @@ import { HASHTAG_RE } from "../apple/codec/parseNoteMarkdown";
 import { standardTag } from "./records";
 
 export const dateOf = (ms: number): string => (ms ? new Date(ms).toISOString().slice(0, 10) : "");
+/** A note's date with its time, which tells the newer of two notes from one day. */
+export const timeOf = (ms: number): string => (ms ? `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC` : "");
 
 // A shared folder by reference, id, path, end of its path or title, ignoring case and spaces around slashes. Falls back
 // to the parent: "Projects" finds "Projects/Business" when only Business is shared.
@@ -186,7 +188,7 @@ export function skimNote(n: NoteMeta, index: AccountIndex): string {
   const files = [...kinds].map(([k, c]) => `${c} ${k === "link" ? "card" : k}${c > 1 ? "s" : ""}`);
   const title = n.title.trim();
   const opening = body.split("\n").map((l) => l.trim()).filter((l) => l && l !== title && l !== FFFC).slice(0, 2).join(" · ").replaceAll(FFFC, "").replace(/\s+/g, " ");
-  const head = [`- ${title || "Untitled"} (note:${n.id})`, folderPath(index, n.folderId), dateOf(n.modified), ...(tags.length ? [tags.join(" ")] : []), ...(files.length ? [files.join(", ")] : [])].join(" · ");
+  const head = [`- ${title || "Untitled"} (note:${n.id})`, folderPath(index, n.folderId), timeOf(n.modified), ...(tags.length ? [tags.join(" ")] : []), ...(files.length ? [files.join(", ")] : [])].join(" · ");
   return opening ? `${head}\n  ${opening.length > 160 ? `${opening.slice(0, 159)}…` : opening}` : head;
 }
 

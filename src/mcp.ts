@@ -11,7 +11,7 @@ import { codeScanner } from "./apple/codec/parseNoteMarkdown";
 import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit";
 import { CANVAS } from "./core/drawing";
 import { BEHIND, changed, STILL_READING, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, type AccountIndex } from "./core/index";
-import { dateOf as date, findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote } from "./core/search";
+import { findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote, timeOf } from "./core/search";
 import { brief, Conflict, createNote, reserveNotes, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, Partly, readFiles, readNote } from "./core/notes";
 import { PICTURE } from "./core/files";
 import { previewImages } from "./core/preview";
@@ -66,7 +66,7 @@ function parseRef(reference: string, index: AccountIndex, allowed: Set<string>):
   const title = titleKey(text.replace(/^note:\s*/, ""));
   const hits = [...index.notes.values()].filter((n) => allowed.has(n.folderId) && titleKey(n.title) === title);
   if (hits.length === 1) return { kind: "note", id: hits[0]!.id };
-  if (hits.length > 1) throw new EditRefused(`${hits.length} shared notes are titled "${text}": ${hits.map((n) => `${noteRef(n.id)} in ${folderPath(index, n.folderId)}, ${date(n.modified)}`).join("; ")}. Pass one of these references.`);
+  if (hits.length > 1) throw new EditRefused(`${hits.length} shared notes are titled "${text}": ${hits.map((n) => `${noteRef(n.id)} in ${folderPath(index, n.folderId)}, ${timeOf(n.modified)}`).join("; ")}. Pass one of these references.`);
   const folder = findFolder(index, allowed, text.replace(/^folder:\s*/, ""));
   if (folder) return { kind: "folder", id: folder };
   throw new NotFound(`No shared note or folder is called "${text}". For a note, search by its words. For a new folder, create with it as the folder makes it.`);
@@ -370,7 +370,7 @@ function buildServer(account: string | null): McpServer {
           const target = ref.kind === "note" ? index.notes.get(ref.id) : undefined;
           if (!target || !allowed.has(target.folderId)) return fail(`No shared note "${related}". Search for it first.`);
           const found = relatedNotes(target, candidates.filter((n) => n.body || n.snippet));
-          const lines = found.map(({ note: n, shared }) => `- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${date(n.modified)} · shares: ${shared.join(", ")}`);
+          const lines = found.map(({ note: n, shared }) => `- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${timeOf(n.modified)} · shares: ${shared.join(", ")}`);
           const partial = textPending(index, scope) ? "Some notes are still being fetched; search again in a moment for the rest.\n" : "";
           return { content: [{ type: "text", text: found.length ? `${partial}${found.length} note(s) related to "${target.title}":\n${lines.join("\n")}` : `${partial}No shared note shares telling words with "${target.title}".` }] };
         }
@@ -398,7 +398,7 @@ function buildServer(account: string | null): McpServer {
         lines.push(`${notes.length} note(s)${query ? ` matching "${query}"` : ""}${start ? `, from ${start + 1}` : ""}${page.length ? ". Excerpts only; read a note for the rest:" : "."}`);
         for (const { note: n, excerpt, files } of page) {
           const opening = excerpt.replace(/[\ufffc\s]+/g, " ").trim();
-          lines.push(`- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${date(n.modified)}${opening ? ` · excerpt: ${opening}` : ""}${files.length ? ` · matching files: ${files.join("; ")}` : ""}`);
+          lines.push(`- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${timeOf(n.modified)}${opening ? ` · excerpt: ${opening}` : ""}${files.length ? ` · matching files: ${files.join("; ")}` : ""}`);
         }
         if (next) lines.push(`More: pass cursor "${next}".`);
         return { content: [{ type: "text", text: lines.join("\n") }] };
@@ -489,7 +489,7 @@ function buildServer(account: string | null): McpServer {
             `title: ${note.title}`,
             `reference: ${noteRef(note.id)}`,
             `folder: ${note.folder}`,
-            ...(history ? [`version: the note as it was at ${isoTime(note.modified)}`] : [`modified: ${date(note.modified)}`]),
+            ...(history ? [`version: the note as it was at ${isoTime(note.modified)}`] : [`modified: ${timeOf(note.modified)}`]),
             ...(note.editable ? [] : [`editable: no (${note.reason ?? "read-only"})`]),
             ...(note.merged ? [note.merged] : []),
           ];
