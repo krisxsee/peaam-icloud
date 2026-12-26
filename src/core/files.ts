@@ -56,12 +56,13 @@ export async function away(path: string, body: string | Uint8Array<ArrayBuffer>,
 /** What a file server answers when a job took too long. */
 export const LATE = 408;
 
-const inDrawer = inWorker<DrawJob, DrawReply>("./draw.ts", 10_000);
+// Each drawing at work takes about 100 MB, so two are drawn at once.
+const drawing = gate(2), drawn = inWorker<DrawJob, DrawReply>("./draw.ts", 10_000);
 /** Bytes travel in JSON as base64. */
 export const pack = (value: unknown) => JSON.stringify(value, function (this: any, key, v) { return this[key] instanceof Uint8Array ? { base64: this[key].toBase64() } : v; });
 export const unpack = (json: string) => JSON.parse(json, (_, v) => (typeof v?.base64 === "string" ? Uint8Array.fromBase64(v.base64) : v));
 /** Reads or writes a drawing. One already in the note opens on a file server; a new one is all ours. */
-export const draw = async (job: DrawJob): Promise<DrawReply> => (FILES_URL && job.bytes ? unpack(await (await away("/draw", pack(job), AbortSignal.timeout(20_000))).text()) : inDrawer(job));
+export const draw = async (job: DrawJob): Promise<DrawReply> => (FILES_URL && job.bytes ? unpack(await (await away("/draw", pack(job), AbortSignal.timeout(20_000))).text()) : drawing(() => drawn(job)));
 /** A picture's size as shown; none when it is damaged. */
 export const pictureSize = async (bytes: Uint8Array): ReturnType<typeof sizeOf> => (FILES_URL ? await (await away("/size", bytes as Uint8Array<ArrayBuffer>, AbortSignal.timeout(20_000))).json() as Awaited<ReturnType<typeof sizeOf>> : sizeOf(bytes));
 

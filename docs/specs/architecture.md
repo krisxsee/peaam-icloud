@@ -55,7 +55,7 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 - File names and text in files have their own column, so a reply names the file that matched. A file changed on a device is read again.
 - SQLite full-text search ranks by BM25, in memory only. Its table holds the words. The notes' text stays compressed in memory, and is opened for the page of results shown. A word found nowhere falls back to the closest words in the notes: one letter off from 4 letters, two from 8.
 ## Drawing
-- `core/drawing.ts` turns svg into strokes and text boxes, in a worker ended after 10 seconds, one at a time for each account. A drawing file with anything but plain tables is refused.
+- `core/drawing.ts` turns svg into strokes and text boxes, in a worker ended after 10 seconds, one at a time for each account and two in all. A drawing file with anything but plain tables is refused.
 - `core/preview.ts` renders the pictures, `apple/codec/paperBundle.ts` writes Apple's format.
 - An edit changes only the records of changed elements and keeps the others byte for byte.
 - Models get up to 2576 px and 3.75 megapixels. Tall pictures come in overlapping slices, shrunk past 46,720 px.
