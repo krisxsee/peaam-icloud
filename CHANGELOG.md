@@ -9,6 +9,7 @@
 - Unslopped the copy.
 ### Fixed
 - When AI changes a number, the totals under it change at once.
+- Deleting or moving many notes finishes by itself when Apple is busy.
 ### Security
 - An unknown app shows its address, and gets access only after you tick that you started it yourself.
 - Drawings and pictures from the web open on servers that hold no accounts.

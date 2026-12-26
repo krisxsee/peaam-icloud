@@ -54,7 +54,7 @@ type ReadNote = {
 /** A drawing just written, as a PNG. */
 export type WriteResult = { id: string; changed: boolean; summary: string; title: string; /** The version this edit made, and the one before it. */ at?: number; before?: number; /** [[Titles]] that name no shared note and stay plain text. */ unlinked?: string[]; /** Each drawing this write made, as PNG. */ pictures?: Uint8Array[] };
 /** A note made in the same call. A [[Title]] means it before any older note of that name, and waits as text until it has an id. */
-type Peer = { title: string; id: string };
+type Peer = { title: string; id: string; fresh?: boolean };
 /** The whole note as it should read, edits on it, a time to bring it back to, or a new title. */
 type EditInput = { noteId: string; markdown?: string; edits?: Edit[]; /** The requests these edits come from, when several were joined. */ asks?: string[]; restore?: string; title?: string };
 type CreateInput = { folderId: string; markdown: string; requestId: string; peers?: Peer[] };
@@ -1487,11 +1487,11 @@ export async function reserveNotes(client: AppleClient, notes: { requestId: stri
   // The same note given twice is one note.
   const ids = new Map<string, string>();
   return notes.map((n, i) => {
-    const id = ids.get(n.requestId) ?? (known[i] && !gone.has(known[i]!) ? known[i]! : newId()), title = firstLine(n.markdown);
+    const old = known[i] && !gone.has(known[i]!) ? known[i]! : undefined, id = ids.get(n.requestId) ?? old ?? newId(), title = firstLine(n.markdown);
     ids.set(n.requestId, id);
     kept.put(client.accountId, pendingKey(n.requestId), id, RETRY_MS);
     kept.put(client.accountId, reservedKey(title), id, RETRY_MS);
-    return { id, title };
+    return { id, title, fresh: !old };
   });
 }
 
@@ -1503,7 +1503,7 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
   // A note that failed among others and comes back corrected takes the id their links point to.
   const pending = sent ?? kept.get<string>(client.accountId, reservedKey(firstLine(input.markdown)));
   // A resend finds the live note it made; after a delete it makes a new one.
-  const [existing] = pending ? await client.lookup([pending]) : [];
+  const [existing] = pending && !input.peers?.some((p) => p.id === pending && p.fresh) ? await client.lookup([pending]) : [];
   if (sent && existing && !isDeleted(existing)) return { id: existing.recordName, changed: false, summary: "Already created.", title: titleOf(decodeField(existing.fields.TitleEncrypted?.value)) };
   const recordName = pending && !existing ? pending : newId();
   if (recordName !== sent) kept.put(client.accountId, key, recordName, RETRY_MS);
@@ -1700,12 +1700,16 @@ type Relocation = { fields: Record<string, unknown>; parentRecordName?: string }
 type Relocated = { record: CloudKitRecord; tag: string; changed: boolean };
 
 // Moves notes together, each landing or failing alone, from the notes and folders as Apple has them now. One that changed
-// meanwhile, or that Apple didn't confirm, is fetched once more; found in place after its write went out, it was moved by it.
+// meanwhile is fetched once more, and one Apple was too busy for up to four times, with a longer wait each time; found in
+// place after its write went out, it was moved by it.
+const MOVE_TRIES = 5;
 async function relocate(client: AppleClient, index: AccountIndex, ids: string[], target: (record: CloudKitRecord) => Relocation | Promise<Relocation>): Promise<Map<string, Relocated | Error>> {
   const out = new Map<string, Relocated | Error>();
   const sent = new Map<string, CloudKitRecord>();
-  let todo = ids;
-  for (let attempt = 0; todo.length && attempt < 2; attempt++) {
+  let todo = ids, busy = false;
+  for (let attempt = 0; todo.length && attempt < MOVE_TRIES; attempt++) {
+    if (busy) await Bun.sleep(500 * 2 ** (attempt - 1));
+    busy = false;
     const fetched = await Promise.all([lookupMap(client, todo), index.ready ? syncIndex(client) : undefined]).then(([notes]) => notes, (e: Error) => e);
     if (fetched instanceof Error) { for (const id of todo) out.set(id, sent.has(id) ? new Unsure() : fetched); break; }
     const again: string[] = [];
@@ -1728,7 +1732,7 @@ async function relocate(client: AppleClient, index: AccountIndex, ids: string[],
     const parts = Array.from({ length: Math.ceil(ops.length / MAX_OPS) }, (_, i) => ops.slice(i * MAX_OPS, (i + 1) * MAX_OPS));
     const answers = await Promise.all(parts.map(async (part) => ({ part, results: await send(client, part, false).catch((e: Error) => e) })));
     for (const { part, results } of answers) if (results instanceof Error) for (const { recordName: id } of part) {
-      if (results instanceof Unsure && !attempt) again.push(id); else out.set(id, results);
+      if (results instanceof Unsure && attempt < MOVE_TRIES - 1) { busy = true; again.push(id); } else out.set(id, results);
     }
     else for (const r of results) {
       const record = sent.get(r.recordName)!;
@@ -1736,7 +1740,8 @@ async function relocate(client: AppleClient, index: AccountIndex, ids: string[],
       else {
         const refused = r.code === "CONFLICT" ? new Conflict("Apple rejected the write because the note changed. Send it again.") : new CloudKitError(200, r.code, r.reason);
         // Apple can turn down a whole batch over one changed note: the others go again too.
-        if (!attempt && (refused instanceof Conflict || r.code === "ATOMIC_ERROR" || busyAnswer(refused))) again.push(r.recordName);
+        if (busyAnswer(refused) && attempt < MOVE_TRIES - 1) { busy = true; again.push(r.recordName); }
+        else if (!attempt && (refused instanceof Conflict || r.code === "ATOMIC_ERROR")) again.push(r.recordName);
         else out.set(r.recordName, busyAnswer(refused) ? new Unsure() : refused);
       }
     }
