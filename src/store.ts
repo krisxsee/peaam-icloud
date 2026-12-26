@@ -359,10 +359,13 @@ export const noteIndex = {
       "SELECT folder_id, title, parent_id FROM idx_folders WHERE account_id = ?",
     ).all(accountId).map((r) => ({ id: r.folder_id, title: openFor(accountId, r.title), parentId: r.parent_id }));
   },
+  /** The size of the account's stored text and its number of notes. */
+  weight: (accountId: string) => db.query<{ size: number; notes: number }, [string]>("SELECT coalesce(sum(length(text)), 0) size, count(*) notes FROM idx_notes WHERE account_id = ?").get(accountId)!,
   loadNotes(accountId: string): NoteMeta[] {
-    return db.query<{ note_id: string; text: Uint8Array | null; text_tag: string | null; folder_id: string; modified: number; created: number; tag: string | null }, [string]>(
+    // Row by row, so the locked text never fills memory all at once.
+    return Array.from(db.query<{ note_id: string; text: Uint8Array | null; text_tag: string | null; folder_id: string; modified: number; created: number; tag: string | null }, [string]>(
       "SELECT note_id, text, text_tag, folder_id, modified, created, tag FROM idx_notes WHERE account_id = ?",
-    ).all(accountId).map((r) => {
+    ).iterate(accountId), (r) => {
       const [title, snippet, body, embeds] = r.text ? (JSON.parse(openFor(accountId, r.text)) as [string, string, string, NoteMeta["embeds"]]) : ["", "", ""];
       return { id: r.note_id, title, snippet, body, embeds, folderId: r.folder_id, modified: r.modified, created: r.created, tag: r.tag ?? undefined, textTag: r.text_tag ?? undefined };
     });

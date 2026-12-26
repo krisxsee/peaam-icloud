@@ -11,6 +11,7 @@ import { folderOrder } from "../apple/codec/folderOrder";
 import { accounts, db, grants, kept, noteIndex, type Grant } from "../store";
 import { lock, lockIdle, supportCode } from "../crypto";
 import { EditRefused } from "./edit";
+import { closeTable } from "./search";
 
 export const DEFAULT_FOLDER = "DefaultFolder-CloudKit";
 /** Quick Notes: Apple flags its notes on their per-user record while their own folder stays Notes. */
@@ -50,6 +51,8 @@ export type AccountIndex = {
   /** A failed walk waits until then before the next attempt. */
   retryAt: number;
   usedAt: number;
+  /** Bytes of text held for search. */
+  size: number;
   inflight: Promise<void> | null;
   /** The account's tags by standardized text, each with its Hashtag record; complete once the index is ready. */
   tags: Map<string, string>;
@@ -106,9 +109,88 @@ export function forgetAccount(accountId: string) {
 // A new password started the account fresh: its index rebuilds from Apple on the next call.
 export const dropIndex = (accountId: string) => void cache.delete(accountId);
 
+// The most memory all accounts take together, on a server with 1 GB.
+const MOST_MEMORY = 400 * 1024 * 1024;
+// Measured: text takes about four times its size with its search table, and each note 1 KB more. Five leaves room for loading it.
+const estimate = ({ size, notes }: { size: number; notes: number }) => size * 5 + notes * 1024;
+const memory = (index: AccountIndex) => estimate({ size: index.size, notes: index.notes.size });
+const working = (index: AccountIndex) => index.inflight || index.hydrating;
+function unload(accountId: string, index: AccountIndex) {
+  cache.delete(accountId);
+  closeTable(index);
+}
+// Past the most, the accounts idle longest leave memory, all but `keep` and those at work, until a fifth is free; their next call reloads them.
+function makeRoom(keep?: AccountIndex) {
+  let total = 0;
+  for (const index of cache.values()) total += memory(index);
+  const before = total;
+  if (total <= MOST_MEMORY) return;
+  for (const [id, index] of [...cache].sort(([, a], [, b]) => a.usedAt - b.usedAt)) {
+    if (total <= MOST_MEMORY * 0.8) break;
+    if (index === keep || busy(id, index)) continue;
+    unload(id, index);
+    total -= memory(index);
+  }
+  // What left is freed now, before the next account fills in.
+  if (total < before) Bun.gc(true);
+}
+
+// Calls under way for each account, with the memory it takes once loaded.
+const calls = new Map<string, { count: number; size: number }>();
+const busy = (accountId: string, index: AccountIndex) => calls.has(accountId) || working(index);
+const waiting = new Set<{ accountId: string; size: number; go: (fits: boolean) => void }>();
+// The longest a call waits for room.
+const ROOM_MS = 20_000;
+/** Runs a call once its account fits beside those at work, so a rush never fills memory. Past the wait it runs with `fits` false and must leave the account unloaded. */
+export async function withRoom<T>(accountId: string, work: (fits: boolean) => Promise<T>): Promise<T> {
+  const index = cache.get(accountId), size = index ? memory(index) : estimate(noteIndex.weight(accountId));
+  const fits = await new Promise<boolean>((go) => {
+    const w = { accountId, size, go };
+    waiting.add(w);
+    admit();
+    if (waiting.has(w)) setTimeout(() => { if (waiting.delete(w)) go(false); }, ROOM_MS);
+  });
+  if (!fits) return work(false);
+  try {
+    return await work(true);
+  } finally {
+    if (!--calls.get(accountId)!.count) calls.delete(accountId);
+    makeRoom();
+    admit();
+  }
+}
+// Lets in every waiting call that fits, first come first. One too large for that runs alone.
+function admit() {
+  let used = 0;
+  for (const [id, index] of cache) if (busy(id, index)) used += memory(index);
+  for (const [id, call] of calls) if (!cache.has(id)) used += call.size;
+  for (const w of waiting) {
+    const index = cache.get(w.accountId), call = calls.get(w.accountId);
+    const size = call || (index && working(index)) ? 0 : w.size;
+    if (used && used + size > MOST_MEMORY) continue;
+    used += size;
+    waiting.delete(w);
+    calls.set(w.accountId, { count: (call?.count ?? 0) + 1, size: w.size });
+    w.go(true);
+  }
+}
+
+// Large accounts take turns to fetch text. Small ones never wait.
+const SMALL = 20 * 1024 * 1024;
+const filling = new Set<AccountIndex>();
+let moved = Promise.withResolvers<void>();
+async function turn(index: AccountIndex) {
+  while (memory(index) > SMALL && filling.values().next().value !== index) await moved.promise;
+}
+function endTurn(index: AccountIndex) {
+  filling.delete(index);
+  moved.resolve();
+  moved = Promise.withResolvers();
+}
+
 /** Accounts idle for an hour leave memory, keys included; the next call reloads them. */
 export function unloadIdle() {
-  for (const [id, index] of cache) if (Date.now() - index.usedAt > IDLE_MS && !index.inflight && !index.hydrating) cache.delete(id);
+  for (const [id, index] of cache) if (Date.now() - index.usedAt > IDLE_MS && !busy(id, index)) unload(id, index);
   lockIdle(IDLE_MS, (id) => cache.has(id));
 }
 
@@ -132,12 +214,11 @@ const MOST_TEXT = 50 * 1024 * 1024;
 const weight = (n: NoteMeta) => [n.title, n.snippet, n.body, ...(n.embeds ?? []).map((e) => e.text)].reduce((sum, s) => sum + Buffer.byteLength(s), 0);
 // A copy: a piece cut from a text keeps all of it in memory.
 const own = (s: string) => Buffer.from(s.slice(0, 1000)).toString();
-// Past the most, the oldest notes keep only their title and first line. Returns when the newest of those last changed.
+// Past the most, the oldest notes keep only their title and first line. Then the account's new size may send others out of memory. Returns when the newest of those last changed.
 function trim(accountId: string, index: AccountIndex): number {
   const notes = [...index.notes.values()].map((n) => ({ n, size: weight(n) }));
   let size = notes.reduce((sum, w) => sum + w.size, 0), cut = 0;
-  if (size <= MOST_TEXT) return cut;
-  for (const { n, size: was } of notes.sort((a, b) => a.n.modified - b.n.modified)) {
+  if (size > MOST_TEXT) for (const { n, size: was } of notes.sort((a, b) => a.n.modified - b.n.modified)) {
     if (size <= MOST_TEXT) break;
     cut = n.modified;
     if (!n.body && !n.embeds?.some((e) => e.text) && was <= 8000) continue;
@@ -145,6 +226,8 @@ function trim(accountId: string, index: AccountIndex): number {
     size += weight(n) - was;
     noteIndex.upsertNote(accountId, n);
   }
+  index.size = size;
+  makeRoom(index);
   return cut;
 }
 // A note's title as the user sees it: its whole first line without embeds. Apple stores it cut to 76 characters.
@@ -291,7 +374,9 @@ function hydrate(client: AppleClient, index: AccountIndex): Promise<void> {
     // Newest first. Once the account is full, notes older than what it keeps come with their title alone.
     want.sort((a, b) => b.modified - a.modified);
     let cut = trim(client.accountId, index);
+    filling.add(index);
     for (let i = 0; i < want.length; i += TEXT_BATCH) {
+      await turn(index);
       const batch = want.slice(i, i + TEXT_BATCH);
       cut = Math.max(cut, await fetchTexts(client, index, new Map(batch.map((n) => [n.id, n.tag])), batch[0]!.modified > cut ? TEXT_KEYS : TITLE_KEYS));
     }
@@ -299,9 +384,12 @@ function hydrate(client: AppleClient, index: AccountIndex): Promise<void> {
   index.hydrating = run;
   run.catch(() => {}).finally(() => {
     if (index.hydrating === run) index.hydrating = null;
-    if (!index.hydrateAgain) return;
+    endTurn(index);
+    const again = index.hydrateAgain;
     index.hydrateAgain = false;
-    if (cache.get(client.accountId) === index) hydrate(client, index).catch((e) => failed(client.accountId, "note texts", e));
+    if (again && cache.get(client.accountId) === index) hydrate(client, index).catch((e) => failed(client.accountId, "note texts", e));
+    makeRoom();
+    admit();
   });
   return run;
 }
@@ -452,15 +540,16 @@ async function walk(client: AppleClient, index: AccountIndex, fromScratch: boole
 export function loadIndex(accountId: string): AccountIndex {
   let index = cache.get(accountId);
   if (!index) {
-    index = { folders: new Map(), notes: new Map(), syncToken: undefined, ready: false, syncedAt: 0, behind: false, retryAt: 0, usedAt: 0, inflight: null, tags: new Map(Object.entries(kept.get<Record<string, string>>(accountId, "tags") ?? {})), paper: new Set(kept.get<string[]>(accountId, "paper") ?? []), order: new Map(Object.entries(kept.get<Record<string, string[]>>(accountId, "order") ?? {})), blocked: null, hydrating: null, hydrateAgain: false, recent: [], progress: null, seen: new Map() };
-    cache.set(accountId, index);
+    index = { folders: new Map(), notes: new Map(), syncToken: undefined, ready: false, syncedAt: 0, behind: false, retryAt: 0, usedAt: 0, size: 0, inflight: null, tags: new Map(Object.entries(kept.get<Record<string, string>>(accountId, "tags") ?? {})), paper: new Set(kept.get<string[]>(accountId, "paper") ?? []), order: new Map(Object.entries(kept.get<Record<string, string[]>>(accountId, "order") ?? {})), blocked: null, hydrating: null, hydrateAgain: false, recent: [], progress: null, seen: new Map() };
     const stored = noteIndex.syncState(accountId);
     if (stored) {
       for (const f of noteIndex.loadFolders(accountId)) index.folders.set(f.id, f);
-      for (const n of noteIndex.loadNotes(accountId)) index.notes.set(n.id, n);
+      for (const n of noteIndex.loadNotes(accountId)) { index.notes.set(n.id, n); index.size += weight(n); }
       index.syncToken = stored.token;
       index.ready = stored.complete;
     }
+    cache.set(accountId, index);
+    makeRoom(index);
   }
   index.usedAt = Date.now();
   return index;
@@ -495,6 +584,8 @@ function sync(client: AppleClient, index: AccountIndex): Promise<void> {
   // Callers handle the rejection; this chain only clears the slot.
   run.catch(() => {}).finally(() => {
     if (index.inflight === run) index.inflight = null;
+    makeRoom();
+    admit();
   });
   return run;
 }

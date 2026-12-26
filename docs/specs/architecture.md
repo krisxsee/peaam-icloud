@@ -47,11 +47,13 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 5. Verify the round trip, keep the version before and what the request is about to do, commit one atomic batch, update the index. The same request sent again within 10 minutes finds its change already in.
 6. Read the note back from Apple's answer to the save. A difference from what was meant goes to the AI to fix, and to the host as a fault.
 ## Search
+- Accounts take up to 400 MB of memory together, and leave it after an idle hour. Past that, the ones idle longest leave first, and their next call reloads them from the database. A call waits up to 20 seconds while its account doesn't fit beside those at work. Accounts over 20 MB take turns to fetch text.
 - The index follows Apple's change feed: folders for all, text for shared ones.
 - Each search syncs first, up to 0.9 s.
+- A search table is built in steps of 20 ms, so other accounts keep their speed.
 - Text is fetched newest first, 200 notes at a time, up to 50 MB for each account. Older notes keep their title and first line, and get their text back when they change and there is room.
 - File names and text in files have their own column, so a reply names the file that matched. A file changed on a device is read again.
-- SQLite full-text search ranks by BM25, in memory only. A word found nowhere falls back to the closest words in the notes: one letter off from 4 letters, two from 8.
+- SQLite full-text search ranks by BM25, in memory only. Its table holds the words, not the text; a reply's excerpts come from the notes, for the page shown. A word found nowhere falls back to the closest words in the notes: one letter off from 4 letters, two from 8.
 ## Drawing
 - `core/drawing.ts` turns svg into strokes and text boxes, in a worker ended after 10 seconds, one at a time for each account. A drawing file with anything but plain tables is refused.
 - `core/preview.ts` renders the pictures, `apple/codec/paperBundle.ts` writes Apple's format.

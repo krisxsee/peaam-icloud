@@ -21,6 +21,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 ## Limits
 Per account:
 - 120 calls at once, refilling at 60 a minute, at most 1,000 an hour.
+- When too many large accounts work at once, a call waits up to 20 seconds, then asks to be sent again in a minute.
 - The same call failing the same way 5 times in a row pauses calls 5 minutes.
 
 Per address, the connect page takes 30 requests a minute. A refusal says how long to wait.

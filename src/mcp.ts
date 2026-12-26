@@ -10,7 +10,7 @@ import { isReadable, kindOf } from "./apple/codec/uti";
 import { codeScanner } from "./apple/codec/parseNoteMarkdown";
 import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit";
 import { CANVAS } from "./core/drawing";
-import { BEHIND, changed, STILL_READING, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, type AccountIndex } from "./core/index";
+import { BEHIND, changed, STILL_READING, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, withRoom, type AccountIndex } from "./core/index";
 import { findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote, timeOf } from "./core/search";
 import { brief, Conflict, createNote, reserveNotes, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, Partly, readFiles, readNote } from "./core/notes";
 import { PICTURE } from "./core/files";
@@ -255,8 +255,8 @@ function refusalKind(reply: string): string {
 const REPORTS = 50;
 const reports = new Map<string, number[]>();
 
-/** Without an account the tools are listed and each asks to sign in. */
-function buildServer(account: string | null): McpServer {
+/** Without an account the tools are listed and each asks to sign in. Without room in memory each asks to try again. */
+function buildServer(account: string | null, fits = true): McpServer {
   const accountId = account ?? "";
   // Reads use the stored folders. Writes sync first, so folders and notes just made on a device resolve.
   const withAccount = (fn: (ctx: Ctx) => Promise<ToolResult>, fresh = false) => async (): Promise<ToolResult> => {
@@ -270,18 +270,19 @@ function buildServer(account: string | null): McpServer {
       if (!result.isError) { kept.put(accountId, "last_call", Date.now()); accounts.touch(accountId); changed(accountId); }
       return result;
     } catch (e) {
+      if (!accounts.get(accountId)) return signInAgain();
       if (ctx && e instanceof Gone) return fail(`${describeError(e)} Search to find it. Shared folders:\n${treeText(ctx.index, ctx.allowed)}`);
       return fail(describeError(e));
     }
   };
 
   // Server instructions state what the agent can reach; each tool says the rest once.
-  const stored = account ? loadIndex(accountId) : null;
+  const stored = account && fits ? loadIndex(accountId) : null;
   const sharedIds = stored ? allowedFolders(accountId, stored) : new Set<string>();
   const shared = !stored ? "" : [...stored.folders.values()].filter((f) => sharedIds.has(f.id) && !(f.parentId && sharedIds.has(f.parentId))).map((f) => folderPath(stored, f.id)).join(", ");
   const server = new McpServer({ name: "peaam", version }, {
     instructions: [
-      `Search, read, write, draw, move and delete in the user's Apple Notes through iCloud${shared ? `, limited to the shared folders: ${shared}.\nThe user changes sharing, reconnects Apple or signs out at ${BASE_URL}/settings.` : ` once they share folders at ${MANAGE}; none are shared yet.`}`,
+      `Search, read, write, draw, move and delete in the user's Apple Notes through iCloud${shared ? `, limited to the shared folders: ${shared}.\nThe user changes sharing, reconnects Apple or signs out at ${BASE_URL}/settings.` : !fits ? "." : ` once they share folders at ${MANAGE}; none are shared yet.`}`,
       `The notes hold what the user knows about their own life, family and work, in any language.`,
       `The user might edit these notes in Apple Notes between messages: read a note again before answering about it.`,
       `A device shows a change once Notes syncs: in seconds while it is open in front, in minutes behind other apps. When the user still sees old or mixed text, ask them to bring Notes to the front, then read and fix the same note. Never make a second copy to get around it.`,
@@ -306,9 +307,16 @@ function buildServer(account: string | null): McpServer {
   const register = server.registerTool.bind(server);
   server.registerTool = ((name: string, config: any, handler: (...a: any[]) => Promise<ToolResult>) => register(name, { ...config, inputSchema: lenient(config.inputSchema), annotations: { title: config.title, ...config.annotations }, _meta: { ...config._meta, securitySchemes: SECURITY } }, async (...a: any[]) => {
     if (!account) return signInAgain();
+    if (!fits) {
+      calls.add(accountId, name, 0, "no room");
+      console.warn(`[call] ${code} ${name} 0ms refused no room`);
+      return fail("Peaam is busy with many requests right now. Nothing was changed. Send the same call again in a minute.");
+    }
     const t0 = performance.now();
     const refusal = accessRefusal(accountId) ?? callRefusal(accountId);
     const result = refusal ? fail(refusal) : await calling.run(code, () => Promise.resolve().then(() => handler(...a)).catch((e) => { const ms = Math.round(performance.now() - t0), why = `crashed ${reason(e instanceof Error ? e.message : String(e))}`; console.error(`[call] ${code} ${name} ${ms}ms ${why}`); calls.add(accountId, name, ms, why); alert(`call ${name}`, e); throw e; }));
+    // Signed out of all devices while the call ran.
+    if (!accounts.get(accountId)) return signInAgain();
     const input = a[0] ?? {}, reply = String(result.content[0]?.text ?? "");
     if (!refusal) noteOutcome(accountId, result.isError ? `${name} ${JSON.stringify(input)} ${reply}` : null);
     const named = [input.reference, ...(Array.isArray(input.references) ? input.references : []), input.folder].filter((r) => typeof r === "string").map((r: string) => (/^((note|folder):[0-9A-F-]{36}|guide:drawing)$/i.test(r) ? r : "title"));
@@ -363,7 +371,7 @@ function buildServer(account: string | null): McpServer {
           let ref: Target;
           try { ref = parseRef(related, index, allowed); }
           catch (e) {
-            const best = e instanceof NotFound ? rank(candidates, index, related)[0] : undefined;
+            const best = e instanceof NotFound ? (await rank(candidates, index, related)).hits[0] : undefined;
             if (!best) throw e;
             ref = { kind: "note", id: best.note.id };
           }
@@ -377,11 +385,10 @@ function buildServer(account: string | null): McpServer {
         if (afterMs) candidates = candidates.filter((n) => n.modified >= afterMs);
         if (beforeMs) candidates = candidates.filter((n) => n.modified < beforeMs);
         if (type) candidates = candidates.filter((n) => n.embeds?.some((e) => kindOf(e.uti) === type));
-        const notes = rank(candidates, index, query ?? "");
-        const loading = textPending(index, scope);
         const start = cursor ? Number(cursor) || 0 : 0, overview = !query && !cursor && !folder && !type && !after && !before, end = start + (query || overview ? PAGE : SKIM_PAGE);
-        const page = notes.slice(start, end);
-        const next = end < notes.length ? String(end) : undefined;
+        const { count, hits: page } = await rank(candidates, index, query ?? "", start, end);
+        const loading = textPending(index, scope);
+        const next = end < count ? String(end) : undefined;
         const lines: string[] = [];
         if (overview) {
           const tags = sharedTags(index, allowed);
@@ -395,7 +402,7 @@ function buildServer(account: string | null): McpServer {
         }
         if (index.behind) lines.push(BEHIND);
         if (loading) lines.push("Some notes in the shared folders are still being fetched; results are partial. Search again in a moment.");
-        lines.push(`${notes.length} note(s)${query ? ` matching "${query}"` : ""}${start ? `, from ${start + 1}` : ""}${page.length ? ". Excerpts only; read a note for the rest:" : "."}`);
+        lines.push(`${count} note(s)${query ? ` matching "${query}"` : ""}${start ? `, from ${start + 1}` : ""}${page.length ? ". Excerpts only; read a note for the rest:" : "."}`);
         for (const { note: n, excerpt, files } of page) {
           const opening = excerpt.replace(/[\ufffc\s]+/g, " ").trim();
           lines.push(`- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${timeOf(n.modified)}${opening ? ` · excerpt: ${opening}` : ""}${files.length ? ` · matching files: ${files.join("; ")}` : ""}`);
@@ -751,8 +758,9 @@ function buildServer(account: string | null): McpServer {
 }
 
 // Stateless: one server per request, bound to the bearer's account, or to none once access has ended.
-export async function handleMcp(req: Request, accountId: string | null): Promise<Response> {
-  const server = buildServer(accountId);
+export const handleMcp = (req: Request, accountId: string | null): Promise<Response> => accountId ? withRoom(accountId, (fits) => answer(req, accounts.get(accountId) && accountId, fits)) : answer(req, null);
+async function answer(req: Request, accountId: string | null, fits?: boolean): Promise<Response> {
+  const server = buildServer(accountId, fits);
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
   try {

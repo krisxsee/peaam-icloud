@@ -11,6 +11,7 @@
 - Searches take up to 1,000 characters and cover up to 50 MB of text, newest notes first. Older ones are found by title.
 - Earlier versions of notes take up to 50 MB for each account, and the oldest go first.
 - A note over 10 MB or a drawing over 50 MB stays closed.
+- Peaam stays up when many people use it at once. After a break, the first search might take a little longer.
 ## 0.9.5 - 2026-12-25
 ### Added
 - Math results update when you change a number.

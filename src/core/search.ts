@@ -66,6 +66,7 @@ type Hit = { note: NoteMeta; /** How the note starts, or the passage that best m
 type Row = { row: number; title: string; body: string; files: string; place: string };
 // Each file on a line of its own, its name apart from the text Apple read in it.
 const fileLines = (n: NoteMeta) => (n.embeds ?? []).filter(isFile).map((e) => e.text.replace("\n", "\t").replace(/\n/g, " ")).join("\n");
+const tagsIn = ({ title, body }: Pick<Row, "title" | "body">) => (`${title}\n${body}`.match(HASHTAG_RE) ?? []).map((t) => t.slice(1)).join(" ");
 // Marks around the words found.
 const FOUND = "\u0001", END = "\u0002";
 const unmarked = (text: string) => text.replace(/[\u0001\u0002]/g, "");
@@ -95,47 +96,78 @@ function passage(marked: string): string {
   return `${start ? "…" : ""}${unmarked(words.slice(start, start + PASSAGE).join(" "))}${start + PASSAGE < words.length ? "…" : ""}`;
 }
 
-// Each account's search table, in memory only, dropped with its index.
-type Table = { db: Database; rows: Map<string, Row>; /** Every word in the notes, gathered when a query's word is in none. */ words?: Set<string> };
+// "#" stays part of a word, so a tag matches itself.
+const TOKENS = `tokenize = "porter unicode61 remove_diacritics 2 tokenchars '#'"`;
+// Each account's search table, in memory only, dropped with its index. It holds the words alone; the text stays with the notes.
+type Table = { db: Database; rows: Map<string, Row>; /** The update under way. */ updating?: Promise<void>; /** Every word in the notes, gathered when a query's word is in none. */ words?: string };
 const tables = new WeakMap<AccountIndex, Table>();
+/** Frees the table's memory at once; the next search builds it again. */
+export function closeTable(index: AccountIndex) {
+  tables.get(index)?.db.close();
+  tables.delete(index);
+}
 
 // The account's table, brought up to date with the notes that changed since the last search.
-function tableOf(index: AccountIndex): Table {
+async function tableOf(index: AccountIndex): Promise<Table> {
   let table = tables.get(index);
   if (!table) {
     const db = new Database(":memory:");
-    // "#" stays part of a word, so a tag matches itself; its bare word has its own column.
-    db.run(`CREATE VIRTUAL TABLE notes USING fts5(title, body, files, tags, place, id UNINDEXED, tokenize = "porter unicode61 remove_diacritics 2 tokenchars '#'")`);
+    // A tag's bare word has its own column.
+    db.run(`CREATE VIRTUAL TABLE notes USING fts5(title, body, files, tags, place, content = '', ${TOKENS})`);
     tables.set(index, table = { db, rows: new Map() });
   }
-  const now = table, { db, rows } = now, add = db.query("INSERT INTO notes (title, body, files, tags, place, id) VALUES (?, ?, ?, ?, ?, ?)"), drop = db.query("DELETE FROM notes WHERE rowid = ?");
-  db.transaction(() => {
-    for (const [id, was] of rows) if (!index.notes.has(id)) { drop.run(was.row); rows.delete(id); now.words = undefined; }
-    for (const n of index.notes.values()) {
-      const was = rows.get(n.id), title = n.title, body = n.body || n.snippet, files = fileLines(n);
-      if (!title && !body && !files) { if (was) { drop.run(was.row); rows.delete(n.id); } continue; }
-      const place = `${folderPath(index, n.folderId)} ${dateOf(n.modified)}`;
-      if (was && was.title === title && was.body === body && was.files === files && was.place === place) continue;
-      if (was) drop.run(was.row);
-      now.words = undefined;
-      const tags = (`${title}\n${body}`.match(HASHTAG_RE) ?? []).map((t) => t.slice(1)).join(" ");
-      rows.set(n.id, { row: Number(add.run(title, body, files, tags, place, n.id).lastInsertRowid), title, body, files, place });
-    }
-  })();
+  const now = table;
+  // One that waited for another search's update still adds what changed meanwhile.
+  while (now.updating) await now.updating;
+  await (now.updating = update(now, index).finally(() => { now.updating = undefined; }));
   return now;
 }
-const wordsIn = (table: Table) => (table.words ??= new Set([...table.rows.values()].flatMap((r) => bare(`${r.title}\n${r.body}\n${r.files}\n${r.place}`).match(WORD) ?? [])));
+// Longest the table's update holds up other accounts at a time.
+const SLICE_MS = 20;
+async function update(now: Table, index: AccountIndex) {
+  const { db, rows } = now, add = db.query("INSERT INTO notes (title, body, files, tags, place) VALUES (?, ?, ?, ?, ?)"), remove = db.query("INSERT INTO notes (notes, rowid, title, body, files, tags, place) VALUES ('delete', ?, ?, ?, ?, ?, ?)");
+  // The table finds a note's words by its text as it was added.
+  const drop = (was: Row) => remove.run(was.row, was.title, was.body, was.files, tagsIn(was), was.place);
+  const left = [...index.notes.values()].reverse();
+  const slice = db.transaction(() => {
+    for (const until = performance.now() + SLICE_MS; left.length && performance.now() < until; ) {
+      const n = left.pop()!;
+      const was = rows.get(n.id), title = n.title, body = n.body || n.snippet, files = fileLines(n);
+      if (!title && !body && !files) { if (was) { drop(was); rows.delete(n.id); } continue; }
+      const place = `${folderPath(index, n.folderId)} ${dateOf(n.modified)}`;
+      if (was && was.title === title && was.body === body && was.files === files && was.place === place) continue;
+      if (was) drop(was);
+      now.words = undefined;
+      rows.set(n.id, { row: Number(add.run(title, body, files, tagsIn({ title, body }), place).lastInsertRowid), title, body, files, place });
+    }
+  });
+  for (slice(); left.length; slice()) await Bun.sleep(0);
+  db.transaction(() => { for (const [id, was] of rows) if (!index.notes.has(id)) { drop(was); rows.delete(id); now.words = undefined; } })();
+}
+// Kept as one text: a word cut from a note holds the whole note in memory.
+function wordsIn(table: Table): string[] {
+  if (table.words === undefined) {
+    const words = new Set<string>();
+    for (const r of table.rows.values()) for (const word of bare(`${r.title}\n${r.body}\n${r.files}\n${r.place}`).match(WORD) ?? []) words.add(word);
+    table.words = [...words].join(" ");
+  }
+  return table.words.split(" ");
+}
 
 // Scripts written without spaces: a word sits anywhere inside a run of letters.
 const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}]/u;
 const quoted = (words: string) => `"${words.replaceAll('"', '""')}"`;
 
-// Every note holding any word of the query, best first by BM25; newest first with no query.
-export function rank(notes: NoteMeta[], index: AccountIndex, query: string): Hit[] {
+// Every note holding any word of the query, best first by BM25; newest first with no query. Counts them all; those from `start` to `end` come with excerpts.
+type Page = { count: number; hits: Hit[] };
+export async function rank(notes: NoteMeta[], index: AccountIndex, query: string, start = 0, end = 1): Promise<Page> {
   const terms = bare(query).match(WORD) ?? [];
-  if (!query.trim()) return [...notes].sort((a, b) => b.modified - a.modified).map((note) => ({ note, excerpt: note.snippet.slice(0, 100), files: [] }));
-  if (!terms.length) return [];
-  const table = tableOf(index), { db } = table, has = db.query("SELECT 1 FROM notes WHERE notes MATCH ? LIMIT 1");
+  if (!query.trim()) return { count: notes.length, hits: [...notes].sort((a, b) => b.modified - a.modified).slice(start, end).map((note) => ({ note, excerpt: note.snippet.slice(0, 100), files: [] })) };
+  if (!terms.length) return { count: 0, hits: [] };
+  return matches(notes, await tableOf(index), terms, start, end);
+}
+function matches(notes: NoteMeta[], table: Table, terms: string[], start: number, end: number): Page {
+  const { db } = table, has = db.query("SELECT 1 FROM notes WHERE notes MATCH ? LIMIT 1");
   // A whole word counts twice, as itself and as a word start; the whole phrase once more.
   // Two words may be one in the note, as "note book".
   const wanted = terms.length > 1 ? [quoted(terms.join(" ")), ...terms.slice(1).map((t, i) => quoted(terms[i]! + t))] : [];
@@ -157,9 +189,19 @@ export function rank(notes: NoteMeta[], index: AccountIndex, query: string): Hit
     }
     wanted.push(...near);
   }
-  const among = new Map(notes.map((n) => [n.id, n]));
-  const found = db.query("SELECT id, highlight(notes, 1, ?1, ?2) AS body, highlight(notes, 2, ?1, ?2) AS files FROM notes WHERE notes MATCH ?3 ORDER BY bm25(notes, 10, 1, 1, 1, 1)").all(FOUND, END, wanted.join(" OR ")) as { id: string; body: string; files: string }[];
-  return found.flatMap(({ id, body, files }) => { const note = among.get(id); return note ? [{ note, excerpt: passage(body), files: matchedFiles(note, files) }] : []; });
+  const match = wanted.join(" OR "), among = new Map(notes.map((n) => [table.rows.get(n.id)?.row, n]));
+  const found = (db.query("SELECT rowid FROM notes WHERE notes MATCH ? ORDER BY bm25(notes, 10, 1, 1, 1, 1)").all(match) as { rowid: number }[]).flatMap(({ rowid }) => among.get(rowid) ?? []);
+  return { count: found.length, hits: excerpts(found.slice(start, end), table, match) };
+}
+// The notes of one page with the words found marked, in a table of their own that lasts only for this.
+function excerpts(notes: NoteMeta[], table: Table, match: string): Hit[] {
+  using db = new Database(":memory:");
+  db.run(`CREATE VIRTUAL TABLE page USING fts5(body, files, ${TOKENS})`);
+  const add = db.query("INSERT INTO page (rowid, body, files) VALUES (?, ?, ?)"), rows = notes.map((n) => table.rows.get(n.id)!);
+  db.transaction(() => rows.forEach((r, i) => add.run(i, r.body, r.files)))();
+  const marked = new Map((db.query("SELECT rowid, highlight(page, 0, ?1, ?2) AS body, highlight(page, 1, ?1, ?2) AS files FROM page WHERE page MATCH ?3").all(FOUND, END, match) as { rowid: number; body: string; files: string }[]).map((m) => [m.rowid, m]));
+  // One found by its title, tag or folder alone has no words marked.
+  return notes.map((note, i) => { const { body, files } = marked.get(i) ?? rows[i]!; return { note, excerpt: passage(body), files: matchedFiles(note, files) }; });
 }
 
 /** Tags used on shared notes, title included, most used first, so a new note reuses them. */
