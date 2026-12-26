@@ -77,6 +77,14 @@ export function failed(accountId: string, where: string, e: unknown) {
   calling.run(supportCode(accountId), () => alert(where, e instanceof CloudKitError ? new Error(String(e.code ?? e.status)) : e));
 }
 
+// When Apple stopped answering anyone; 0 while it answers.
+let silentSince = 0;
+const SILENT_MS = 10 * 60_000;
+function answered(accountId: string, ok: boolean) {
+  silentSince = ok ? 0 : silentSince || Date.now();
+  if (!ok && Date.now() - silentSince >= SILENT_MS) failed(accountId, "apple silent", new Error("Apple answered no call for 10 minutes or more"));
+}
+
 // CloudKit's own hierarchy link, set on every record as Apple's client does: note under folder, attachment under note.
 export type RecordCreate = { recordName: string; recordType: string; fields: Record<string, unknown>; parentRecordName?: string };
 
@@ -165,7 +173,8 @@ export class AppleClient {
     const before = cookieHeader(this.state.jar);
     const t0 = performance.now();
     const label = url.replace(/^https?:\/\/[^/]+/, "").replace(/\?.*/, "");
-    const res = await send();
+    const res = await send().catch((e) => { answered(this.accountId, false); throw e; });
+    if (res.ok || res.status >= 500 || res.status === 429) answered(this.accountId, res.ok);
     const ms = Math.round(performance.now() - t0);
     if (!res.ok || ms > 2000) console.warn(`[apple] ${supportCode(this.accountId)} ${res.status} ${label} ${ms}ms`);
     absorbCookies(this.state.jar, res);
@@ -183,12 +192,15 @@ export class AppleClient {
   }
 
   // Session upkeep: accountLogin with the stored session token stands in for the browser's re-login. False only when Apple
-  // refuses it; an outage or an unclear answer throws, and the session stays.
+  // refuses it, which the host hears of; an outage or an unclear answer throws, and the session stays.
   private async renew(): Promise<boolean> {
     const token = this.state.sessionToken;
     if (!token) return false;
     const { res, data } = await this.exchange(`${SETUP}/accountLogin`, () => accountLogin(this.state.jar, this.state.clientId, token, this.state.trustToken, AbortSignal.timeout(6_000)));
-    if ((res.status >= 400 && res.status < 500 && res.status !== 429) || data?.hsaChallengeRequired) return false;
+    if ((res.status >= 400 && res.status < 500 && res.status !== 429) || data?.hsaChallengeRequired) {
+      failed(this.accountId, "signed out by apple", new Error(`Apple refused to renew a session: ${data?.hsaChallengeRequired ? "it wants a new code" : res.status}`));
+      return false;
+    }
     if (!res.ok || !data?.dsInfo?.dsid) throw new CloudKitError(res.ok ? 503 : res.status, undefined, "Apple did not renew the session");
     if (data.termsUpdateNeeded) {
       accounts.markTerms(this.accountId);

@@ -69,7 +69,8 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 - Server log lines name an account by its support code of 8 characters.
 ## When things fail
 - A fault in the service reaches the host as it happens: where, the error without quoted text or addresses, and the support code.
-- Dead Apple session: renew from the trust token. Only Apple's clear refusal sends the user to settings; an outage keeps the session.
+- Dead Apple session: renew from the trust token. Only Apple's clear refusal sends the user to settings, and reaches the host as a fault; an outage keeps the session.
+- Apple answers no call of any account for 10 minutes: the host hears of it as a fault.
 - Apple busy: resend up to three times, after the wait it names. Past 10 seconds the AI is told to try later.
 - Apple doesn't confirm a write: read the record again, then answer done, or not sure when that fails too. A new note it didn't save goes once more.
 - Writes to one account go to Apple one request at a time, waiting ones together, up to 100 records. When Apple refuses a joined request, each goes alone.
