@@ -61,11 +61,32 @@ describe("the same edit sent again", () => {
     expect(landed({ was, is }, was)).toBe(false);
     expect(landed(null, is)).toBe(false);
   });
-  // These two fail today. Once the service is fixed they turn red as "passing": change test.failing to test.
-  test.failing("adds no second line after the user ticked the first", () => expect(landed({ was, is }, is.replace("[ ] Call Ann", "[x] Call Ann"))).toBe(true));
-  test.failing("runs again when the user moved the tick to a line that reads the same", () => {
+  test("is known as already in after the user ticks, rewrites, moves or removes some of what it added", () => {
+    expect(landed({ was, is }, is.replace("[ ] Call Ann", "[x] Call Ann"))).toBe(true);
+    expect(landed({ was, is }, is.replace("Call Ann", "Call Ann at 5"))).toBe(true);
+    const list = `${was}\n- [ ] Tickets\n- [ ] Hotel\n- [ ] Visa`;
+    expect(landed({ was, is: list }, "# Trip\n- [ ] Visa\n- [ ] Passports\n- [ ] Tickets")).toBe(true);
+  });
+  test("runs again when the user took it back, or moved the tick to a line that reads the same", () => {
     const gym = "# Week\n- [ ] Gym\nRest\n- [ ] Gym", ticked = "# Week\n- [x] Gym\nRest\n- [ ] Gym";
     expect(landed({ was: gym, is: ticked }, "# Week\n- [ ] Gym\nRest\n- [x] Gym")).toBe(false);
+    const all = "# Trip\n- [x] Passports\n- [x] Tickets\n- [x] Visa";
+    expect(landed({ was: all.replaceAll("[x]", "[ ]"), is: all }, all.replace("[x] Visa", "[ ] Visa"))).toBe(false);
+  });
+  test("is told apart from one that never landed, whatever the user does to the other lines", () => {
+    for (let n = 0; n < 300; n++) {
+      const base = Array.from({ length: 12 }, (_, i) => `- [ ] ${["Milk", "Call the bank", "Book a hotel"][i % 3]} ${i}`), at = n % 6;
+      // The AI works on the first half, the user on the second.
+      const ai = base.with(at, [`${base[at]}, today`, base[at]!.replace("[ ]", "[x]"), `${base[at]}\n- [ ] Buy bread`][n % 3]!), user = (lines: string[]) => {
+        const out = [...lines], spot = 6 + (n * 7) % 6;
+        if (n % 4 === 0) out.splice(spot, 1);
+        else if (n % 4 === 1) out.splice(spot, 0, "- [ ] Water the plants");
+        else if (n % 4 === 2) out.push(out.splice(spot, 1)[0]!);
+        else out[spot] = out[spot]!.replace("[ ]", "[x]");
+        return out.join("\n");
+      }, intent = { was: base.join("\n"), is: ai.join("\n") };
+      expect([n, landed(intent, user(ai)), landed(intent, user(base))]).toEqual([n, true, false]);
+    }
   });
 });
 

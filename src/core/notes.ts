@@ -20,7 +20,7 @@ import { RETRY_MS } from "../config";
 import { grants, kept, noteIndex, replicaId } from "../store";
 import { applyEdits, CARD_LINES, cardDisplay, drawingLine, EditRefused, Fault, fileDisplay, formatEmbedMarker, fromMarkdown, LIST_ITEM, normalize, ROW, SEPARATOR, svgId, toMarkdown, withDrawings, withSize, withSvgs, type Edit, type Unfit } from "./edit";
 import { asLink, draft, linkPin, linkTitle, type Draft, type DraftContext, type Use } from "./draft";
-import { INVISIBLE_RE, layoutNote, merge, tableRuns, type Kept, type Layout } from "./layout";
+import { distance, INVISIBLE_RE, layoutNote, merge, tableRuns, type Kept, type Layout } from "./layout";
 import { DEFAULT_FOLDER, QUICK_NOTES, STILL_READING, UNPLACED, descendants, fixedFolder, isTrash, titleKey, titleOf, placement, stamp, embedText, folderPath, noteById, refreshIndex, rememberFolder, sharedTitle, rememberMaps, rememberNote, rememberPlacement, rememberTag, replicaMaps, syncIndex, type AccountIndex, type Embed, type NoteMeta, type ReplicaMaps, type Seen } from "./index";
 import { allowedFolders, defaultFolder } from "./scope";
 import { findFolder } from "./search";
@@ -1217,14 +1217,11 @@ const REWRITE = "whole:";
 const askOf = (sent: Edit[] | string) => (typeof sent === "string" ? REWRITE : "") + Bun.hash(JSON.stringify(sent));
 const asksOf = (input: EditInput) => { const sent = input.edits ?? input.markdown ?? input.restore; return input.asks ?? (sent === undefined ? [] : [askOf(sent)]); };
 const askKey = (noteId: string, ask: string) => `ask:${noteId}:${ask}`;
-// It is in when every line it added is there as often as it left it, and none it took out is back.
+// It is in when the note is nearer to what it left than to what it found, and no line it took out is back: the user may have edited since.
 export const landed = (i: Intent | null, now: string): boolean => {
-  if (!i || now === i.was) return false;
-  const missing = new Set(linesLost(i.is, now)), extra = new Set(linesLost(now, i.is));
-  const added = solid(linesLost(i.is, i.was)), gone = solid(linesLost(i.was, i.is));
-  // A new order or spacing of the same lines shows only in the whole text.
-  if (!added.length && !gone.length) return now === i.is;
-  return !added.some((l) => missing.has(l)) && !gone.some((l) => extra.has(l));
+  if (!i) return false;
+  const back = new Set(linesLost(now, i.is));
+  return !solid(linesLost(i.was, i.is)).some((l) => back.has(l)) && distance(now, i.is) < distance(now, i.was);
 };
 // When Apple refuses a write because the note just changed, or doesn't say, the note is fetched again and the write runs once more; a second refusal stands. A write that had landed finds its change already there.
 type Sent = { after?: string; finish?: (title: string) => WriteResult };

@@ -36,7 +36,6 @@ Everything a user or an AI can do, on every piece of the note:
 `bun test`, in about 5 seconds, with made-up accounts on data of its own. Each push runs it, and a failure stops the deploy.
 - Rules: merging, a request sent again, shared folders, every time limit, and what a fault report leaves out.
 - The running server: connecting, disconnecting, erasing, two accounts, a rush of large accounts, broken and locked files, and the names and inputs of the tools.
-- `test.failing` marks a rule the service breaks today. It turns red once the service keeps it: then change it to `test`.
 - After a deploy, GitHub checks that the home page, settings and the AI address answer.
 ## Checked elsewhere
 How an AI understands a person, how a newcomer connects, and sign-in: [acceptance.md](acceptance.md).

@@ -12,6 +12,7 @@
 - When AI changes a number, the totals under it change at once.
 - Deleting or moving many notes, and making folders, finishes by itself when Apple is busy.
 - A line you type while AI works stays when AI rewrites the note or sends the same undo twice.
+- When AI sends a change twice, a line you ticked, edited or moved in between isn't added again.
 ### Security
 - A note AI deleted stays closed to AI once you move it yourself.
 - An unknown app shows its address, and gets access only after you tick that you started it yourself.
