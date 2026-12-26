@@ -12,11 +12,12 @@ import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit"
 import { CANVAS } from "./core/drawing";
 import { BEHIND, changed, STILL_READING, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, withRoom, type AccountIndex, type NoteMeta } from "./core/index";
 import { findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote, timeOf } from "./core/search";
-import { brief, Conflict, createNote, reserveNotes, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, Partly, readFiles, readNote } from "./core/notes";
+import { brief, Conflict, createNote, reserveNotes, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersions, type Tell, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, Partly, readFiles, readNote } from "./core/notes";
 import { PICTURE } from "./core/files";
 import { previewImages } from "./core/preview";
 import { allowedFolders, defaultFolder, folderTree, type FolderNode } from "./core/scope";
 import { accounts, calls, kept } from "./store";
+import { earlier, follow, keep, letGo, news, tellNext, type Call, type Needs } from "./later";
 import { addon, addonUser } from "./addon";
 import { alert, calling, scrub } from "./alert";
 import { version } from "../package.json";
@@ -139,13 +140,25 @@ type Ctx = { client: AppleClient; index: AccountIndex; allowed: Set<string> };
 type ToolResult = { content: any[]; structuredContent?: Record<string, unknown>; isError?: boolean; _meta?: Record<string, unknown> };
 type Target = { kind: "note" | "folder"; id: string };
 // A write tool's work on all items of a call at once: an answer or an error per item, in order.
-type Run = (ctx: Ctx, targets: Target[]) => Promise<(WriteResult | Error)[]>;
+type Result = WriteResult | Error;
+// Hears an item's answer before Apple has the change, or with `final` once nothing is left to do.
+type TellItem = (i: number, r: Result, final?: boolean) => void;
+type Run = (ctx: Ctx, targets: Target[], tell: TellItem) => Promise<Result[]>;
+const tellEach = (ids: (string | null)[], tell: TellItem) => (results: Map<string, Result>) => ids.forEach((id, i) => { const r = id && results.get(id); if (r) tell(i, r); });
+// What Apple may still take when sent again.
+const passing = (e: unknown): boolean => e instanceof Partly ? passing(e.cause) : e instanceof Unsure || e instanceof Conflict || busyAnswer(e) || (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError"));
+// The pauses before a change Apple didn't take is sent again. Calls wait through a short one.
+const PAUSES = [500, 5_000, 30_000, 120_000], SHORT = 500;
 const settle = <T>(p: Promise<T>): Promise<T | Error> => p.catch((e) => (e instanceof Error ? e : new Error(String(e))));
-/** Writes each item, 6 at a time so Apple sees no burst. A failure stops none. */
-async function writeEach<A, T>(list: readonly A[], write: (item: A, i: number) => Promise<T>): Promise<(T | Error)[]> {
-  const out: (T | Error)[] = [], rest = list.entries();
-  await Promise.all(Array.from({ length: 6 }, async () => { for (const [i, item] of rest) out[i] = await settle(write(item, i)); }));
-  return out;
+/** Prepares each item, 6 at a time so Apple sees no burst. A failure stops none. */
+async function writeEach<A>(list: readonly A[], write: (item: A, tell: Tell) => Promise<WriteResult>, tell: TellItem): Promise<Result[]> {
+  const work: Promise<Result>[] = [], rest = list.entries();
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    for (const [i, item] of rest) await new Promise<void>((ready) => {
+      work[i] = settle(write(item, (r) => { tell(i, r); ready(); })).then((r) => { tell(i, r, true); ready(); return r; });
+    });
+  }));
+  return Promise.all(work);
 }
 
 // Characters of note text per read, shared by its notes: with headers it stays under the 50,000 Claude shows whole.
@@ -264,6 +277,13 @@ function listed(index: AccountIndex, n: NoteMeta, excerpt: string): string {
 }
 
 // Ends every reply, for the user's next message.
+const NOTE_ID = /^(?:note:)?([0-9A-F]{8}-[0-9A-F-]{27})$/i;
+// A title or a link can mean any note.
+const needsOf = (tool: string, input: Record<string, unknown>): Needs => {
+  const ids = refsOf(input.reference as string, input.references as string[]).map((r) => NOTE_ID.exec(r.trim())?.[1]?.toUpperCase());
+  return { named: ids.filter((id) => id !== undefined), others: tool === "search" || ids.includes(undefined) || JSON.stringify(input).includes("[[") ? "all" : input.folder ? "folders" : null };
+};
+const ON_ITS_WAY = "Apple is saving this now. If it fails, the reply to your next call says so.";
 const AGAIN = "In your next turn, before you write anything that rests on these notes, read them again, even for a quick follow-up, a sum or a note you just wrote: the user edits in between. The reply also lists the newest edits in other notes.";
 
 /** Without an account the tools are listed and each asks to sign in. Without room in memory each asks to try again. */
@@ -315,8 +335,9 @@ function buildServer(account: string | null, fits = true): McpServer {
     console.warn(`[call] ${code} ${name} 0ms refused input invalid`);
     throw e;
   });
-  const register = server.registerTool.bind(server);
-  server.registerTool = ((name: string, config: any, handler: (...a: any[]) => Promise<ToolResult>) => register(name, { ...config, inputSchema: lenient(config.inputSchema), annotations: { title: config.title, ...config.annotations }, _meta: { ...config._meta, securitySchemes: SECURITY } }, async (...a: any[]) => {
+  const register = server.registerTool.bind(server), handlers = new Map<string, (...a: any[]) => Promise<ToolResult>>();
+  const resend = async ({ tool, input }: Call) => String((await handlers.get(tool)!(input)).content[0]?.text ?? "");
+  server.registerTool = ((name: string, config: any, handler: (...a: any[]) => Promise<ToolResult>) => handlers.set(name, handler) && register(name, { ...config, inputSchema: lenient(config.inputSchema), annotations: { title: config.title, ...config.annotations }, _meta: { ...config._meta, securitySchemes: SECURITY } }, async (...a: any[]) => {
     if (!account) return signInAgain();
     if (!fits) {
       calls.add(accountId, name, 0, "no room");
@@ -325,7 +346,8 @@ function buildServer(account: string | null, fits = true): McpServer {
     }
     const t0 = performance.now();
     const refusal = accessRefusal(accountId) ?? callRefusal(accountId);
-    const result = refusal ? fail(refusal) : await calling.run(code, () => Promise.resolve().then(() => handler(...a)).catch((e) => { const ms = Math.round(performance.now() - t0), why = `crashed ${reason(e instanceof Error ? e.message : String(e))}`; console.error(`[call] ${code} ${name} ${ms}ms ${why}`); calls.add(accountId, name, ms, why); alert(`call ${name}`, e); throw e; }));
+    let before: string[] = [];
+    const result = refusal ? fail(refusal) : await calling.run(code, () => earlier(accountId, needsOf(name, a[0] ?? {}), resend).then((left) => { before = left; return handler(...a); }).catch((e) => { const ms = Math.round(performance.now() - t0), why = `crashed ${reason(e instanceof Error ? e.message : String(e))}`; console.error(`[call] ${code} ${name} ${ms}ms ${why}`); calls.add(accountId, name, ms, why); alert(`call ${name}`, e); throw e; }));
     // Signed out of all devices while the call ran.
     if (!accounts.get(accountId)) return signInAgain();
     const input = a[0] ?? {}, reply = String(result.content[0]?.text ?? "");
@@ -339,8 +361,10 @@ function buildServer(account: string | null, fits = true): McpServer {
     if (why !== null) console.warn(`${line} ${why}`);
     else console.info(line);
     if (name !== "report_problem") remember(accountId, `${name} ${ms}ms ${result.isError ? `refused (${refusalKind(reply)})` : "ok"} ${ids}`.trimEnd());
+    if (!refusal) before.unshift(...news(accountId));
     // AIs follow the reply at hand more closely than the server instructions.
-    return result.isError || name === "report_problem" ? result : { ...result, content: [...result.content, { type: "text" as const, text: AGAIN }] };
+    const last = [...before, ...(result.isError || name === "report_problem" ? [] : [AGAIN])];
+    return { ...result, content: [...result.content, ...last.map((text) => ({ type: "text" as const, text }))] };
   })) as typeof server.registerTool;
 
   server.registerTool(
@@ -582,13 +606,51 @@ function buildServer(account: string | null, fits = true): McpServer {
     const plain = result.unlinked?.length ? ` Kept as plain text, no shared note found: ${result.unlinked.map((t) => `"${t}"`).join(", ")}.` : "";
     return [`${first}${plain} ${kind === "folder" ? "Folder" : "Note"} "${result.title}" (${(kind === "folder" ? folderRef : noteRef)(result.id)}).`, ...rest, ...(result.at ? [`This version: ${isoTime(result.at)}. The one before, to undo: ${isoTime(result.before!)}. The times are for your calls, not for the user.`] : [])].join("\n");
   };
+  // Runs a write and answers once every item is done, refused or about to go to Apple. What is left goes on by itself:
+  // an item Apple didn't take is sent again, and what the answer got wrong waits for the next call.
+  const promptly = async <A>(call: Call, ctx: Ctx, list: A[], run: (list: A[], tell: TellItem) => Promise<Result[]>): Promise<{ results: Result[]; early: boolean }> => {
+    const told: Result[] = [], all = Promise.withResolvers<null>(), t0 = performance.now();
+    let key: string | undefined;
+    const once = (list: A[], tell: TellItem) => run(list, tell).catch((e) => list.map(() => (e instanceof Error ? e : new Error(String(e)))));
+    const done = once(list, (i, r, final) => {
+      if (told[i]) return;
+      told[i] = r;
+      if (!final) key ??= keep(accountId, call);
+      if (list.every((_, i) => told[i])) all.resolve(null);
+    });
+    const results = await Promise.race([done, all.promise]) ?? (key ? null : await done);
+    if (results) { if (key) letGo(accountId, key); return { results, early: false }; }
+    const said = told.map((r) => (r instanceof Error ? "" : line(r).split("\n", 1)[0]!));
+    follow(accountId, said.filter(Boolean).join(" ").slice(0, 300), told.some((r) => !(r instanceof Error) && ctx.index.folders.has(r.id)) ? null : told.flatMap((r) => (r instanceof Error ? [] : [r.id])), async (job) => {
+      let todo = list.map((_, i) => i).filter((i) => !(told[i] instanceof Error)), again: Promise<Result[]> = done.then((r) => todo.map((i) => r[i]!));
+      for (const pause of [...PAUSES, 0]) {
+        const results = await (job.now = again), failed: number[] = [];
+        if (!accounts.get(accountId)) return;
+        todo.forEach((i, n) => {
+          const r = results[n]!, was = told[i] as WriteResult;
+          if (r instanceof Error && pause && passing(r)) failed.push(i);
+          else if (r instanceof Error) tellNext(accountId, `An earlier change did not go through, though its reply said it would. ${said[i]}\n${describeError(r)}`);
+          else if (r.changed && r.summary !== was.summary) tellNext(accountId, `An earlier change went in differently from its reply:\n${line(r)}`);
+        });
+        console.info(`[late] ${code} ${call.tool} ${Math.round(performance.now() - t0)}ms ${failed.length ? `${failed.length} again in ${pause / 1000}s` : "settled"}`);
+        if (!failed.length) break;
+        todo = failed;
+        for (const id of allowedFolders(accountId, ctx.index)) ctx.allowed.add(id);
+        again = Bun.sleep(pause).then(() => once(todo.map((i) => list[i]!), () => {}));
+        job.now = pause > SHORT ? null : again;
+        if (pause > SHORT) await Bun.sleep(pause);
+      }
+      letGo(accountId, key!);
+    });
+    return { results: told, early: true };
+  };
   // A new drawing comes back as its picture, so the AI sees what it saved.
-  const reply = async (text: string, results: (WriteResult | Error)[] = []): Promise<ToolResult> => {
+  const reply = async (text: string, results: Result[] = [], early = false): Promise<ToolResult> => {
     const drawn = await Promise.all(results.flatMap((r) => (r instanceof Error ? [] : r.pictures ?? [])).map((png) => previewImages(png, "public.png", CANVAS)));
-    return { content: [{ type: "text", text }, ...drawn.flat().map((p) => ({ type: "image", data: Buffer.from(p.bytes).toString("base64"), mimeType: p.mime }))] };
+    return { content: [{ type: "text", text: early ? `${text}\n${ON_ITS_WAY}` : text }, ...drawn.flat().map((p) => ({ type: "image", data: Buffer.from(p.bytes).toString("base64"), mimeType: p.mime }))] };
   };
   // Several items answer as "N of M verb", then one labeled line each.
-  const batch = async (verb: string, results: (WriteResult | Error)[], label: (i: number) => string, kind?: (i: number) => Target["kind"]): Promise<ToolResult> => {
+  const batch = async (verb: string, { results, early }: { results: Result[]; early: boolean }, label: (i: number) => string, kind?: (i: number) => Target["kind"]): Promise<ToolResult> => {
     const ok = results.filter((x) => !(x instanceof Error)).length;
     const lines = results.map((x, i) => {
       if (!(x instanceof Error)) return `- ${line(x, kind?.(i))}`;
@@ -596,10 +658,10 @@ function buildServer(account: string | null, fits = true): McpServer {
       if (ok) console.warn(`[call] ${calling.getStore()} one of ${results.length} not ${verb}: ${reason(why)}`);
       return `- ${label(i)}: ${why}`;
     });
-    return { ...(await reply([`${ok} of ${results.length} ${verb}.`, ...lines].join("\n"), results)), ...(ok ? {} : { isError: true }) };
+    return { ...(await reply([`${ok} of ${results.length} ${verb}.`, ...lines].join("\n"), results, early)), ...(ok ? {} : { isError: true }) };
   };
   // Runs every distinct reference at once: one answers alone with its error; with many, a failure stops none.
-  const items = (refs: string[], verb: string, problem: string | null, run: Run) =>
+  const items = (call: Call, refs: string[], verb: string, problem: string | null, run: Run) =>
     problem ? fail(problem) : !refs.length ? fail(PASS_REFS) : withAccount(async (ctx) => {
       const seen = new Set<string>();
       const targets = await Promise.all(refs.map((r) => settle(resolve(ctx, r).then((target) => {
@@ -609,13 +671,13 @@ function buildServer(account: string | null, fits = true): McpServer {
         return target;
       }))));
       const live = targets.filter((t): t is Target => !(t instanceof Error));
-      const done = await run(ctx, live);
+      const { results: done, early } = await promptly(call, ctx, live, (list, tell) => run(ctx, list, tell));
       const results = targets.map((t) => (t instanceof Error ? t : done[live.indexOf(t)]!));
       if (refs.length === 1) {
         if (results[0] instanceof Error) throw results[0];
-        return reply(line(results[0]!, live[0]!.kind), results);
+        return reply(line(results[0]!, live[0]!.kind), results, early);
       }
-      return batch(verb, results, (i) => refs[i]!, (i) => (targets[i] as Target).kind);
+      return batch(verb, { results, early }, (i) => refs[i]!, (i) => (targets[i] as Target).kind);
       // A title may have changed on a device, so names are looked up among notes just synced.
     }, !refs.every((r) => /^((note|folder):)?[0-9A-F]{8}-[0-9A-F-]{27}$/i.test(r.trim())))();
   const references = manyRefs.optional().describe("Several in one call, each answering on its own.");
@@ -636,7 +698,8 @@ function buildServer(account: string | null, fits = true): McpServer {
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
-    ({ folder, markdown: given, notes, title, body }) => {
+    (input) => {
+      const { folder, markdown: given, notes, title, body } = input;
       // A body that already opens with the title keeps it once.
       const text = given ?? body ?? "";
       const opens = !title || text.split("\n", 1)[0]!.replace(/^#+\s*/, "").trim().toLowerCase() === title.trim().toLowerCase();
@@ -646,7 +709,8 @@ function buildServer(account: string | null, fits = true): McpServer {
       if (!docs.length && !folder) return fail("Pass markdown, the whole note with its title first, or a folder to make.");
       // The same create sent again finds the note it made, by a key from its content.
       const requestIdOf = (md: string) => `auto:${createHash("sha256").update(`create\n${JSON.stringify({ folder, markdown: md })}`).digest("base64url")}`;
-      return withAccount(async ({ client, index, allowed }) => {
+      return withAccount(async (ctx) => {
+        const { client, index, allowed } = ctx;
         if (!docs.length) {
           const { id, made } = await resolveOrCreateFolder(client, index, folder!, allowed);
           return reply(line({ id, changed: made, summary: `${made ? "Made" : "Already there"}: ${folderPath(index, id)}.`, title: index.folders.get(id)?.title ?? folder! }, "folder"));
@@ -656,9 +720,9 @@ function buildServer(account: string | null, fits = true): McpServer {
         const requests = docs.map((md) => ({ requestId: requestIdOf(md), markdown: md }));
         // Notes made together know each other's ids before any is written, so their links land in the first write.
         const peers = docs.length > 1 ? await reserveNotes(client, requests) : [];
-        const results = await writeEach(requests, (r) => createNote(client, index, { ...r, folderId, peers }, allowed));
-        if (docs.length === 1) { if (results[0] instanceof Error) throw results[0]; return reply(line(results[0]!), results); }
-        return batch("created", results, (i) => `note ${i + 1}`);
+        const made = await promptly({ tool: "create", input }, ctx, requests, (list, tell) => writeEach(list, (r, tell) => createNote(client, index, { ...r, folderId, peers }, allowed, tell), tell)), [only] = made.results;
+        if (docs.length === 1) { if (only instanceof Error) throw only; return reply(line(only!), made.results, made.early); }
+        return batch("created", made, (i) => `note ${i + 1}`);
       })();
     },
   );
@@ -681,7 +745,8 @@ function buildServer(account: string | null, fits = true): McpServer {
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    ({ reference, references, markdown: whole, edits: list, restore: time, old, new: fresh, all }) => {
+    (input) => {
+      const { reference, references, markdown: whole, edits: list, restore: time, old, new: fresh, all } = input;
       // Fields sent empty beside the one that is meant count as left out.
       const edits = list?.length ? list : old || fresh ? [{ old, new: fresh ?? "", all }] : undefined, restore = time || undefined;
       const markdown = whole === "" && (edits || restore) ? undefined : whole;
@@ -689,11 +754,12 @@ function buildServer(account: string | null, fits = true): McpServer {
       const problem = [markdown !== undefined, !!edits, !!restore].filter(Boolean).length !== 1
         ? "Pass one of markdown, edits or restore."
         : !edits && refs.length > 1 ? "markdown and restore take one note per call." : null;
-      return items(refs, "edited", problem, ({ client, index, allowed }, targets) => writeEach(targets, (t) =>
-        (t.kind === "note" ? editNote(client, index, { noteId: t.id, markdown, edits, restore }, allowed) : Promise.reject(new EditRefused(`folder:${t.id} is a folder. Read it to list its notes.`)))));
+      return items({ tool: "edit", input }, refs, "edited", problem, ({ client, index, allowed }, targets, tell) => writeEach(targets, (t, tell) =>
+        (t.kind === "note" ? editNote(client, index, { noteId: t.id, markdown, edits, restore }, allowed, tell) : Promise.reject(new EditRefused(`folder:${t.id} is a folder. Read it to list its notes.`))), tell));
     },
   );
 
+  const named = (r: WriteResult) => ({ ...r, summary: r.changed ? `Renamed to "${r.title}".` : `Already named "${r.title}".` });
   server.registerTool(
     "move",
     {
@@ -707,21 +773,23 @@ function buildServer(account: string | null, fits = true): McpServer {
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    ({ reference, references, folder, name }) => {
+    (input) => {
+      const { reference, references, folder, name } = input;
       const refs = refsOf(reference, references);
       const problem = !folder && !name ? "Pass folder to move into, or name to rename." : name && refs.length > 1 ? "name renames one item. Send one reference." : null;
-      return items(refs, folder && name ? "moved and renamed" : folder ? "moved" : "renamed", problem, async ({ client, index, allowed }, targets) => {
-        const notes = targets.filter((t) => t.kind === "note").map((t) => t.id);
-        const moved = folder && notes.length ? await moveNotes(client, index, notes, folder, allowed) : new Map<string, WriteResult | Error>();
-        return writeEach(targets, async (t) => {
-          const move = t.kind === "folder" ? folder && await moveFolder(client, index, folderRef(t.id), folder, allowed) : moved.get(t.id);
+      return items({ tool: "move", input }, refs, folder && name ? "moved and renamed" : folder ? "moved" : "renamed", problem, async ({ client, index, allowed }, targets, tell) => {
+        const notes = targets.map((t) => (t.kind === "note" ? t.id : null)), ids = notes.filter((id) => id !== null);
+        // A move with a rename is two writes, so it answers after both.
+        const moved = folder && ids.length ? await moveNotes(client, index, ids, folder, allowed, name ? undefined : tellEach(notes, tell)) : new Map<string, WriteResult | Error>();
+        return writeEach(targets, async (t, tell) => {
+          const move = t.kind === "folder" ? folder && await moveFolder(client, index, folderRef(t.id), folder, allowed, name ? undefined : tell) : moved.get(t.id);
           if (move instanceof Error) throw move;
           if (!name) return move as WriteResult;
-          const renamed = await (t.kind === "folder" ? renameFolder(client, index, folderRef(t.id), name, allowed)
-            : editNote(client, index, { noteId: t.id, title: name }, allowed).then((r) => ({ ...r, summary: r.changed ? `Renamed to "${r.title}".` : `Already named "${r.title}".` })))
+          const renamed = await (t.kind === "folder" ? renameFolder(client, index, folderRef(t.id), name, allowed, folder ? undefined : tell)
+            : editNote(client, index, { noteId: t.id, title: name }, allowed, folder ? undefined : (r) => tell(named(r))).then(named))
             .catch((e) => { throw move ? new Partly(`${move.summary} The rename failed.`, e) : e; });
           return move ? { ...renamed, changed: move.changed || renamed.changed, summary: `${move.summary} ${renamed.summary}` } : renamed;
-        });
+        }, tell);
       });
     },
   );
@@ -737,12 +805,12 @@ function buildServer(account: string | null, fits = true): McpServer {
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
-    ({ reference, references }) =>
-      items(refsOf(reference, references), "deleted", null, async ({ client, index, allowed }, targets) => {
+    (input) =>
+      items({ tool: "delete", input }, refsOf(input.reference, input.references), "deleted", null, async ({ client, index, allowed }, targets, tell) => {
         // Notes named on their own go first, so a folder deleted alongside finds them gone already.
-        const ids = (kind: Target["kind"]) => targets.filter((t) => t.kind === kind).map((t) => t.id);
-        const trashed = ids("note").length ? await trashNotes(client, index, ids("note"), allowed) : new Map<string, WriteResult | Error>();
-        const dropped = ids("folder").length ? await settle(deleteFolders(client, index, ids("folder"), allowed)) : new Map<string, WriteResult | Error>();
+        const ids = (kind: Target["kind"]) => targets.filter((t) => t.kind === kind).map((t) => t.id), hear = (kind: Target["kind"]) => tellEach(targets.map((t) => (t.kind === kind ? t.id : null)), tell);
+        const trashed = ids("note").length ? await trashNotes(client, index, ids("note"), allowed, hear("note")) : new Map<string, WriteResult | Error>();
+        const dropped = ids("folder").length ? await settle(deleteFolders(client, index, ids("folder"), allowed, hear("folder"))) : new Map<string, WriteResult | Error>();
         return targets.map((t) => (t.kind === "note" ? trashed.get(t.id)! : dropped instanceof Error ? dropped : dropped.get(t.id)!));
       }),
   );

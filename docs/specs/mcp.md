@@ -15,6 +15,9 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - When a title fits several notes, the reply lists them to choose from. When a name fits nothing, the reply says create makes that folder.
 - Notes show when they last changed to the minute, in UTC.
 - Many items answer one by one. Edits to one note land as one write.
+- A write answers once it is about to go to Apple, and says it is on its way. A move with a rename, or a new folder, answers when done.
+- The next call waits for earlier changes, so it sees them: up to 40 seconds for a note it names by id, 10 for any other. Past that, the reply names the change still on its way.
+- A change that failed after its answer, or went in differently, is told once, in the reply to the next call.
 - A refusal names the fix. Every other reply ends by asking the AI to read the notes again before its next answer.
 - Every tool sets a title, `readOnlyHint` and `destructiveHint`. `openWorldHint` is true for create and edit, which fetch web pages and files, and for report_problem. search and read only read. edit and delete are destructive.
 - Server instructions name what the tools do, the shared folders and the settings link, ask to read a note again before answering about it, and to delete only what the user asks.

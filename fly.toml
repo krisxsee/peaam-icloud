@@ -2,6 +2,8 @@
 # Fly copies the volume daily, encrypted, and keeps each copy 5 days: the disk also holds what the host's add-on saves.
 app = "peaam"
 primary_region = "sjc"
+# Open calls and changes on their way to Apple finish before a stop.
+kill_timeout = "25s"
 
 [env]
   PORT = "3000"

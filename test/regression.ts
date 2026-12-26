@@ -459,6 +459,8 @@ try {
 
   start("show what changed elsewhere, on the first search");
   await call("delete", { reference: one });
+  // Elsewhere shows it once Apple has it, and a search waits for that.
+  await call("search", { query: stamp });
   const { text: fresh } = await call("search", { query: stamp, folder: FOLDER }, elsewhere);
   expect(fresh.includes(BAGS) && fresh.includes(`${TRIP} moved`), `a note made elsewhere is missing: ${fresh.slice(0, 300)}`);
   expect(!fresh.includes(`Core merged ${stamp}`), `a note deleted elsewhere is listed: ${fresh.slice(0, 300)}`);

@@ -19,7 +19,7 @@ Everything a user or an AI can do, on every piece of the note:
 - **Lasting:** undoing every step returns the first note.
 - **Instant:** Peaam's own part takes under 1 second. Apple's time is shown apart.
 - **Natural for an AI:** plain markdown goes in, one call does the whole request, and the reply alone tells what changed, what left and how to undo it. A refusal says what to do instead.
-- **True:** what the reply says is what the note holds.
+- **True:** what the reply says is what the next read shows, or the next reply tells why not.
 ## Result
 - Any broken rule turns the run red and names the step, the piece, the rule, and whose fault it is: Peaam's or Apple's.
 - It works in one folder of its own. The last note stays there until the next run, to open in Notes on Mac, iPhone and iPad: it looks made by hand.

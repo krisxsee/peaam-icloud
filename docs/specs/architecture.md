@@ -45,7 +45,8 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 3. Merge base, target and the note now. A table counts as one block, or merges by rows when both changed it.
 4. Parse the merged note whole. Unchanged blocks keep what Apple stored.
 5. Verify the round trip, keep the version before and what the request is about to do, commit one atomic batch, update the index. The same request sent again within 10 minutes finds its change already in.
-6. Read the note back from Apple's answer to the save. A difference from what was meant goes to the AI to fix, and to the host as a fault.
+6. The answer goes out just before the commit. Until the change is in, the call that made it stays on disk, sealed.
+7. Read the note back from Apple's answer to the save. A difference from what was meant goes to the AI to fix, and to the host as a fault.
 ## Search
 - Memory holds each account's list of notes, up to 250 MB for all together, and lets it go after an idle hour. Past that, the ones idle longest leave first, and their next call reloads them from the database. A call waits up to 20 seconds while its account doesn't fit beside those at work.
 - Search tables take up to 150 MB more. Past that, the ones idle longest are saved and closed, and a search waits its turn.
@@ -72,7 +73,8 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 - Dead Apple session: renew from the trust token. Only Apple's clear refusal sends the user to settings, and reaches the host as a fault; an outage keeps the session.
 - Apple answers no call of any account for 10 minutes: the host hears of it as a fault.
 - Apple busy: resend up to three times, after the wait it names. Past 10 seconds the AI is told to try later.
-- Apple doesn't confirm a write: read the record again, then answer done, or not sure when that fails too. A new note it didn't save goes once more.
+- Apple doesn't confirm a write: read the record again, then send the change again after half a second, 5 seconds, 30 seconds and 2 minutes. After that the next reply says not sure.
+- Peaam stops: open calls get 5 seconds and changes on their way 15. One cut off is sent again on the account's next call within 9 minutes. Past that the reply asks the AI to check, since a resend could make it twice.
 - Writes to one account go to Apple one request at a time, waiting ones together, up to 100 records. When Apple refuses a joined request, each goes alone.
 - The note changed meanwhile: refetch once, then refuse.
 - A file doesn't load or its server fails: the read names it, and the note still arrives. A failed server, or a file that fails or takes too long to open, also reaches the host as a fault.

@@ -11,6 +11,7 @@ import { accounts, calls, kept, oauth, signinFails } from "./store";
 import { sameOrigin, webRoutes } from "./web/routes";
 import { refreshWebVersion } from "./apple/client";
 import { forgetAccount, unloadIdle } from "./core/index";
+import { drain } from "./later";
 import { addon } from "./addon";
 import { alert } from "./alert";
 
@@ -86,4 +87,10 @@ for (const event of ["unhandledRejection", "uncaughtException"]) process.on(even
 console.info(`[start] v${version} ${COMMIT}`.trimEnd());
 
 // Calls carry markdown, never file bytes: 4 MB holds the largest.
-export default { port: PORT, fetch: app.fetch, idleTimeout: 255, maxRequestBodySize: 4 * 1024 * 1024 };
+const server = Bun.serve({ port: PORT, fetch: app.fetch, idleTimeout: 255, maxRequestBodySize: 4 * 1024 * 1024 });
+// Before it stops, open calls get their answers and changes on their way reach Apple.
+for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, async () => {
+  await Promise.race([server.stop(), Bun.sleep(5_000)]);
+  await drain(15_000);
+  process.exit(0);
+});

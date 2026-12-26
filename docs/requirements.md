@@ -45,7 +45,8 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 ## Write
 - Only what was asked changes. Writing a note back as read changes nothing.
 - A change lands whole or not at all, and once, even when resent.
-- Every reply says done, not done or not sure.
+- Every reply says on its way, done, not done or not sure.
+- A change is answered as soon as it is checked, before Apple saves it. When Apple then doesn't take it, the AI hears so on its next call.
 - When a change removes something the user wrote, the reply names it.
 - When a note changed since the AI read it, both changes land.
 - When both changed the same line, the user's wins and the reply shows both.

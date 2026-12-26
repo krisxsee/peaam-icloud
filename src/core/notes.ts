@@ -53,6 +53,9 @@ type ReadNote = {
 };
 /** A drawing just written, as a PNG. */
 export type WriteResult = { id: string; changed: boolean; summary: string; title: string; /** The version this edit made, and the one before it. */ at?: number; before?: number; /** [[Titles]] that name no shared note and stay plain text. */ unlinked?: string[]; /** Each drawing this write made, as PNG. */ pictures?: Uint8Array[] };
+/** Hears what a change will answer once it is checked and about to go to Apple. */
+export type Tell = (r: WriteResult) => void;
+type TellAll = (results: Map<string, WriteResult | Error>) => void;
 /** A note made in the same call. A [[Title]] means it before any older note of that name, and waits as text until it has an id. */
 type Peer = { title: string; id: string; fresh?: boolean };
 /** The whole note as it should read, edits on it, a time to bring it back to, or a new title. */
@@ -353,14 +356,15 @@ const VERSION_DAYS = 7, SECOND = 1000, HOUR = 3_600_000;
 const versionKey = (noteId: string) => `version:${noteId}:`;
 const versionTimes = (accountId: string, noteId: string) => kept.keys(accountId, versionKey(noteId)).map((k) => Number(k.slice(versionKey(noteId).length)));
 const versionAt = (accountId: string, noteId: string, at: number) => kept.get<Version>(accountId, versionKey(noteId) + at);
-// Keeps the note as it is, and returns its version's time. Versions within one second take the next one, so a time names one.
-function keepVersion(accountId: string, noteId: string, markdown: string, made: string, seen: Seen): number {
+const nextVersion = (last: number) => Math.max(Math.floor(Date.now() / SECOND) * SECOND, last + SECOND);
+// Keeps the note as it is, and returns its version's time, the one already named to the AI when still free. Versions within one second take the next one, so a time names one.
+function keepVersion(accountId: string, noteId: string, markdown: string, made: string, seen: Seen, named = 0): number {
   const times = versionTimes(accountId, noteId), last = times.at(-1) ?? 0, now = { note: toMarkdown(markdown), ...storedAs(seen) };
   const was = last ? versionAt(accountId, noteId, last) : null;
   if (was && Bun.deepEquals({ ...now, made: was.made }, was)) { kept.put(accountId, versionKey(noteId) + last, was, VERSION_DAYS * DAY); return last; }
   // Past a day only the last version of each hour stays, and the oldest, which is the note before the first edit.
   times.forEach((t, i) => { if (i && t < Date.now() - DAY && Math.floor(t / HOUR) === Math.floor((times[i + 1] ?? 0) / HOUR)) kept.delete(accountId, versionKey(noteId) + t); });
-  const at = Math.max(Math.floor(Date.now() / SECOND) * SECOND, last + SECOND);
+  const at = named > last ? named : nextVersion(last);
   kept.put(accountId, versionKey(noteId) + at, { ...now, made } satisfies Version, VERSION_DAYS * DAY);
   return at;
 }
@@ -615,9 +619,11 @@ function draftContext(client: AppleClient, index: AccountIndex, allowed: Set<str
 // The replica maps devices write on notes and attachments, read once from the account's records when a write needs them first.
 async function learnMaps(client: AppleClient, index: AccountIndex) {
   const known = replicaMaps(client.accountId);
-  if (known.notesVersion && known.userId && known.attachments) return known;
+  const learned = known.notesVersion && known.userId;
+  if (learned && known.attachments) return known;
   const notes = [...index.notes.values()].filter((n) => n.folderId !== TRASH_FOLDER_RECORD_NAME);
   const withFile = notes.find((n) => n.embeds?.some((e) => kindOf(e.uti) !== "other"));
+  if (learned && !withFile) return known;
   const found = await client.lookup([...new Set([notes[0]?.id, withFile?.id].filter((id): id is string => !!id))], ["ReplicaIDToNotesVersionDataEncrypted", "ReplicaIDToUserIDEncrypted", "TextDataEncrypted"]);
   const maps: ReplicaMaps = {};
   const note = found.find((r) => typeof r.fields.ReplicaIDToNotesVersionDataEncrypted?.value === "string" && typeof r.fields.ReplicaIDToUserIDEncrypted?.value === "string");
@@ -1216,22 +1222,27 @@ export const landed = (i: Intent | null, now: string): boolean => {
   return !solid(linesLost(i.was, i.is)).some((l) => back.has(l)) && distance(now, i.is) < distance(now, i.was);
 };
 // When Apple refuses a write because the note just changed, or doesn't say, the note is fetched again and the write runs once more; a second refusal stands. A write that had landed finds its change already there.
-type Sent = { after?: string; finish?: (title: string) => WriteResult };
-const attempt = (client: AppleClient, index: AccountIndex, input: EditInput, allowed: Set<string>) => {
-  const sent: Sent = {};
-  return edit(client, index, input, sent, allowed).catch((e) => (e instanceof Conflict || e instanceof Unsure ? recheck(e, () => edit(client, index, input, sent, allowed)) : Promise.reject(e)));
+type Sent = { after?: string; finish?: (title: string) => WriteResult; tell?: Tell };
+const attempt = (client: AppleClient, index: AccountIndex, input: EditInput, allowed: Set<string>, tell?: Tell) => {
+  const sent: Sent = { tell };
+  return edit(client, index, input, sent, allowed).catch((e) => {
+    if (!(e instanceof Conflict || e instanceof Unsure)) throw e;
+    // The copy at hand is old, so the next look asks Apple again.
+    index.syncedAt = 0;
+    return recheck(e, () => edit(client, index, input, sent, allowed));
+  });
 };
 // Edits waiting behind a write go to Apple as one write, in order. When one can't apply, each runs alone so only that one is refused.
-type Waiting = { input: EditInput; answer: (r: WriteResult | Error) => void };
+type Waiting = { input: EditInput; tell?: Tell; answer: (r: WriteResult | Error) => void };
 const joining = new Map<string, Waiting[]>();
-export function editNote(client: AppleClient, index: AccountIndex, input: EditInput, allowed: Set<string>): Promise<WriteResult> {
+export function editNote(client: AppleClient, index: AccountIndex, input: EditInput, allowed: Set<string>, tell?: Tell): Promise<WriteResult> {
   const key = `${client.accountId}:${input.noteId}`;
-  if (!input.edits?.length) return withLock(key, () => attempt(client, index, input, allowed));
+  if (!input.edits?.length) return withLock(key, () => attempt(client, index, input, allowed, tell));
   return new Promise((resolve, reject) => {
-    const waiting = { input, answer: (r: WriteResult | Error) => (r instanceof Error ? reject(r) : resolve(r)) };
+    const waiting = { input, tell, answer: (r: WriteResult | Error) => (r instanceof Error ? reject(r) : resolve(r)) };
     const group = joining.get(key);
     if (group) return void group.push(waiting);
-    const inputs = [waiting];
+    const inputs: Waiting[] = [waiting];
     joining.set(key, inputs);
     void withLock(key, async () => {
       joining.delete(key);
@@ -1239,11 +1250,11 @@ export function editNote(client: AppleClient, index: AccountIndex, input: EditIn
       const asks = new Map(inputs.map((w) => [askOf(w.input.edits!), w.input.edits!]));
       const all = { ...input, edits: [...asks.values()].flat(), asks: [...asks.keys()] };
       try {
-        const result = await attempt(client, index, all, allowed);
+        const result = await attempt(client, index, all, allowed, (r) => { for (const w of inputs) w.tell?.(r); });
         for (const w of inputs) w.answer(result);
       } catch (e) {
         if (inputs.length === 1 || !(e instanceof EditRefused)) { for (const w of inputs) w.answer(e as Error); return; }
-        for (const w of inputs) await attempt(client, index, w.input, allowed).then(w.answer, w.answer);
+        for (const w of inputs) await attempt(client, index, w.input, allowed, w.tell).then(w.answer, w.answer);
       }
     });
   });
@@ -1383,8 +1394,11 @@ async function goBack(client: AppleClient, index: AccountIndex, seen: Seen & { f
   }
   const slots = then.embedSlots, stay = new Set(ids);
   for (const [id, att] of d.attachmentRecords) if (!stay.has(id) && att.recordChangeTag) ops.push(trashed(att));
+  // Sizes go back first, so the text reads with them.
+  const sizeId = (id: string) => userSpecificRecordName(index.owner!, id), now = parseViewSizeRecords(index.owner ? ids.flatMap((id) => related.get(sizeId(id)) ?? []) : []);
+  const sizes = new Map<string, ViewSize | null>([...stay].flatMap((id) => { const size = back.sizes[id] ?? null; return size === (now.get(id) ?? null) ? [] : [[id, size]]; }));
+  if (index.owner) for (const o of sizeOps(index.owner, noteId, sizes, new Map(ids.map((id) => [sizeId(id), related.get(sizeId(id))?.recordChangeTag ?? ""])))) records.set(o.recordName, { ...related.get(o.recordName), ...o } as CloudKitRecord);
   const is = await decode(client, index, { ...d.record, fields: { ...d.record.fields, TextDataEncrypted: { ...d.record.fields.TextDataEncrypted!, value: back.text } } }, records);
-  const sizes = new Map<string, ViewSize | null>([...stay].flatMap((id) => { const size = back.sizes[id] ?? null; return size === (is.viewSizes.get(id) ?? null) ? [] : [[id, size]]; }));
   const plan: Plan = { paragraphs: then.format, text: then.bodyText, slots, ops, sizes, after: is.markdown, embeds: embedsOf(slots, is.attachmentRecords, (cell) => is.cellText.get(cell)), newTags: [], warnings: [], sources: [], keep: [], pictures: [] };
   const was = toMarkdown(d.markdown), will = toMarkdown(plan.after);
   const runs = parseNoteDocument(new Uint8Array(decompressNoteDocument(Buffer.from(back.text, "base64")))).attributeRuns;
@@ -1431,12 +1445,14 @@ async function save(client: AppleClient, index: AccountIndex, seen: Seen & { fol
   if (owner) await fill(client, related, [...plan.sizes.keys()].filter((id) => !made.has(id)).map((id) => userSpecificRecordName(owner, id)));
   const sizeTags = new Map([...related.values()].flatMap((r) => (r?.recordType === "Attachment_UserSpecific" ? [[r.recordName, r.recordChangeTag ?? ""] as const] : [])));
   const sizes = owner ? sizeOps(owner, noteId, plan.sizes, sizeTags) : [];
+  const answer = (title: string, at: number): WriteResult => ({ id: noteId, changed: true, summary: how.summary, title, at, before, unlinked: how.unlinked ?? [], pictures: plan.pictures });
+  let named = 0;
   const finish = (title: string) => {
-    const at = keepVersion(accountId, noteId, plan.after, how.made, index.seen.get(noteId)!);
+    const at = keepVersion(accountId, noteId, plan.after, how.made, index.seen.get(noteId)!, named);
     handOut(accountId, noteId, plan.after);
     how.after();
     rememberSources(accountId, noteId, plan.sources);
-    return { id: noteId, changed: true, summary: how.summary, title, at, before, unlinked: how.unlinked ?? [], pictures: plan.pictures };
+    return answer(title, at);
   };
 
   const textSame = !textChanged && !styled && slotsEqual(d.classified.embedSlots, plan.slots) && plan.ops.length === 0;
@@ -1455,6 +1471,8 @@ async function save(client: AppleClient, index: AccountIndex, seen: Seen & { fol
   // Kept for a second run, should Apple save this write yet not say so.
   sent.after = plan.after;
   sent.finish = finish;
+  named = nextVersion(before);
+  sent.tell?.(answer(titleOf(plan.text), named));
   const saved = await commit(client, ops);
   const created = stamp(record, "created");
   const result = finish(rememberWrite(client, index, noteId, seen, ops, saved, plan, folderId, created));
@@ -1483,9 +1501,9 @@ export async function reserveNotes(client: AppleClient, notes: { requestId: stri
   });
 }
 
-export const createNote = (client: AppleClient, index: AccountIndex, input: CreateInput, allowed: Set<string>) => withLock(`${client.accountId}:create:${input.requestId}`, () => create(client, index, input, allowed));
+export const createNote = (client: AppleClient, index: AccountIndex, input: CreateInput, allowed: Set<string>, tell?: Tell) => withLock(`${client.accountId}:create:${input.requestId}`, () => create(client, index, input, allowed, tell));
 
-async function create(client: AppleClient, index: AccountIndex, input: CreateInput, allowed: Set<string>): Promise<WriteResult> {
+async function create(client: AppleClient, index: AccountIndex, input: CreateInput, allowed: Set<string>, tell?: Tell): Promise<WriteResult> {
   // The record name is set before the call to Apple, so a retry after a crash finds the note. Past the retry window the same input is a new note.
   const key = pendingKey(input.requestId), sent = kept.get<string>(client.accountId, key);
   // A note that failed among others and comes back corrected takes the id their links point to.
@@ -1513,13 +1531,15 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
   const owner = plan.sizes.size ? await accountOwner(client, index) : undefined;
   const ops = [note, ...plan.ops, ...(owner ? sizeOps(owner, recordName, plan.sizes, new Map()) : [])];
   keepDrawings(client.accountId, plan);
+  const answer: WriteResult = { id: recordName, changed: true, summary: `Created in ${folderPath(index, input.folderId)}.${/^#{4,}\s/m.test(input.markdown) ? " Headings past ### stored as ###." : ""}${plan.warnings.map((w) => ` ${w}`).join("")}${differing(plan.after, markdown, plan.sources) || AS_SENT}`, title: titleOf(plan.text), unlinked: [...ctx.unlinked], pictures: plan.pictures };
+  tell?.(answer);
   const saved = await commitNew(client, recordName, ops);
   handOut(client.accountId, recordName, plan.after);
   kept.put(client.accountId, wholeKey(recordName), plan.after, DAY);
   rememberSources(client.accountId, recordName, plan.sources);
-  const title = rememberWrite(client, index, recordName, undefined, ops, saved, plan, input.folderId, now);
+  rememberWrite(client, index, recordName, undefined, ops, saved, plan, input.folderId, now);
   keepVersion(client.accountId, recordName, plan.after, "created here", index.seen.get(recordName)!);
-  return { id: recordName, changed: true, summary: await checked(client, index, recordName, plan.after, `Created in ${folderPath(index, input.folderId)}.${/^#{4,}\s/m.test(input.markdown) ? " Headings past ### stored as ###." : ""}${plan.warnings.map((w) => ` ${w}`).join("")}${differing(plan.after, markdown, plan.sources) || AS_SENT}`), title, unlinked: [...ctx.unlinked], pictures: plan.pictures };
+  return { ...answer, summary: await checked(client, index, recordName, plan.after, answer.summary) };
 }
 
 // ---- folder -----------------------------------------------------------------
@@ -1601,24 +1621,26 @@ function resolveFolder(index: AccountIndex, allowed: Set<string>, ref: string): 
 }
 
 // Apple updates a folder itself when notes land in it, so a write to one that just changed, or that Apple didn't confirm, fetches it again and goes once more.
-async function writeFolder(client: AppleClient, folderId: string, fields: Record<string, unknown>, parentRecordName?: string): Promise<void> {
+async function writeFolder(client: AppleClient, folderId: string, fields: Record<string, unknown>, parentRecordName?: string, tell?: () => void): Promise<void> {
   const write = async () => {
     const [record] = await client.lookup([folderId]);
     if (!record || record.recordType !== "Folder") throw new Gone("Folder not found.");
+    tell?.();
     await commit(client, [{ recordName: folderId, recordType: "Folder", recordChangeTag: record.recordChangeTag ?? "", fields: fields as RecordUpdate["fields"], ...(parentRecordName ? { parentRecordName } : {}) }]);
   };
   await write().catch((e) => { if (!(e instanceof Conflict || e instanceof Unsure)) throw e; return recheck(e, write); });
 }
 
-export async function renameFolder(client: AppleClient, index: AccountIndex, folderInput: string, name: string, allowed: Set<string>): Promise<WriteResult> {
+export async function renameFolder(client: AppleClient, index: AccountIndex, folderInput: string, name: string, allowed: Set<string>, tell?: Tell): Promise<WriteResult> {
   if (name.includes("/")) throw new EditRefused("A folder name has no slashes. To put the folder elsewhere, pass folder.");
   const folderId = resolveFolder(index, allowed, folderInput);
-  await writeFolder(client, folderId, buildFolderRenameFields(name, Date.now()));
+  const answer: WriteResult = { id: folderId, changed: true, summary: `Renamed to "${name}".`, title: name };
+  await writeFolder(client, folderId, buildFolderRenameFields(name, Date.now()), undefined, () => tell?.(answer));
   rememberFolder(client.accountId, index, { id: folderId, title: name, parentId: index.folders.get(folderId)?.parentId ?? null });
-  return { id: folderId, changed: true, summary: `Renamed to "${name}".`, title: name };
+  return answer;
 }
 
-export async function moveFolder(client: AppleClient, index: AccountIndex, folderInput: string, targetInput: string, allowed: Set<string>): Promise<WriteResult> {
+export async function moveFolder(client: AppleClient, index: AccountIndex, folderInput: string, targetInput: string, allowed: Set<string>, tell?: Tell): Promise<WriteResult> {
   const folderId = resolveFolder(index, allowed, folderInput);
   const inside = new EditRefused("Nothing was changed: a folder can't move into itself. Name a folder outside it.");
   // Checked along the path first, so a refused move makes no folder.
@@ -1629,16 +1651,16 @@ export async function moveFolder(client: AppleClient, index: AccountIndex, folde
   if (descendants(index, folderId).has(targetId)) throw inside;
   if (index.folders.get(folderId)?.parentId === targetId) return { id: folderId, changed: false, summary: `Already in ${folderPath(index, targetId)}.`, title: index.folders.get(folderId)?.title ?? "" };
   fits(index, targetId, levels(folderId));
-  await writeFolder(client, folderId, buildFolderMoveFields(targetId, Date.now()), targetId);
-  const title = index.folders.get(folderId)?.title ?? "";
+  const title = index.folders.get(folderId)?.title ?? "", answer: WriteResult = { id: folderId, changed: true, summary: `Moved to ${folderPath(index, targetId)}.`, title };
+  await writeFolder(client, folderId, buildFolderMoveFields(targetId, Date.now()), targetId, () => tell?.(answer));
   rememberFolder(client.accountId, index, { id: folderId, title, parentId: targetId });
   stayShared(client.accountId, index, folderId);
-  return { id: folderId, changed: true, summary: `Moved to ${folderPath(index, targetId)}.`, title };
+  return answer;
 }
 
 // Folders go to Recently Deleted with their notes: all notes together, then folders deepest first. A full sync
 // comes first, so a note just added on a device goes too. A folder whose notes couldn't all move stays and says why.
-export async function deleteFolders(client: AppleClient, index: AccountIndex, ids: string[], allowed: Set<string>): Promise<Map<string, WriteResult | Error>> {
+export async function deleteFolders(client: AppleClient, index: AccountIndex, ids: string[], allowed: Set<string>, tell?: TellAll): Promise<Map<string, WriteResult | Error>> {
   const out = new Map<string, WriteResult | Error>();
   await syncAllowed(client, index, allowed);
   // A folder goes only when it and every folder inside are shared and the user's own.
@@ -1655,6 +1677,9 @@ export async function deleteFolders(client: AppleClient, index: AccountIndex, id
   const trees = new Map(ids.map((id) => [id, descendants(index, id)]));
   const inside = new Set([...trees.values()].flatMap((t) => [...t]));
   const notes = [...index.notes.values()].filter((n) => inside.has(n.folderId)).map((n) => [n.id, n.folderId] as const);
+  const gone = (id: string, moved: number): WriteResult => ({ id, changed: true, summary: moved ? `Deleted; its ${moved} note${moved === 1 ? " is" : "s are"} in Recently Deleted.` : "Deleted.", title: titles.get(id)! });
+  const titles = new Map(ids.map((id) => [id, index.folders.get(id)?.title ?? ""]));
+  if (ids.length) tell?.(new Map([...out, ...ids.map((id) => [id, gone(id, notes.filter(([, folder]) => trees.get(id)!.has(folder)).length)] as const)]));
   const [trashed, records] = await Promise.all([trashNotes(client, index, notes.map(([id]) => id), allowed), client.lookup([...inside])]);
   const going = new Set<string>();
   for (const id of ids) {
@@ -1663,7 +1688,7 @@ export async function deleteFolders(client: AppleClient, index: AccountIndex, id
     const moved = results.filter((r) => r && !(r instanceof Error) && r.changed).length;
     if (failed) { out.set(id, moved ? new Partly(`The folder stays, since a note in it could not be deleted; ${moved} of its notes are in Recently Deleted.`, failed) : failed); continue; }
     for (const f of trees.get(id)!) going.add(f);
-    out.set(id, { id, changed: true, summary: moved ? `Deleted; its ${moved} note${moved === 1 ? " is" : "s are"} in Recently Deleted.` : "Deleted.", title: index.folders.get(id)?.title ?? "" });
+    out.set(id, gone(id, moved));
   }
   const depth = (id: string) => folderPath(index, id).split("/").length;
   const folders = records.filter((r) => r.recordType === "Folder" && going.has(r.recordName));
@@ -1691,7 +1716,7 @@ type Relocated = { record: CloudKitRecord; tag: string; changed: boolean };
 // meanwhile is fetched once more, and one Apple was too busy for up to four times, with a longer wait each time; found in
 // place after its write went out, it was moved by it.
 const MOVE_TRIES = 5;
-async function relocate(client: AppleClient, index: AccountIndex, ids: string[], target: (record: CloudKitRecord) => Relocation | Promise<Relocation>): Promise<Map<string, Relocated | Error>> {
+async function relocate(client: AppleClient, index: AccountIndex, ids: string[], target: (record: CloudKitRecord) => Relocation | Promise<Relocation>, tell?: (moving: Map<string, Relocated | Error>) => void): Promise<Map<string, Relocated | Error>> {
   const out = new Map<string, Relocated | Error>();
   const sent = new Map<string, CloudKitRecord>();
   let todo = ids, busy = false;
@@ -1717,6 +1742,7 @@ async function relocate(client: AppleClient, index: AccountIndex, ids: string[],
         out.set(id, e instanceof Error ? e : new Error(String(e)));
       }
     }
+    if (!attempt && ops.length) tell?.(new Map([...out, ...[...sent].map(([id, record]) => [id, { record, tag: "", changed: true }] as const)]));
     const parts = Array.from({ length: Math.ceil(ops.length / MAX_OPS) }, (_, i) => ops.slice(i * MAX_OPS, (i + 1) * MAX_OPS));
     const answers = await Promise.all(parts.map(async (part) => ({ part, results: await send(client, part, false).catch((e: Error) => e) })));
     for (const { part, results } of answers) if (results instanceof Error) for (const { recordName: id } of part) {
@@ -1739,37 +1765,39 @@ async function relocate(client: AppleClient, index: AccountIndex, ids: string[],
 }
 
 // Notes into a folder, resolved or made once, when the first note needs it.
-export async function moveNotes(client: AppleClient, index: AccountIndex, ids: string[], folder: string, allowed: Set<string>): Promise<Map<string, WriteResult | Error>> {
+export async function moveNotes(client: AppleClient, index: AccountIndex, ids: string[], folder: string, allowed: Set<string>, tell?: TellAll): Promise<Map<string, WriteResult | Error>> {
   let dest: { id: string; made: boolean } | undefined;
+  const answers = (moved: Map<string, Relocated | Error>) => new Map([...moved].map(([id, m]): [string, WriteResult | Error] => {
+    if (m instanceof Error) return [id, m];
+    const where = folderPath(index, dest!.id);
+    return [id, { id, changed: m.changed, summary: m.changed ? `Moved to ${where}${dest!.made ? ", a folder made for it" : ""}.` : `Already in ${where}.`, title: titleOf(decodeField(m.record.fields.TitleEncrypted?.value)) }];
+  }));
   const moved = await relocate(client, index, ids, async (r) => {
     const from = refName(r.fields.Folder) === TRASH_FOLDER_RECORD_NAME && kept.get<string>(client.accountId, deletedKey(r.recordName, r.fields.FoldersModificationDate?.value));
     const current = from && (allowed.has(from) || !index.folders.has(from)) ? TRASH_FOLDER_RECORD_NAME : visibleFolder(client, index, r);
     if (current === QUICK_NOTES) throw new EditRefused(QUICK_NOTES_FIXED);
     dest ??= await resolveOrCreateFolder(client, index, folder, allowed);
     return current === dest.id ? null : { fields: buildNoteMoveFields(r, dest.id, Date.now()), parentRecordName: dest.id };
-  });
-  return new Map([...moved].map(([id, m]): [string, WriteResult | Error] => {
-    if (m instanceof Error) return [id, m];
-    const where = folderPath(index, dest!.id);
-    if (m.changed) rememberPlacement(client.accountId, index, id, dest!.id, m.tag);
-    return [id, { id, changed: m.changed, summary: m.changed ? `Moved to ${where}${dest!.made ? ", a folder made for it" : ""}.` : `Already in ${where}.`, title: titleOf(decodeField(m.record.fields.TitleEncrypted?.value)) }];
-  }));
+  }, (moving) => tell?.(answers(moving)));
+  for (const [id, m] of moved) if (!(m instanceof Error) && m.changed) rememberPlacement(client.accountId, index, id, dest!.id, m.tag);
+  return answers(moved);
 }
 
-export async function trashNotes(client: AppleClient, index: AccountIndex, ids: string[], allowed: Set<string>): Promise<Map<string, WriteResult | Error>> {
+export async function trashNotes(client: AppleClient, index: AccountIndex, ids: string[], allowed: Set<string>, tell?: TellAll): Promise<Map<string, WriteResult | Error>> {
   const known = new Map(ids.map((id) => [id, index.notes.get(id)]));
+  const answers = (moved: Map<string, Relocated | Error>) => new Map([...moved].map(([id, m]): [string, WriteResult | Error] => {
+    if (m instanceof Error) return [id, m];
+    // Already there: its title says nothing unless the note was known as shared.
+    const was = known.get(id);
+    return [id, m.changed ? { id, changed: true, summary: "Moved to Recently Deleted.", title: titleOf(decodeField(m.record.fields.TitleEncrypted?.value)) } : { id, changed: false, summary: "Already in Recently Deleted.", title: was && allowed.has(was.folderId) ? was.title : "" }];
+  }));
   const moved = await relocate(client, index, ids, (r) => {
     if (isDeleted(r)) return null;
     // Kept before the note goes, so whatever happens after, it can come back.
     const at = Date.now();
     kept.put(client.accountId, deletedKey(r.recordName, at), visibleFolder(client, index, r), 30 * DAY);
     return { fields: buildNoteMoveFields(r, TRASH_FOLDER_RECORD_NAME, at), parentRecordName: TRASH_FOLDER_RECORD_NAME };
-  });
-  return new Map([...moved].map(([id, m]): [string, WriteResult | Error] => {
-    if (m instanceof Error) return [id, m];
-    if (m.changed) rememberPlacement(client.accountId, index, id, TRASH_FOLDER_RECORD_NAME, m.tag);
-    // Already there: its title says nothing unless the note was known as shared.
-    const was = known.get(id);
-    return [id, m.changed ? { id, changed: true, summary: "Moved to Recently Deleted.", title: titleOf(decodeField(m.record.fields.TitleEncrypted?.value)) } : { id, changed: false, summary: "Already in Recently Deleted.", title: was && allowed.has(was.folderId) ? was.title : "" }];
-  }));
+  }, (moving) => tell?.(answers(moving)));
+  for (const [id, m] of moved) if (!(m instanceof Error) && m.changed) rememberPlacement(client.accountId, index, id, TRASH_FOLDER_RECORD_NAME, m.tag);
+  return answers(moved);
 }

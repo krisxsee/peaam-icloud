@@ -57,7 +57,10 @@ type Reply = { text: string; error: boolean };
 async function call(to: Client, name: string, args: Record<string, unknown>): Promise<Reply> {
   calls++;
   const { content, isError } = await to.callTool({ name, arguments: args }) as { content: { text?: string }[]; isError?: boolean };
-  return { text: content.map((c) => c.text ?? "").join("\n"), error: !!isError };
+  const text = content.map((c) => c.text ?? "").join("\n");
+  // A phone shows a change once Apple has it, and a search waits for that. A read would count as the AI seeing the note.
+  if (text.includes("Apple is saving this now")) await to.callTool({ name: "search", arguments: { query: "saved" } });
+  return { text, error: !!isError };
 }
 async function must(to: Client, name: string, args: Record<string, unknown>) {
   let reply = await call(to, name, args);

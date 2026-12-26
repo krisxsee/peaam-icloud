@@ -6,9 +6,11 @@
 - AI checks your recent edits before it answers from your notes. The README has a line to paste into Claude's instructions.
 - Long notes open and change faster.
 - Search answers sooner after a break.
+- AI gets its answer before Apple finishes saving. If Apple doesn't take a change, AI hears so on its next call.
 - Settings sections are now Account & devices and Connect AI, above Shared folders.
 - Unslopped the copy.
 ### Fixed
+- Undoing a picture's size no longer gives a false warning.
 - When AI changes a number, the totals under it change at once.
 - Deleting or moving many notes, and making folders, finishes by itself when Apple is busy.
 - A line you type while AI works stays when AI rewrites the note or sends the same undo twice.

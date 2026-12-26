@@ -159,10 +159,18 @@ export async function withRoom<T>(accountId: string, work: (fits: boolean) => Pr
   try {
     return await work(true);
   } finally {
-    if (!--calls.get(accountId)!.count) calls.delete(accountId);
-    makeRoom();
-    admit();
+    leave(accountId);
   }
+}
+function leave(accountId: string) {
+  if (!--calls.get(accountId)!.count) calls.delete(accountId);
+  makeRoom();
+  admit();
+}
+/** Keeps the account of a call in memory until work that outlives the call ends. */
+export function hold(accountId: string, work: Promise<unknown>) {
+  calls.get(accountId)!.count++;
+  void work.finally(() => leave(accountId));
 }
 // Lets in every waiting call that fits, first come first. One too large for that runs alone.
 function admit() {
