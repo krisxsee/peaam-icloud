@@ -1,5 +1,5 @@
 # One machine, one disk. Never scale this above one machine: SQLite lives on the volume.
-# No volume snapshots: sign out must leave no copy of the user's session.
+# Fly copies the volume daily, encrypted, and keeps each copy 5 days: the disk also holds what the host's add-on saves.
 app = "peaam"
 primary_region = "sjc"
 
@@ -12,7 +12,8 @@ primary_region = "sjc"
 [[mounts]]
   source = "data"
   destination = "/data"
-  scheduled_snapshots = false
+  scheduled_snapshots = true
+  snapshot_retention = 5
 
 [http_service]
   internal_port = 3000
