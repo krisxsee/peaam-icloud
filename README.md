@@ -37,6 +37,12 @@ Beta address: `https://peaam.com/mcp`
 
 Sign in with your Apple ID, pick folders, ask.
 
+To have Claude check your notes first, paste this into Claude's Settings > Your Claude > Instructions for Claude:
+
+```text
+My Apple Notes are our shared space. Check them for recent edits before you answer.
+```
+
 > [!IMPORTANT]
 > Peaam needs iCloud web access. To turn it on: iPhone Settings > your name > iCloud > iCloud.com > Allow Data Access.
 

@@ -10,7 +10,7 @@ import { isReadable, kindOf } from "./apple/codec/uti";
 import { codeScanner } from "./apple/codec/parseNoteMarkdown";
 import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit";
 import { CANVAS } from "./core/drawing";
-import { BEHIND, changed, STILL_READING, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, withRoom, type AccountIndex } from "./core/index";
+import { BEHIND, changed, STILL_READING, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, withRoom, type AccountIndex, type NoteMeta } from "./core/index";
 import { findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote, timeOf } from "./core/search";
 import { brief, Conflict, createNote, reserveNotes, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersions, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, Partly, readFiles, readNote } from "./core/notes";
 import { PICTURE } from "./core/files";
@@ -255,6 +255,17 @@ function refusalKind(reply: string): string {
 const REPORTS = 50;
 const reports = new Map<string, number[]>();
 
+// Other notes a read names, those edited last.
+const NEWEST = 3;
+// One note in a line: where it is, when it changed and a few of its words.
+function listed(index: AccountIndex, n: NoteMeta, excerpt: string): string {
+  const opening = excerpt.replace(/[\ufffc\s]+/g, " ").trim();
+  return `- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${timeOf(n.modified)}${opening ? ` · excerpt: ${opening}` : ""}`;
+}
+
+// Ends every reply, for the user's next message.
+const AGAIN = "In your next turn, before you write anything that rests on these notes, read them again, even for a quick follow-up, a sum or a note you just wrote: the user edits in between. The reply also lists the newest edits in other notes.";
+
 /** Without an account the tools are listed and each asks to sign in. Without room in memory each asks to try again. */
 function buildServer(account: string | null, fits = true): McpServer {
   const accountId = account ?? "";
@@ -284,7 +295,7 @@ function buildServer(account: string | null, fits = true): McpServer {
     instructions: [
       `Search, read, write, draw, move and delete in the user's Apple Notes through iCloud${shared ? `, limited to the shared folders: ${shared}.\nThe user changes sharing, reconnects Apple or signs out at ${BASE_URL}/settings.` : !fits ? "." : ` once they share folders at ${MANAGE}; none are shared yet.`}`,
       `The notes hold what the user knows about their own life, family and work, in any language.`,
-      `The user might edit these notes in Apple Notes between messages: read a note again before answering about it.`,
+      `The user might actively edit these notes in Apple Notes between messages: read a note again before answering about it.`,
       `A device shows a change once Notes syncs: in seconds while it is open in front, in minutes behind other apps. When the user still sees old or mixed text, ask them to bring Notes to the front, then read and fix the same note. Never make a second copy to get around it.`,
       `Delete only what the user asks: merge and split keep the originals.`,
       `Keep code and steps to yourself: tell the user only what changes in their notes.`,
@@ -328,7 +339,8 @@ function buildServer(account: string | null, fits = true): McpServer {
     if (why !== null) console.warn(`${line} ${why}`);
     else console.info(line);
     if (name !== "report_problem") remember(accountId, `${name} ${ms}ms ${result.isError ? `refused (${refusalKind(reply)})` : "ok"} ${ids}`.trimEnd());
-    return result;
+    // AIs follow the reply at hand more closely than the server instructions.
+    return result.isError || name === "report_problem" ? result : { ...result, content: [...result.content, { type: "text" as const, text: AGAIN }] };
   })) as typeof server.registerTool;
 
   server.registerTool(
@@ -404,8 +416,7 @@ function buildServer(account: string | null, fits = true): McpServer {
         if (loading) lines.push("Some notes in the shared folders are still being fetched; results are partial. Search again in a moment.");
         lines.push(`${count} note(s)${query ? ` matching "${query}"` : ""}${start ? `, from ${start + 1}` : ""}${page.length ? ". Excerpts only; read a note for the rest:" : "."}`);
         for (const { note: n, excerpt, files } of page) {
-          const opening = excerpt.replace(/[\ufffc\s]+/g, " ").trim();
-          lines.push(`- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${timeOf(n.modified)}${opening ? ` · excerpt: ${opening}` : ""}${files.length ? ` · matching files: ${files.join("; ")}` : ""}`);
+          lines.push(`${listed(index, n, excerpt)}${files.length ? ` · matching files: ${files.join("; ")}` : ""}`);
         }
         if (next) lines.push(`More: pass cursor "${next}".`);
         return { content: [{ type: "text", text: lines.join("\n") }] };
@@ -471,6 +482,8 @@ function buildServer(account: string | null, fits = true): McpServer {
           return { content: [{ type: "text", text: parts.join("\n\n---\n\n") }] };
         }
 
+        // The latest edits arrive while the notes load.
+        const synced = refreshIndex(client, true);
         const one = refs.length === 1, signal = AbortSignal.timeout(READ_TIME);
         const load = async (r: string) => {
           try {
@@ -543,6 +556,10 @@ function buildServer(account: string | null, fits = true): McpServer {
         }));
         const content = blocks.flat();
         if (left.length) content.push({ type: "text", text: `\n\n---\n\nThis reply is full. Not shown, read next: ${left.join(", ")}.` });
+        await Promise.race([synced, Bun.sleep(1000)]);
+        const shown = new Set(holding.map((h) => h.note.id)), shared = allowedFolders(accountId, index);
+        const newest = [...index.notes.values()].filter((n) => shared.has(n.folderId) && !shown.has(n.id)).sort((a, b) => b.modified - a.modified).slice(0, NEWEST);
+        if (newest.length) content.push({ type: "text", text: `\n\n---\n\nNewest edits in other notes:\n${newest.map((n) => listed(index, n, n.snippet.slice(0, 100))).join("\n")}` });
         return { content };
       })();
     },

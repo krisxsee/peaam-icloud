@@ -30,10 +30,12 @@ const account = bearerAccountId(new Request("http://localhost", { headers: { Aut
 
 type Reply = { text: string; pictures: number; error: boolean };
 let calls = 0;
+// What follows the answer: the newest edits elsewhere and the reminder to read again.
+const ENDING = /(\n+---\n+Newest edits in other notes:\n(- .*\n)+)?\n?In your next turn, before you write [^\n]*$/;
 async function call(name: string, args: Record<string, unknown>, to = client): Promise<Reply> {
   calls++;
   const { content, isError } = await to.callTool({ name, arguments: args }) as { content: { type: string; text?: string }[]; isError?: boolean };
-  return { text: content.map((c) => c.text ?? "").join("\n"), pictures: content.filter((c) => c.type === "image").length, error: !!isError };
+  return { text: content.map((c) => c.text ?? "").join("\n").replace(ENDING, ""), pictures: content.filter((c) => c.type === "image").length, error: !!isError };
 }
 // The note alone, from its title line.
 const noteIn = (reply: string) => reply.slice(Math.max(0, reply.search(/^# /m)));

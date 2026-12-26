@@ -21,6 +21,8 @@ The choice, then why.
 - Write only what changed: markdown can't hold everything a note has, so saving the whole note would lose the rest.
 - When the user and the AI change one note, both changes are merged, and the user's wins on the same line: refusing would make the AI read and send again.
 - A full rewrite replaces the whole note, so a line another chat just added can disappear. Undo restores it.
+- The reminder to read again ends each reply: in tests, AIs skipped it in the server instructions and answered from memory.
+- A read names the newest edits in other notes: news often lands in another note, and the AI checks one call, not two.
 - Merge first, then parse the whole note: parsed in pieces, tables turn into text.
 - Each markdown line is read alone: in standard markdown, one line can change how the next one looks.
 - Files are matched by id: matched by the text around them, a file could land beside the wrong copy of that text.
