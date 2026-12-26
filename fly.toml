@@ -14,6 +14,10 @@ primary_region = "sjc"
   destination = "/data"
   scheduled_snapshots = true
   snapshot_retention = 5
+  # At 80% full the disk grows by 1 GB, up to 10 GB.
+  auto_extend_size_threshold = 80
+  auto_extend_size_increment = "1GB"
+  auto_extend_size_limit = "10GB"
 
 [http_service]
   internal_port = 3000
