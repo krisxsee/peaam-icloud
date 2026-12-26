@@ -68,7 +68,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - create and edit say which new or changed math answers are saved live and which as plain text.
 ### move
 `{reference | references, folder?, name?}`
-- Moves notes and folders, and brings back a deleted note.
+- Moves notes and folders, and brings back a note it deleted, until the user moves that note.
 - `name` renames a folder or note.
 ### delete
 `{reference | references}`

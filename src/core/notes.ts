@@ -434,7 +434,8 @@ export async function noteVersions(client: AppleClient, index: AccountIndex, not
   }).reverse();
 }
 // The folder a note was in when this service deleted it: move may bring the note back while that folder is shared or gone.
-const deletedKey = (noteId: string) => `deleted:${noteId}`;
+// Its key holds the time of that move, so once the user moves the note, it no longer fits.
+const deletedKey = (noteId: string, at: unknown) => `deleted:${noteId}:${at}`;
 // Web addresses turned into files and drawings replaced by an edit, kept a day per note, so an agent can still use the old address or id.
 const sourcesKey = (noteId: string) => `sources:${noteId}`;
 function rememberSources(accountId: string, noteId: string, sources: [string, string][]) {
@@ -1211,13 +1212,13 @@ function keptNote(kept: Kept[]): string {
 // ---- edit -------------------------------------------------------------------
 
 // What a request to edit was about to do, kept before it goes out: the same request sent again finds it already in.
-type Intent = { was: string; is: string; unmade?: string };
+export type Intent = { was: string; is: string; unmade?: string };
 const REWRITE = "whole:";
 const askOf = (sent: Edit[] | string) => (typeof sent === "string" ? REWRITE : "") + Bun.hash(JSON.stringify(sent));
-const asksOf = (input: EditInput) => { const sent = input.edits ?? input.markdown; return input.asks ?? (sent === undefined ? [] : [askOf(sent)]); };
+const asksOf = (input: EditInput) => { const sent = input.edits ?? input.markdown ?? input.restore; return input.asks ?? (sent === undefined ? [] : [askOf(sent)]); };
 const askKey = (noteId: string, ask: string) => `ask:${noteId}:${ask}`;
 // It is in when every line it added is there as often as it left it, and none it took out is back.
-const landed = (i: Intent | null, now: string): boolean => {
+export const landed = (i: Intent | null, now: string): boolean => {
   if (!i || now === i.was) return false;
   const missing = new Set(linesLost(i.is, now)), extra = new Set(linesLost(now, i.is));
   const added = solid(linesLost(i.is, i.was)), gone = solid(linesLost(i.was, i.is));
@@ -1229,11 +1230,7 @@ const landed = (i: Intent | null, now: string): boolean => {
 type Sent = { after?: string; finish?: (title: string) => WriteResult };
 const attempt = (client: AppleClient, index: AccountIndex, input: EditInput, allowed: Set<string>) => {
   const sent: Sent = {};
-  return edit(client, index, input, sent, allowed).catch((e) => {
-    // What Apple refused is not in.
-    if (e instanceof Conflict) for (const ask of asksOf(input)) kept.delete(client.accountId, askKey(input.noteId, ask));
-    return e instanceof Conflict || e instanceof Unsure ? recheck(e, () => edit(client, index, input, sent, allowed)) : Promise.reject(e);
-  });
+  return edit(client, index, input, sent, allowed).catch((e) => (e instanceof Conflict || e instanceof Unsure ? recheck(e, () => edit(client, index, input, sent, allowed)) : Promise.reject(e)));
 };
 // Edits waiting behind a write go to Apple as one write, in order. When one can't apply, each runs alone so only that one is refused.
 type Waiting = { input: EditInput; answer: (r: WriteResult | Error) => void };
@@ -1284,12 +1281,13 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   }
 
   const back = input.restore ? versionBy(accountId, noteId, input.restore) : null;
-  if (back?.text) return goBack(client, index, seen, d, back as Stored & { at: number }, sent, unchanged);
+  // Edits of this call that did not fit; the rest land.
+  let unmade = "";
+  const remembers = (was: string, is: string) => () => { for (const ask of asks) kept.put(accountId, askKey(noteId, ask), { was: plain(was), is: plain(is), unmade } satisfies Intent, RETRY_MS); };
+  if (back?.text) return goBack(client, index, seen, d, back as Stored & { at: number }, sent, unchanged, remembers);
 
   let base = d.markdown;
   let ai = d.markdown;
-  // Edits of this call that did not fit; the rest land.
-  let unmade = "";
   if (back) {
     // A version kept by 0.9.3 and before holds only the markdown.
     const stands = new Map(toMarkdown(d.markdown).split("\n").map((l) => [unjoined(l), l]));
@@ -1343,8 +1341,8 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   base = adopt(base);
   ai = adopt(ai);
   const merged = merge(base.split("\n"), now.map((l) => l.text), ai.split("\n"), tableRuns(now));
-  // An edit applies to the note now, so what the user changed since the AI last saw it whole is told here.
-  const known = whole !== null && base === d.markdown ? plain(alike(whole)) : null, read = plain(base);
+  // An edit applies to the note now, so what the user changed since the note last went to the AI is told here.
+  const known = whole !== null && base === d.markdown ? plain(copied[0] ?? alike(whole)) : null, read = plain(base);
   const clashes = keptNote(merged.kept), others = meanwhile(known === null ? merged.user : [{ removed: solid(linesLost(known, read)), added: solid(linesLost(read, known)) }]) + clashes + unmade;
   const settled = () => unchanged(`${clashes || unmade ? "" : "No change: the note already reads that way."}${others}`.trim());
   if (merged.markdown === d.layout.markdown) return settled();
@@ -1368,14 +1366,14 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
       if (!styled.ok) throw new Fault(`Formatting change: ${styled.reason}`);
       return styled.changed;
     },
-    before: () => { for (const ask of asks) kept.put(accountId, askKey(noteId, ask), { was: plain(was), is: plain(will), unmade } satisfies Intent, RETRY_MS); },
-    // An edit leaves the agent knowing the note as well as before.
-    after: () => { if (whole !== null) kept.put(accountId, wholeKey(noteId), plan.after, DAY); },
+    before: remembers(was, will),
+    // What the agent knows gains its own change alone, so a rewrite from its old read keeps the lines the user typed since.
+    after: () => { if (whole !== null) kept.put(accountId, wholeKey(noteId), merge(d.markdown.split("\n"), plan.after.split("\n"), alike(whole).split("\n"), tableRuns(now)).markdown, DAY); },
   });
 }
 
 // Puts a version back as Apple stored it: its text and styles, tables and sizes, and its files out of the note's trash.
-async function goBack(client: AppleClient, index: AccountIndex, seen: Seen & { folderId: string }, d: Decoded, back: Stored & { at: number }, sent: Sent, unchanged: (summary: string) => Promise<WriteResult>): Promise<WriteResult> {
+async function goBack(client: AppleClient, index: AccountIndex, seen: Seen & { folderId: string }, d: Decoded, back: Stored & { at: number }, sent: Sent, unchanged: (summary: string) => Promise<WriteResult>, remembers: (was: string, is: string) => () => void): Promise<WriteResult> {
   const { related } = seen, noteId = d.record.recordName;
   const then = classifyNoteText(Buffer.from(back.text, "base64"));
   if (then.status !== "ok" || !then.format) throw new Fault("The kept version does not read.");
@@ -1405,6 +1403,7 @@ async function goBack(client: AppleClient, index: AccountIndex, seen: Seen & { f
     made: `went back to ${isoTime(back.at)}`, whole: true, settled: () => unchanged("No change: the note already reads that way."),
     summary: editSummary(d.markdown, plan.after, [`The note is as it was at ${isoTime(back.at)}.`], "", "", takenOut(was, will) + takenOut(will, was, "Back in the note:")),
     style: (now) => putStyles(now, runs, replica),
+    before: remembers(was, will),
     // The version came back unseen.
     after: () => kept.delete(client.accountId, wholeKey(noteId)),
   });
@@ -1754,7 +1753,7 @@ async function relocate(client: AppleClient, index: AccountIndex, ids: string[],
 export async function moveNotes(client: AppleClient, index: AccountIndex, ids: string[], folder: string, allowed: Set<string>): Promise<Map<string, WriteResult | Error>> {
   let dest: { id: string; made: boolean } | undefined;
   const moved = await relocate(client, index, ids, async (r) => {
-    const from = refName(r.fields.Folder) === TRASH_FOLDER_RECORD_NAME && kept.get<string>(client.accountId, deletedKey(r.recordName));
+    const from = refName(r.fields.Folder) === TRASH_FOLDER_RECORD_NAME && kept.get<string>(client.accountId, deletedKey(r.recordName, r.fields.FoldersModificationDate?.value));
     const current = from && (allowed.has(from) || !index.folders.has(from)) ? TRASH_FOLDER_RECORD_NAME : visibleFolder(client, index, r);
     if (current === QUICK_NOTES) throw new EditRefused(QUICK_NOTES_FIXED);
     dest ??= await resolveOrCreateFolder(client, index, folder, allowed);
@@ -1763,7 +1762,7 @@ export async function moveNotes(client: AppleClient, index: AccountIndex, ids: s
   return new Map([...moved].map(([id, m]): [string, WriteResult | Error] => {
     if (m instanceof Error) return [id, m];
     const where = folderPath(index, dest!.id);
-    if (m.changed) { rememberPlacement(client.accountId, index, id, dest!.id, m.tag); kept.delete(client.accountId, deletedKey(id)); }
+    if (m.changed) rememberPlacement(client.accountId, index, id, dest!.id, m.tag);
     return [id, { id, changed: m.changed, summary: m.changed ? `Moved to ${where}${dest!.made ? ", a folder made for it" : ""}.` : `Already in ${where}.`, title: titleOf(decodeField(m.record.fields.TitleEncrypted?.value)) }];
   }));
 }
@@ -1773,11 +1772,12 @@ export async function trashNotes(client: AppleClient, index: AccountIndex, ids: 
   const moved = await relocate(client, index, ids, (r) => {
     if (isDeleted(r)) return null;
     // Kept before the note goes, so whatever happens after, it can come back.
-    kept.put(client.accountId, deletedKey(r.recordName), visibleFolder(client, index, r), 30 * DAY);
-    return { fields: buildNoteMoveFields(r, TRASH_FOLDER_RECORD_NAME, Date.now()), parentRecordName: TRASH_FOLDER_RECORD_NAME };
+    const at = Date.now();
+    kept.put(client.accountId, deletedKey(r.recordName, at), visibleFolder(client, index, r), 30 * DAY);
+    return { fields: buildNoteMoveFields(r, TRASH_FOLDER_RECORD_NAME, at), parentRecordName: TRASH_FOLDER_RECORD_NAME };
   });
   return new Map([...moved].map(([id, m]): [string, WriteResult | Error] => {
-    if (m instanceof Error) { if (!(m instanceof Unsure || m instanceof Gone)) kept.delete(client.accountId, deletedKey(id)); return [id, m]; }
+    if (m instanceof Error) return [id, m];
     if (m.changed) rememberPlacement(client.accountId, index, id, TRASH_FOLDER_RECORD_NAME, m.tag);
     // Already there: its title says nothing unless the note was known as shared.
     const was = known.get(id);

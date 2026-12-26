@@ -9,8 +9,10 @@
 - Unslopped the copy.
 ### Fixed
 - When AI changes a number, the totals under it change at once.
-- Deleting or moving many notes finishes by itself when Apple is busy.
+- Deleting or moving many notes, and making folders, finishes by itself when Apple is busy.
+- A line you type while AI works stays when AI rewrites the note or sends the same undo twice.
 ### Security
+- A note AI deleted stays closed to AI once you move it yourself.
 - An unknown app shows its address, and gets access only after you tick that you started it yourself.
 - Drawings and pictures from the web open on servers that hold no accounts.
 - Searches take up to 1,000 characters and cover up to 50 MB of text, newest notes first. Older ones are found by title.

@@ -590,8 +590,12 @@ function buildServer(account: string | null, fits = true): McpServer {
   // Several items answer as "N of M verb", then one labeled line each.
   const batch = async (verb: string, results: (WriteResult | Error)[], label: (i: number) => string, kind?: (i: number) => Target["kind"]): Promise<ToolResult> => {
     const ok = results.filter((x) => !(x instanceof Error)).length;
-    const lines = results.map((x, i) => (x instanceof Error ? `- ${label(i)}: ${describeError(x)}` : `- ${line(x, kind?.(i))}`));
-    if (ok) results.forEach((x, i) => { if (x instanceof Error) console.warn(`[call] ${calling.getStore()} one of ${results.length} not ${verb}: ${reason(lines[i]!)}`); });
+    const lines = results.map((x, i) => {
+      if (!(x instanceof Error)) return `- ${line(x, kind?.(i))}`;
+      const why = describeError(x);
+      if (ok) console.warn(`[call] ${calling.getStore()} one of ${results.length} not ${verb}: ${reason(why)}`);
+      return `- ${label(i)}: ${why}`;
+    });
     return { ...(await reply([`${ok} of ${results.length} ${verb}.`, ...lines].join("\n"), results)), ...(ok ? {} : { isError: true }) };
   };
   // Runs every distinct reference at once: one answers alone with its error; with many, a failure stops none.

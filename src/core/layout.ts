@@ -198,8 +198,11 @@ function weave(base: string[], now: string[], ai: string[], rows = false): { out
       else { const entry = { user: flat(hit.flatMap((c) => c.to)), ai: flat(m.to) }; keptBy.set(u, entry); kept.push(entry); }
     }
   }
+  // A line both added stands once, where the AI put it.
+  const twice = landed.flatMap((m) => m.to);
   for (const u of users) {
     if (clashed.has(u)) continue;
+    u.to = u.to.filter((line) => { const i = line.trim() ? twice.indexOf(line) : -1; if (i >= 0) twice.splice(i, 1); return i < 0; });
     for (const part of diff(flat(base.slice(u.start, u.end)), flat(u.to))) if (!part.same) user.push({ removed: part.olds, added: part.news });
   }
   const out: string[] = [];

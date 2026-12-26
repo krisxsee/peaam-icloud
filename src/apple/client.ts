@@ -89,6 +89,12 @@ type PcsOutcome = "ok" | "device" | "web-access-off" | "timeout";
 // What the user does when Apple holds back the Notes keys.
 const keysHeld = (outcome: PcsOutcome) => new ReconnectError(outcome === "web-access-off" ? "web" : "device");
 
+// A write refused with every record blaming another one met someone else's write: Apple's "try again" without its name.
+function blamed<T extends { data: any }>(answer: T): T {
+  const refused = (answer.data?.records ?? []).filter((r: any) => r.serverErrorCode);
+  if (refused.every((r: any) => r.serverErrorCode === "ATOMIC_ERROR")) for (const r of refused) r.serverErrorCode = "TRY_AGAIN_LATER";
+  return answer;
+}
 const BUSY_REASON = /op-lock|concurrent write|rejecting update/i;
 const busy = (res: Response, data: any, body: any): boolean =>
   res.status === 503 || TRY_AGAIN.test(data?.serverErrorCode) ||
@@ -234,7 +240,7 @@ export class AppleClient {
     // A read that timed out or lost its connection is retried once. A write waits longer, since Apple saves large notes slowly, and is never resent:
     // its change tag makes the caller's retry safe.
     const writing = operation === "records/modify";
-    const send = () => writing ? this.post(url, body, 30_000).catch(() => { throw new Unsure(); }) : this.post(url, body).catch(() => this.post(url, body));
+    const send = () => writing ? this.post(url, body, 30_000).then(blamed, () => { throw new Unsure(); }) : this.post(url, body).catch(() => this.post(url, body));
     let { res, data } = await send();
     // Apple answers "try again", with a wait in seconds, when a device saves the same records or many calls run at once.
     for (let attempt = 0; attempt < 3 && busy(res, data, body); attempt++) {
