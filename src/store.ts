@@ -12,10 +12,14 @@ db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_
 db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
 const metaGet = (key: string): string | null => db.query<{ value: string }, [string]>("SELECT value FROM meta WHERE key = ?").get(key)?.value ?? null;
 const metaPut = (key: string, value: string) => db.run("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", [key, value]);
-// Index and kept values share a version; an older layout is dropped and rebuilt from Apple on the next call.
+// An older index is dropped and rebuilt from Apple on the next call, with the lists read from the same feed. Kept values stay: they hold Undo, which Apple can't give back.
+// Those written before layout 11 can't be read. A later change to their form converts them.
 const CACHE_SCHEMA = "11";
-if (metaGet("index_schema") !== CACHE_SCHEMA) {
-  db.exec("DROP TABLE IF EXISTS idx_folders; DROP TABLE IF EXISTS idx_notes; DROP TABLE IF EXISTS idx_sync; DROP TABLE IF EXISTS idx_search; DROP TABLE IF EXISTS kept; DELETE FROM meta WHERE key LIKE '%:%';");
+const layout = metaGet("index_schema");
+if (layout !== CACHE_SCHEMA) {
+  db.exec("DROP TABLE IF EXISTS idx_folders; DROP TABLE IF EXISTS idx_notes; DROP TABLE IF EXISTS idx_sync; DROP TABLE IF EXISTS idx_search;");
+  if (Number(layout) < 11) db.exec("DROP TABLE IF EXISTS kept");
+  else db.exec("DELETE FROM kept WHERE key IN ('tags', 'paper', 'order')");
   metaPut("index_schema", CACHE_SCHEMA);
 }
 
@@ -169,7 +173,7 @@ export const accounts = {
     const opened = existing && openKey(input.vault, existing.key_slot);
     const fresh = !!existing && !opened;
     const revoked = fresh && kept.has(id, "revoked");
-    if (fresh) db.transaction(() => ["web_sessions", "oauth_codes", "oauth_tokens", "idx_folders", "idx_notes", "idx_sync", "kept"].forEach((t) => db.run(`DELETE FROM ${t} WHERE account_id = ?`, [id])))();
+    if (fresh) db.transaction(() => ["web_sessions", "oauth_codes", "oauth_tokens", "idx_folders", "idx_notes", "idx_sync", "idx_search", "kept"].forEach((t) => db.run(`DELETE FROM ${t} WHERE account_id = ?`, [id])))();
     const key = opened || newAccountKey();
     unlock(id, key);
     const profile = sealFor(id, JSON.stringify({ apple_id: input.apple_id, dsid: input.dsid } satisfies Profile));
