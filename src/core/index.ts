@@ -12,6 +12,7 @@ import { accounts, db, grants, kept, noteIndex, type Grant } from "../store";
 import { lock, lockIdle, supportCode } from "../crypto";
 import { EditRefused } from "./edit";
 import { closeTable } from "./search";
+import { NO_TEXT, packText, type Packed } from "./text";
 
 export const DEFAULT_FOLDER = "DefaultFolder-CloudKit";
 /** Quick Notes: Apple flags its notes on their per-user record while their own folder stays Notes. */
@@ -25,10 +26,10 @@ export const isTrash = (index: AccountIndex, folder: string) => {
 };
 
 /**
- * Every note's structure comes from the zone walk; title, snippet and body are fetched only in granted folders.
+ * Every note's structure comes from the zone walk; title, snippet and text are fetched only in granted folders.
  * `textTag` is the change tag the text was fetched at; text is fresh while it equals `tag`.
  */
-export type NoteMeta = { id: string; title: string; snippet: string; body: string; folderId: string; modified: number; created: number; tag?: string; textTag?: string; embeds?: Embed[] };
+export type NoteMeta = { id: string; title: string; snippet: string; text: Packed; folderId: string; modified: number; created: number; tag?: string; textTag?: string; embeds?: Omit<Embed, "text">[] };
 /** An embed a note holds. A file keeps its text for search, its name on line one; other text is part of the body. */
 export type Embed = { id: string; uti: string; text: string };
 export type FolderMeta = { id: string; title: string; parentId: string | null };
@@ -111,8 +112,8 @@ export const dropIndex = (accountId: string) => void cache.delete(accountId);
 
 // The most memory all accounts take together, on a server with 1 GB.
 const MOST_MEMORY = 400 * 1024 * 1024;
-// Measured: text takes about four times its size with its search table, and each note 1 KB more. Five leaves room for loading it.
-const estimate = ({ size, notes }: { size: number; notes: number }) => size * 5 + notes * 1024;
+// Measured: compressed text and its search table take about 1.7 times the size of the text, and each note 1 KB more. Three leaves room for loading it.
+const estimate = ({ size, notes }: { size: number; notes: number }) => size * 3 + notes * 1024;
 const memory = (index: AccountIndex) => estimate({ size: index.size, notes: index.notes.size });
 const working = (index: AccountIndex) => index.inflight || index.hydrating;
 function unload(accountId: string, index: AccountIndex) {
@@ -203,15 +204,13 @@ export const stamp = (record: CloudKitRecord, which: "created" | "modified"): nu
   num(record.fields[which === "created" ? "CreationDate" : "ModificationDate"]) || record[which]?.timestamp || 0;
 
 /** Whether an embed is a file or card rather than text of the note. */
-export const isFile = (e: Embed) => !["table", "other"].includes(kindOf(e.uti));
+export const isFile = (e: Pick<Embed, "uti">) => !["table", "other"].includes(kindOf(e.uti));
 // Searchable text: everything after the title paragraph, then tables, tags and links. Files keep their own.
-const searchable = (text: string, embeds: Embed[]) => ({
-  body: [text.slice(text.indexOf("\n") + 1).replaceAll(OBJECT_REPLACEMENT_CHARACTER, " "), ...embeds.flatMap((e) => (isFile(e) ? [] : e.text))].filter(Boolean).join("\n"),
-  embeds: embeds.map((e) => (isFile(e) ? e : { ...e, text: "" })),
-});
+const bodyOf = (text: string, embeds: Embed[]) => [text.slice(text.indexOf("\n") + 1).replaceAll(OBJECT_REPLACEMENT_CHARACTER, " "), ...embeds.flatMap((e) => (isFile(e) ? [] : e.text))].filter(Boolean).join("\n");
+const searchable = (body: string, embeds: Embed[]) => packText(body, embeds.map((e) => (isFile(e) ? e : { ...e, text: "" })));
 // The most text one account keeps for search, so none fills the server's memory.
 const MOST_TEXT = 50 * 1024 * 1024;
-const weight = (n: NoteMeta) => [n.title, n.snippet, n.body, ...(n.embeds ?? []).map((e) => e.text)].reduce((sum, s) => sum + Buffer.byteLength(s), 0);
+const weight = (n: NoteMeta) => Buffer.byteLength(n.title) + Buffer.byteLength(n.snippet) + n.text.size;
 // A copy: a piece cut from a text keeps all of it in memory.
 const own = (s: string) => Buffer.from(s.slice(0, 1000)).toString();
 // Past the most, the oldest notes keep only their title and first line. Then the account's new size may send others out of memory. Returns when the newest of those last changed.
@@ -221,8 +220,8 @@ function trim(accountId: string, index: AccountIndex): number {
   if (size > MOST_TEXT) for (const { n, size: was } of notes.sort((a, b) => a.n.modified - b.n.modified)) {
     if (size <= MOST_TEXT) break;
     cut = n.modified;
-    if (!n.body && !n.embeds?.some((e) => e.text) && was <= 8000) continue;
-    n.title = own(n.title); n.snippet = own(n.snippet); n.body = ""; n.embeds = n.embeds?.map((e) => ({ ...e, text: "" }));
+    if (!n.text.size && was <= 8000) continue;
+    n.title = own(n.title); n.snippet = own(n.snippet); n.text = NO_TEXT;
     size += weight(n) - was;
     noteIndex.upsertNote(accountId, n);
   }
@@ -312,7 +311,7 @@ function apply(accountId: string, index: AccountIndex, record: any) {
       // The full title stays while Apple's cut one still begins it; a renamed note takes the new one.
       title: was?.title.startsWith(titleOf(text(f.TitleEncrypted))) ? was.title : titleOf(text(f.TitleEncrypted)) || was?.title || "",
       snippet: was?.snippet ?? "",
-      body: was?.body ?? "",
+      text: was?.text ?? NO_TEXT,
       folderId: placement(index, record.recordName, ref(f.Folder)),
       modified: stamp(record, "modified"),
       created: stamp(record, "created"),
@@ -366,10 +365,10 @@ function hydrate(client: AppleClient, index: AccountIndex): Promise<void> {
     const purge: NoteMeta[] = [];
     const want: NoteMeta[] = [];
     for (const n of index.notes.values()) {
-      if (!allowed.has(n.folderId)) { if (n.textTag !== undefined || n.title || n.body || n.snippet) purge.push(n); }
+      if (!allowed.has(n.folderId)) { if (n.textTag !== undefined || n.title || n.text.size || n.snippet) purge.push(n); }
       else if (n.textTag === undefined || n.textTag !== n.tag) want.push(n);
     }
-    for (const n of purge) { n.title = ""; n.snippet = ""; n.body = ""; n.textTag = undefined; n.embeds = undefined; }
+    for (const n of purge) { n.title = ""; n.snippet = ""; n.text = NO_TEXT; n.textTag = undefined; n.embeds = undefined; }
     if (purge.length) db.transaction(() => { for (const n of purge) noteIndex.upsertNote(client.accountId, n); })();
     // Newest first. Once the account is full, notes older than what it keeps come with their title alone.
     want.sort((a, b) => b.modified - a.modified);
@@ -423,7 +422,7 @@ async function fetchTexts(client: AppleClient, index: AccountIndex, tags: Map<st
       const embeds = held.map((e) => { const text = room > 0 ? embedText(e.uti, embedRecords.get(e.id), (id) => embedText("", embedRecords.get(id)) || undefined) : ""; room -= text.length; return { ...e, text }; });
       n.title = titleOf(body) || titleOf(text(f.TitleEncrypted));
       n.snippet = text(f.SnippetEncrypted);
-      Object.assign(n, searchable(body, embeds));
+      Object.assign(n, searchable(bodyOf(body, embeds), embeds));
       n.modified = num(f.ModificationDate) || n.modified;
       n.tag = r.recordChangeTag;
       n.textTag = r.recordChangeTag;
@@ -451,8 +450,8 @@ export function rememberMaps(accountId: string, maps: ReplicaMaps) {
 
 // A note just written: searchable at once, fresh at the tag Apple returned.
 export function rememberNote(accountId: string, index: AccountIndex, note: { id: string; title: string; text: string; embeds: Embed[]; folderId: string; modified: number; created: number; tag: string }) {
-  const { body, embeds } = searchable(note.text, note.embeds);
-  const meta: NoteMeta = { id: note.id, title: note.title, snippet: body.split("\n").find((l) => l.trim())?.trim() ?? "", body, folderId: note.folderId, modified: note.modified, created: note.created, tag: note.tag, textTag: note.tag, embeds };
+  const body = bodyOf(note.text, note.embeds);
+  const meta: NoteMeta = { id: note.id, title: note.title, snippet: body.split("\n").find((l) => l.trim())?.trim() ?? "", folderId: note.folderId, modified: note.modified, created: note.created, tag: note.tag, textTag: note.tag, ...searchable(body, note.embeds) };
   index.notes.set(note.id, meta);
   noteIndex.upsertNote(accountId, meta);
   trim(accountId, index);

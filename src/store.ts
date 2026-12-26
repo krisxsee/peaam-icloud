@@ -2,7 +2,8 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DATA_DIR, WEB_SESSION_TTL } from "./config";
-import type { FolderMeta, NoteMeta } from "./core/index";
+import type { Embed, FolderMeta, NoteMeta } from "./core/index";
+import { packText, unpackText } from "./core/text";
 import { keyOf, lockKey, lookupHash, newAccountKey, openFor, openKey, sealFor, sha256, unlock, unlockWith } from "./crypto";
 
 mkdirSync(DATA_DIR, { recursive: true });
@@ -366,8 +367,8 @@ export const noteIndex = {
     return Array.from(db.query<{ note_id: string; text: Uint8Array | null; text_tag: string | null; folder_id: string; modified: number; created: number; tag: string | null }, [string]>(
       "SELECT note_id, text, text_tag, folder_id, modified, created, tag FROM idx_notes WHERE account_id = ?",
     ).iterate(accountId), (r) => {
-      const [title, snippet, body, embeds] = r.text ? (JSON.parse(openFor(accountId, r.text)) as [string, string, string, NoteMeta["embeds"]]) : ["", "", ""];
-      return { id: r.note_id, title, snippet, body, embeds, folderId: r.folder_id, modified: r.modified, created: r.created, tag: r.tag ?? undefined, textTag: r.text_tag ?? undefined };
+      const [title, snippet, body, embeds] = r.text ? (JSON.parse(openFor(accountId, r.text)) as [string, string, string, Embed[]?]) : ["", "", ""];
+      return { id: r.note_id, title, snippet, ...packText(body, embeds ?? []), folderId: r.folder_id, modified: r.modified, created: r.created, tag: r.tag ?? undefined, textTag: r.text_tag ?? undefined };
     });
   },
   syncState(accountId: string): { token: string; complete: boolean } | null {
@@ -384,8 +385,9 @@ export const noteIndex = {
     db.run("DELETE FROM idx_folders WHERE account_id = ? AND folder_id = ?", [accountId, folderId]);
   },
   upsertNote(accountId: string, n: NoteMeta) {
+    const { body, embeds } = unpackText(n);
     db.run("INSERT OR REPLACE INTO idx_notes (account_id, note_id, text, text_tag, folder_id, modified, created, tag) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      [accountId, n.id, n.textTag === undefined ? null : sealFor(accountId, JSON.stringify([n.title, n.snippet, n.body, n.embeds ?? []])), n.textTag ?? null, n.folderId, n.modified, n.created, n.tag ?? null]);
+      [accountId, n.id, n.textTag === undefined ? null : sealFor(accountId, JSON.stringify([n.title, n.snippet, body, embeds])), n.textTag ?? null, n.folderId, n.modified, n.created, n.tag ?? null]);
   },
   deleteNote(accountId: string, noteId: string) {
     db.run("DELETE FROM idx_notes WHERE account_id = ? AND note_id = ?", [accountId, noteId]);

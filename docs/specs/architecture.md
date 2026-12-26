@@ -53,7 +53,7 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 - A search table is built in steps of 20 ms, so other accounts keep their speed.
 - Text is fetched newest first, 200 notes at a time, up to 50 MB for each account. Older notes keep their title and first line, and get their text back when they change and there is room.
 - File names and text in files have their own column, so a reply names the file that matched. A file changed on a device is read again.
-- SQLite full-text search ranks by BM25, in memory only. Its table holds the words, not the text; a reply's excerpts come from the notes, for the page shown. A word found nowhere falls back to the closest words in the notes: one letter off from 4 letters, two from 8.
+- SQLite full-text search ranks by BM25, in memory only. Its table holds the words. The notes' text stays compressed in memory, and is opened for the page of results shown. A word found nowhere falls back to the closest words in the notes: one letter off from 4 letters, two from 8.
 ## Drawing
 - `core/drawing.ts` turns svg into strokes and text boxes, in a worker ended after 10 seconds, one at a time for each account. A drawing file with anything but plain tables is refused.
 - `core/preview.ts` renders the pictures, `apple/codec/paperBundle.ts` writes Apple's format.

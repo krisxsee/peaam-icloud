@@ -1,10 +1,11 @@
 import { Database } from "bun:sqlite";
-import { descendants, folderPath, isFile, type AccountIndex, type NoteMeta } from "./index";
+import { descendants, folderPath, isFile, type AccountIndex, type Embed, type NoteMeta } from "./index";
 import { EditRefused } from "./edit";
 import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "../apple/codec/noteAttachments";
 import { kindOf } from "../apple/codec/uti";
 import { HASHTAG_RE } from "../apple/codec/parseNoteMarkdown";
 import { standardTag } from "./records";
+import { unpackText } from "./text";
 
 export const dateOf = (ms: number): string => (ms ? new Date(ms).toISOString().slice(0, 10) : "");
 /** A note's date with its time, which tells the newer of two notes from one day. */
@@ -63,10 +64,14 @@ function editsApart(a: string, b: string, most: number): number {
 const bare = (text: string) => text.toLowerCase().normalize("NFD").replace(/(\p{sc=Latin})\p{M}+/gu, "$1").normalize("NFC");
 
 type Hit = { note: NoteMeta; /** How the note starts, or the passage that best matches the query. */ excerpt: string; /** Files the query matches, by kind, name and the words found. */ files: string[] };
-type Row = { row: number; title: string; body: string; files: string; place: string };
+type Row = Pick<NoteMeta, "title" | "snippet" | "text" | "embeds"> & { row: number; place: string };
 // Each file on a line of its own, its name apart from the text Apple read in it.
-const fileLines = (n: NoteMeta) => (n.embeds ?? []).filter(isFile).map((e) => e.text.replace("\n", "\t").replace(/\n/g, " ")).join("\n");
-const tagsIn = ({ title, body }: Pick<Row, "title" | "body">) => (`${title}\n${body}`.match(HASHTAG_RE) ?? []).map((t) => t.slice(1)).join(" ");
+const fileLines = (embeds: Embed[]) => embeds.filter(isFile).map((e) => e.text.replace("\n", "\t").replace(/\n/g, " ")).join("\n");
+// A note's text as the table takes it.
+function columns(n: Pick<Row, "title" | "snippet" | "text" | "embeds">) {
+  const { body: text, embeds } = unpackText(n), body = text || n.snippet;
+  return { title: n.title, body, files: fileLines(embeds), tags: (`${n.title}\n${body}`.match(HASHTAG_RE) ?? []).map((t) => t.slice(1)).join(" ") };
+}
 // Marks around the words found.
 const FOUND = "\u0001", END = "\u0002";
 const unmarked = (text: string) => text.replace(/[\u0001\u0002]/g, "");
@@ -127,18 +132,19 @@ const SLICE_MS = 20;
 async function update(now: Table, index: AccountIndex) {
   const { db, rows } = now, add = db.query("INSERT INTO notes (title, body, files, tags, place) VALUES (?, ?, ?, ?, ?)"), remove = db.query("INSERT INTO notes (notes, rowid, title, body, files, tags, place) VALUES ('delete', ?, ?, ?, ?, ?, ?)");
   // The table finds a note's words by its text as it was added.
-  const drop = (was: Row) => remove.run(was.row, was.title, was.body, was.files, tagsIn(was), was.place);
+  const drop = (was: Row) => { const { title, body, files, tags } = columns(was); remove.run(was.row, title, body, files, tags, was.place); };
   const left = [...index.notes.values()].reverse();
   const slice = db.transaction(() => {
     for (const until = performance.now() + SLICE_MS; left.length && performance.now() < until; ) {
       const n = left.pop()!;
-      const was = rows.get(n.id), title = n.title, body = n.body || n.snippet, files = fileLines(n);
-      if (!title && !body && !files) { if (was) { drop(was); rows.delete(n.id); } continue; }
+      const was = rows.get(n.id);
+      if (!n.title && !n.snippet && !n.text.size) { if (was) { drop(was); rows.delete(n.id); } continue; }
       const place = `${folderPath(index, n.folderId)} ${dateOf(n.modified)}`;
-      if (was && was.title === title && was.body === body && was.files === files && was.place === place) continue;
+      if (was && was.title === n.title && was.snippet === n.snippet && was.text === n.text && was.place === place) continue;
       if (was) drop(was);
       now.words = undefined;
-      rows.set(n.id, { row: Number(add.run(title, body, files, tagsIn({ title, body }), place).lastInsertRowid), title, body, files, place });
+      const { title, body, files, tags } = columns(n);
+      rows.set(n.id, { row: Number(add.run(title, body, files, tags, place).lastInsertRowid), title, snippet: n.snippet, text: n.text, embeds: n.embeds, place });
     }
   });
   for (slice(); left.length; slice()) await Bun.sleep(0);
@@ -148,7 +154,10 @@ async function update(now: Table, index: AccountIndex) {
 function wordsIn(table: Table): string[] {
   if (table.words === undefined) {
     const words = new Set<string>();
-    for (const r of table.rows.values()) for (const word of bare(`${r.title}\n${r.body}\n${r.files}\n${r.place}`).match(WORD) ?? []) words.add(word);
+    for (const r of table.rows.values()) {
+      const { title, body, files } = columns(r);
+      for (const word of bare(`${title}\n${body}\n${files}\n${r.place}`).match(WORD) ?? []) words.add(word);
+    }
     table.words = [...words].join(" ");
   }
   return table.words.split(" ");
@@ -197,7 +206,7 @@ function matches(notes: NoteMeta[], table: Table, terms: string[], start: number
 function excerpts(notes: NoteMeta[], table: Table, match: string): Hit[] {
   using db = new Database(":memory:");
   db.run(`CREATE VIRTUAL TABLE page USING fts5(body, files, ${TOKENS})`);
-  const add = db.query("INSERT INTO page (rowid, body, files) VALUES (?, ?, ?)"), rows = notes.map((n) => table.rows.get(n.id)!);
+  const add = db.query("INSERT INTO page (rowid, body, files) VALUES (?, ?, ?)"), rows = notes.map((n) => columns(table.rows.get(n.id)!));
   db.transaction(() => rows.forEach((r, i) => add.run(i, r.body, r.files)))();
   const marked = new Map((db.query("SELECT rowid, highlight(page, 0, ?1, ?2) AS body, highlight(page, 1, ?1, ?2) AS files FROM page WHERE page MATCH ?3").all(FOUND, END, match) as { rowid: number; body: string; files: string }[]).map((m) => [m.rowid, m]));
   // One found by its title, tag or folder alone has no words marked.
@@ -209,7 +218,7 @@ export function sharedTags(index: AccountIndex, allowed: Set<string>): string[] 
   const count = new Map<string, { tag: string; uses: number }>();
   for (const n of index.notes.values()) {
     if (!allowed.has(n.folderId)) continue;
-    for (const t of new Set(`${n.title}\n${n.body}`.match(HASHTAG_RE) ?? [])) {
+    for (const t of new Set(`${n.title}\n${unpackText(n).body}`.match(HASHTAG_RE) ?? [])) {
       const key = standardTag(t.slice(1));
       if (!index.tags.has(key)) continue;
       const seen = count.get(key) ?? { tag: t, uses: 0 };
@@ -223,10 +232,10 @@ export function sharedTags(index: AccountIndex, allowed: Set<string>): string[] 
 // One note in two lines: title, folder, date, tags and files, then how it starts.
 export function skimNote(n: NoteMeta, index: AccountIndex): string {
   // A note of files alone opens with the words in them.
-  const body = n.body.trim() || (n.embeds ?? []).filter(isFile).map((e) => e.text.split("\n").slice(1).join(" ")).join(" ").trim() || n.snippet;
+  const { body: text, embeds } = unpackText(n), body = text.trim() || embeds.filter(isFile).map((e) => e.text.split("\n").slice(1).join(" ")).join(" ").trim() || n.snippet;
   const tags = [...new Set(body.match(HASHTAG_RE) ?? [])].slice(0, 6);
   const kinds = new Map<string, number>();
-  for (const e of (n.embeds ?? []).filter(isFile)) { const k = kindOf(e.uti); kinds.set(k, (kinds.get(k) ?? 0) + 1); }
+  for (const e of embeds.filter(isFile)) { const k = kindOf(e.uti); kinds.set(k, (kinds.get(k) ?? 0) + 1); }
   const files = [...kinds].map(([k, c]) => `${c} ${k === "link" ? "card" : k}${c > 1 ? "s" : ""}`);
   const title = n.title.trim();
   const opening = body.split("\n").map((l) => l.trim()).filter((l) => l && l !== title && l !== FFFC).slice(0, 2).join(" · ").replaceAll(FFFC, "").replace(/\s+/g, " ");
@@ -240,7 +249,8 @@ const WORDS = /#?[\p{L}\p{N}][\p{L}\p{M}\p{N}_\-]{2,}/gu;
 const telling = (w: string) => w.startsWith("#") || (w.length >= 4 && !/^\d+$/.test(w));
 function wordsOf(n: NoteMeta): Map<string, number> {
   const words = new Map<string, number>();
-  for (const w of `${n.title}\n${n.body || n.snippet}\n${fileLines(n)}`.toLowerCase().match(WORDS) ?? []) if (telling(w)) words.set(w, (words.get(w) ?? 0) + 1);
+  const { title, body, files } = columns(n);
+  for (const w of `${title}\n${body}\n${files}`.toLowerCase().match(WORDS) ?? []) if (telling(w)) words.set(w, (words.get(w) ?? 0) + 1);
   return words;
 }
 

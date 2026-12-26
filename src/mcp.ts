@@ -389,7 +389,7 @@ function buildServer(account: string | null, fits = true): McpServer {
           }
           const target = ref.kind === "note" ? index.notes.get(ref.id) : undefined;
           if (!target || !allowed.has(target.folderId)) return fail(`No shared note "${related}". Search for it first.`);
-          const found = relatedNotes(target, candidates.filter((n) => n.body || n.snippet));
+          const found = relatedNotes(target, candidates.filter((n) => n.text.size || n.snippet));
           const lines = found.map(({ note: n, shared }) => `- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${timeOf(n.modified)} · shares: ${shared.join(", ")}`);
           const partial = textPending(index, scope) ? "Some notes are still being fetched; search again in a moment for the rest.\n" : "";
           return { content: [{ type: "text", text: found.length ? `${partial}${found.length} note(s) related to "${target.title}":\n${lines.join("\n")}` : `${partial}No shared note shares telling words with "${target.title}".` }] };
