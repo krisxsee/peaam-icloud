@@ -20,7 +20,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - When the user is signed in already, the AI asks only for Allow.
 - Settings adds Peaam to Grok Build, VS Code and LM Studio in one click.
 - Consent names the site that gets access.
-- When that site is outside this computer and isn't a known AI app, consent warns.
+- When that site is outside this computer and isn't a known AI app, its address is the title, and Allow works only after the user ticks that they started this themselves.
 - When Apple needs something, such as new terms or an approval, the user learns what, and folder choices stay.
 - When iCloud web access is off, only that user sees how to turn it on, and Try again continues.
 - A failed sign-in shows one reason: Apple is busy or refused, wrong password, account locked at Apple, or device limit.
@@ -39,6 +39,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - By words, tag, folder, date, file type, or nothing at all.
 - Covers titles, text, tables, tags, file names and text in images, with typos.
 - Finds notes related to a note by shared words and tags.
+- Past 50 MB of text in one account, the oldest notes are found by title and first line only. They still open whole.
 - Skims a whole folder in one call.
 - A search or folder list shows what just changed on the user's devices. When Apple takes over 10 seconds to send it, the reply says so.
 ## Write
@@ -51,7 +52,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - When two chats edit one note, the same rules hold, but a rewrite of the whole note wins over the other chat's change.
 - AI can't open locked notes.
 ## Undo
-- For 7 days, the user can bring back an earlier version of a note exactly as it was, files included.
+- For 7 days, the user can bring back an earlier version of a note exactly as it was, files included. Past 50 MB in one account, the oldest go sooner.
 - A version is kept after every AI edit, and before one when the user changed the note since. After a day, the last of each hour stays, and the oldest.
 - "Undo that" brings back the version before the AI's last edit. The version left is kept, so redo brings it back, the user's typing included.
 - When the request fits several versions, the AI asks which one, by time and change.

@@ -3,6 +3,9 @@ import { fromBinary } from "@bufbuild/protobuf";
 import { StringSchema } from "./gen/topotext_pb.js";
 import { parseVersionedDocument } from "./versionedDocument.js";
 
+// The most bytes a note may unpack to: a small file can hold a thousand times its size.
+const UNPACKED = { maxOutputLength: 10 * 1024 * 1024 };
+
 /** A note's full `topotext.String`: visible text plus attribute runs. */
 export function decodeNoteString(compressedProtobuf: Buffer) {
   const raw = decompressNoteDocument(compressedProtobuf);
@@ -14,9 +17,9 @@ export function decodeNoteString(compressedProtobuf: Buffer) {
 export function decompressNoteDocument(buf: Buffer): Buffer {
   const isGzip = buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
   if (isGzip) {
-    return gunzipSync(buf);
+    return gunzipSync(buf, UNPACKED);
   }
-  return inflateSync(buf);
+  return inflateSync(buf, UNPACKED);
 }
 
 // Devices write gzip, so we do too.

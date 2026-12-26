@@ -332,6 +332,8 @@ const field = (bytes: Uint8Array | undefined, n: number): Uint8Array | undefined
 // A stroke record's stroke message, and a text box record's text message.
 const strokeOf = (body: Uint8Array | undefined) => field(field(field(field(body, 1), 10), 1), 2);
 
+// The most bytes a drawing may unpack to.
+const UNPACKED = { maxOutputLength: 50 * 1024 * 1024 };
 /** The database a drawing's zip holds, stored as ours or deflated as a device's, with any changes still in its write log applied. */
 function readPaperDatabase(zip: Uint8Array): Uint8Array | undefined {
   const v = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
@@ -339,10 +341,11 @@ function readPaperDatabase(zip: Uint8Array): Uint8Array | undefined {
   while (end > 0 && v.getUint32(end, true) !== 0x06054b50) end--;
   const files = new Map<string, Uint8Array>();
   for (let at = v.getUint32(end + 16, true), left = v.getUint16(end + 10, true); left--; at += 46 + v.getUint16(at + 28, true) + v.getUint16(at + 30, true) + v.getUint16(at + 32, true)) {
-    const name = new TextDecoder().decode(zip.subarray(at + 46, at + 46 + v.getUint16(at + 28, true)));
+    const name = new TextDecoder().decode(zip.subarray(at + 46, at + 46 + v.getUint16(at + 28, true))).split("/").pop()!;
+    if (!name.startsWith("data.sqlite3")) continue;
     const local = v.getUint32(at + 42, true), from = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
     const raw = zip.subarray(from, from + v.getUint32(at + 20, true));
-    files.set(name.split("/").pop()!, v.getUint16(at + 10, true) ? new Uint8Array(inflateRawSync(raw)) : raw.slice());
+    files.set(name, v.getUint16(at + 10, true) ? new Uint8Array(inflateRawSync(raw, UNPACKED)) : raw.slice());
   }
   const database = files.get("data.sqlite3"), log = files.get("data.sqlite3-wal");
   if (!database) return;
@@ -541,6 +544,14 @@ function ensureList(body: Uint8Array, key: string): Uint8Array {
 type Ref = { Id: Uint8Array; Version: Uint8Array | null; RetainCount: number; ChildRetainCounts: Uint8Array | null; Data: Uint8Array };
 const childIds = (r: Ref) => fields(r.ChildRetainCounts ?? undefined, 2).map((c) => field(c, 2)!);
 const bodyOf = (r: Ref) => (r.Data[0] === CRDT_HEADER[0] ? r.Data.subarray(CRDT_HEADER.length) : r.Data);
+// Opens a drawing's database. Devices write plain tables; a view, trigger or computed column would run its author's own query.
+function openPaper(bytes: Uint8Array): Database {
+  const db = Database.deserialize(bytes);
+  const made = db.query<{ sql: string | null }, []>("SELECT sql FROM sqlite_master").all();
+  if (made.every(({ sql }) => sql === null || (/^CREATE (TABLE|(UNIQUE )?INDEX)\s/i.test(sql) && !/\bAS\b/i.test(sql)))) return db;
+  db.close();
+  throw new Error("drawing file holds more than plain tables");
+}
 // A database's records by id, in file order.
 function references(db: Database) {
   const rows = new Map<string, Ref>();
@@ -576,7 +587,7 @@ export function readPaper(asset: Uint8Array): PaperRead | undefined {
   try {
     const bytes = readPaperDatabase(asset);
     if (!bytes) { console.warn("[paper] unreadable drawing: no database in the file"); return; }
-    const db = Database.deserialize(bytes);
+    const db = openPaper(bytes);
     const { rows: refs, drawing, canvas } = references(db);
     db.close();
     if (!drawing) { console.warn("[paper] unreadable drawing: no drawing record"); return; }
@@ -687,7 +698,7 @@ export type PaperEdit = { items: (string | StrokeInput)[]; texts: (string | Text
 export function editPaper(asset: Uint8Array, edit: PaperEdit, replica: Uint8Array, id: string): { bytes: Uint8Array; items: string[]; texts: string[] } {
   const database = readPaperDatabase(asset);
   if (!database) throw new Error("drawing file holds no database");
-  const db = Database.deserialize(database);
+  const db = openPaper(database);
   try {
     const { rows, drawing, canvas } = references(db);
     const root = rows.get("ff");

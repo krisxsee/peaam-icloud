@@ -3,7 +3,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 ## Authorization
 - OAuth with discovery, PKCE, dynamic registration and client ID metadata documents.
 - Redirects use https, or http on this computer, on any port.
-- Known AI apps are Claude, ChatGPT, Gemini, Perplexity, Mistral, Grok and Grok Build. Consent warns about any other site outside this computer.
+- Known AI apps are Claude, ChatGPT, Gemini, Perplexity, Mistral, Grok and Grok Build. Each counts only at its exact address. Any other site outside this computer needs a tick from the user first.
 - Access is always to the shared folders, whatever extra scopes a client asks for.
 - Access tokens last 1 hour. Refresh tokens last 30 days and rotate. Both are stored hashed.
 - A used refresh token works one more minute, for a lost reply. Replayed later, it revokes its chain.
@@ -27,6 +27,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 ## Tools
 ### search
 `{query?, folder?, after?, before?, type?, related?, cursor?}`
+- `query` takes up to 1,000 characters.
 - 25 notes per page, 100 when no words are given, best first, each with an excerpt and up to 3 files that match, by kind, name and the words found in them.
 - `type`: image, drawing, scan, pdf, audio, video, link, file.
 - `related` lists notes that share words and tags with one note.

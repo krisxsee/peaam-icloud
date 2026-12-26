@@ -329,7 +329,7 @@ function buildServer(account: string | null): McpServer {
       title: "Search notes",
       description: `Find notes by words in the title, text, tables, tags, file names, text in images, folder or date, ${PAGE} per page, ${SKIM_PAGE} without words. Nothing at all lists the folders, tags in use and newest notes.`,
       inputSchema: {
-        query: z.string().optional().describe("Word starts and close spellings match too."),
+        query: z.string().max(1000).optional().describe("Word starts and close spellings match too."),
         related: z.string().optional().describe("A note reference or title: lists notes sharing its telling words and tags."),
         folder: z.string().optional().describe("Folder reference, path or name. Subfolders included."),
         after: z.string().optional().describe("YYYY-MM-DD. Notes modified on or after this day."),

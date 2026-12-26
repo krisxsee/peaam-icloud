@@ -396,6 +396,7 @@ export const noteIndex = {
   },
 };
 
+const MOST_KEPT = 50 * 1024 * 1024;
 // Encrypted values kept per account beside its index. For a week: each note's versions. For a day: markdown handed out, web sources, pending
 // creates. Until the account is deleted: its tag list, replica maps, last call.
 export const kept = {
@@ -411,6 +412,8 @@ export const kept = {
   },
   put(accountId: string, key: string, value: unknown, ttlMs?: number) {
     db.run("INSERT OR REPLACE INTO kept (account_id, key, value, expires_at) VALUES (?, ?, ?, ?)", [accountId, key, sealFor(accountId, JSON.stringify(value)), ttlMs === undefined ? null : now() + ttlMs]);
+    // What is kept for single notes has a ":" in its key. Past the most, the oldest written goes, so no account fills the disk.
+    db.run(`DELETE FROM kept WHERE rowid IN (SELECT id FROM (SELECT rowid AS id, sum(length(value)) OVER (ORDER BY rowid DESC) AS size FROM kept WHERE account_id = ? AND key LIKE '%:%') WHERE size > ?)`, [accountId, MOST_KEPT]);
   },
   delete(accountId: string, key: string) {
     db.run("DELETE FROM kept WHERE account_id = ? AND key = ?", [accountId, key]);

@@ -3,12 +3,11 @@ import { Resolver } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
 import { BlockList, isIP } from "node:net";
-import sharp from "sharp";
 import { BASE_URL } from "../config";
 import { version } from "../../package.json";
 import { extOfMime, isImage, utiOfName } from "../apple/codec/uti";
 import { EditRefused } from "./edit";
-import { holding } from "./files";
+import { holding, pictureSize } from "./files";
 
 const FILE_LIMIT = 25 * 1024 * 1024;
 const PAGE_LIMIT = 2 * 1024 * 1024;
@@ -248,10 +247,4 @@ async function take<T>(file: Answer & { url: URL }, name: string | undefined, sa
   // A tracking pixel or blank placeholder, as shops serve for a missing cover, counts as no picture.
   if (size && size.width < 16 && size.height < 16) throw new EditRefused("The image there is a blank placeholder.");
   return { kind: "file", name: full, uti, ...(size ? { pixels: `${size.width}x${size.height}` } : {}), saved: await save({ name: full, uti, bytes, ...size }) };
-}
-
-// A picture's size as shown, turned the way its camera noted.
-async function pictureSize(bytes: Uint8Array): Promise<{ width: number; height: number } | undefined> {
-  const { width, height, orientation = 1 } = await sharp(bytes).metadata().catch(() => ({ width: 0, height: 0, orientation: 1 }));
-  return !width || !height ? undefined : orientation >= 5 ? { width: height, height: width } : { width, height };
 }

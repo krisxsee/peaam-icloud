@@ -1,8 +1,12 @@
 import { ICLOUD } from "../apple/session";
 import { extOf, isReadable } from "../apple/codec/uti";
+import { alert } from "../alert";
+import type { DrawJob, DrawReply } from "./drawing";
+import { EditRefused } from "./edit";
+import { sizeOf } from "./preview";
 import { gate, inWorker, Late } from "./worker";
 
-// Opens files for the model. Nothing here touches accounts or the database, so src/files.ts runs it on servers of its own.
+// Opens files that anyone may have made. Nothing here touches accounts or the database, so src/files.ts runs it on servers of its own.
 
 export type Block = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 /** A file to open: `at` says which of its note's files it is, `own` whether the link holds the file itself or Apple's picture of it.
@@ -32,6 +36,34 @@ export async function download(url: string, signal = AbortSignal.timeout(30_000)
 
 const named = (job: FileJob, name = job.name) => `${job.at}: ${name} (attachment:${job.id})`;
 export const notLoaded = (job: FileJob) => [text(`${named(job)}: This file did not load. Read the note with this id alone in attachments to load it.`)];
+
+/** Where files open when not here: the address of a server running src/files.ts. */
+export const FILES_URL = process.env.FILES_URL;
+/** Asks a file server. One that fails tells the host, and the AI to ask again. */
+export async function away(path: string, body: string | Uint8Array<ArrayBuffer>, signal: AbortSignal): Promise<Response> {
+  try {
+    const res = await fetch(FILES_URL + path, { method: "POST", body, signal });
+    if (res.status === LATE) throw new Late("Ended on the file server.");
+    if (!res.ok) throw new Error(`Answered ${res.status}`);
+    return res;
+  } catch (e) {
+    console.error("[files]", path, e instanceof Error ? e.message : e);
+    if (e instanceof Late) throw e;
+    alert("file servers", e);
+    throw new EditRefused("That file did not open. Send the same call again.");
+  }
+}
+/** What a file server answers when a job took too long. */
+export const LATE = 408;
+
+const inDrawer = inWorker<DrawJob, DrawReply>("./draw.ts", 10_000);
+/** Bytes travel in JSON as base64. */
+export const pack = (value: unknown) => JSON.stringify(value, function (this: any, key, v) { return this[key] instanceof Uint8Array ? { base64: this[key].toBase64() } : v; });
+export const unpack = (json: string) => JSON.parse(json, (_, v) => (typeof v?.base64 === "string" ? Uint8Array.fromBase64(v.base64) : v));
+/** Reads or writes a drawing. One already in the note opens on a file server; a new one is all ours. */
+export const draw = async (job: DrawJob): Promise<DrawReply> => (FILES_URL && job.bytes ? unpack(await (await away("/draw", pack(job), AbortSignal.timeout(20_000))).text()) : inDrawer(job));
+/** A picture's size as shown; none when it is damaged. */
+export const pictureSize = async (bytes: Uint8Array): ReturnType<typeof sizeOf> => (FILES_URL ? await (await away("/size", bytes as Uint8Array<ArrayBuffer>, AbortSignal.timeout(20_000))).json() as Awaited<ReturnType<typeof sizeOf>> : sizeOf(bytes));
 
 /** The answer header in which a file server names a file that failed or took too long. */
 export const FAULT = "x-fault";

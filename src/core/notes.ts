@@ -25,8 +25,8 @@ import { DEFAULT_FOLDER, QUICK_NOTES, STILL_READING, UNPLACED, descendants, fixe
 import { allowedFolders, defaultFolder } from "./scope";
 import { findFolder } from "./search";
 import type { DrawJob, DrawReply, KeptDrawing } from "./drawing";
-import { gate, inWorker, Late } from "./worker";
-import { type Block, download, FAULT, type FileJob, notLoaded, openFile } from "./files";
+import { gate, Late } from "./worker";
+import { away, type Block, download, draw, FAULT, type FileJob, FILES_URL, notLoaded, openFile } from "./files";
 import { alert } from "../alert";
 import { drawingPng } from "./preview";
 import { cardMetadataSize, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, linkTargetId, newId, resultRecord, resultText, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
@@ -121,8 +121,7 @@ async function readDrawing(client: AppleClient, id: string, att: CloudKitRecord 
   return [id, "svg" in reply ? reply.svg : null];
 }
 // One drawing at a time for each account, so a heavy one holds up only its owner.
-const inDrawer = inWorker<DrawJob, DrawReply>("./draw.ts", 10_000);
-const drawn = (accountId: string, job: DrawJob) => withLock(`${accountId}:draw`, () => inDrawer(job));
+const drawn = (accountId: string, job: DrawJob) => withLock(`${accountId}:draw`, () => draw(job));
 // An address whose path ends like a file other than a web page is fetched even when the note already links it. A site's
 // own name doesn't count: obsidian.md serves a page.
 const fileNamed = (url: string) => { const uti = utiOfName(url.replace(/^https?:\/\/[^/?#]*|[?#].*/g, "")); return !!uti && mimeOf(uti) !== "text/html"; };
@@ -485,18 +484,13 @@ async function attachmentSource(client: AppleClient, visible: Promise<unknown>, 
 }
 
 const openFault = (why: string) => alert("open file", new Error(why));
-// Where files open when not here: the address of a server running src/files.ts.
-const FILES_URL = process.env.FILES_URL;
 const openAway = async (job: FileJob, signal: AbortSignal): Promise<Block[]> => {
   try {
-    const res = await fetch(FILES_URL!, { method: "POST", body: JSON.stringify(job), signal });
-    if (!res.ok) throw new Error(`Answered ${res.status}`);
+    const res = await away("/", JSON.stringify(job), signal);
     const fault = res.headers.get(FAULT);
     if (fault) openFault(decodeURIComponent(fault));
     return await res.json() as Block[];
-  } catch (e) {
-    console.error("[files]", e instanceof Error ? e.message : e);
-    alert("file servers", e);
+  } catch {
     return notLoaded(job);
   }
 };

@@ -149,6 +149,7 @@ main:has([value=claude]:checked) [data-ai=claude], main:has([value=chatgpt]:chec
 .item, .ghost { display: flex; align-items: center; gap: var(--space-12); min-height: 44px; }
 .item label { flex: 1; display: flex; align-items: center; gap: var(--space-12); padding: var(--space-8) 0; font: var(--text-body); cursor: pointer; }
 .item label:has(:checked, :indeterminate) { color: var(--color-blue-900); }
+.trust { position: relative; display: flex; align-items: center; gap: var(--space-12); font: var(--text-body); color: var(--color-blue-900); cursor: pointer; } .trust svg { flex: none; }
 .check, .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
 .check:focus-visible + .fico { outline: 2px solid var(--color-blue-500); outline-offset: 2px; border-radius: 6px; }
 .fico .f { fill: var(--color-blue-700); stroke: var(--color-blue-700); } .fico .lid { fill: none; stroke: var(--color-blue-700); }
@@ -349,6 +350,8 @@ const FOLDER_CHECK = `<svg class="fico" width="28" height="28" viewBox="0 0 24 2
 // Recently Deleted's checkbox is a bin.
 const TRASH_CHECK = `<svg class="fico" width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path class="lid" d="M4 7h16M9.5 7V5.5A1.5 1.5 0 0 1 11 4h2a1.5 1.5 0 0 1 1.5 1.5V7" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path class="f" d="M6 7h12l-.9 12.6A1.5 1.5 0 0 1 15.6 21H8.4a1.5 1.5 0 0 1-1.5-1.4z" stroke-width="1.5" stroke-linejoin="round"/><path class="tick" d="M9.2 14l2 2 3.8-4" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path class="dash" d="M9.2 14h5.6" fill="none" stroke-width="2" stroke-linecap="round"/></svg>`;
 
+const BOX_CHECK = `<svg class="fico" width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><rect class="f" x="4" y="4" width="16" height="16" rx="4" stroke-width="1.5"/><path class="tick" d="M8.3 12.3l2.6 2.6 4.8-5.3" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
 // The stored grants back to a tick set; first visit ticks Notes, revoked access starts empty.
 const checkedFrom = (p: PickerInput): Set<string> => (p.grants.length || p.revoked ? allowedFromGrants(p.grants, p.index) : new Set([DEFAULT_FOLDER]));
 
@@ -363,21 +366,26 @@ export const foldersPage = (p: PickerInput) => page("Pick folders", [{
   content: `<form class="stack" method="post" action="/folders">${pickerHtml(p)}<button type="submit" class="button primary" id="share" data-verb="Share" data-revoke disabled>Share</button></form>`,
 }], { data: { mark: treeMark(p.index) } });
 
-// Where the main AI apps receive access; anywhere else but this computer gets a warning. Google's address is shared with other developers, so only Gemini's path counts.
+// The exact address where each main AI app receives access; * is an id. Anywhere else but this computer gets a warning.
 const KNOWN_APPS = [
-  "https://claude.ai/", "https://claude.com/", "https://chatgpt.com/", "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-",
-  "https://www.perplexity.ai/", "https://enterprise.perplexity.ai/", "https://callback.mistral.ai/", "https://grok.com/", "https://www.cursor.com/",
+  "https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback",
+  "https://chatgpt.com/connector/oauth/*", "https://chatgpt.com/connector_platform_oauth_redirect",
+  "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-*",
+  "https://www.perplexity.ai/rest/connections/oauth_callback", "https://enterprise.perplexity.ai/rest/connections/oauth_callback",
+  "https://callback.mistral.ai/v1/integrations_auth/oauth2_callback", "https://grok.com/connectors-oauth-exchange-code/", "https://www.cursor.com/agents/mcp/oauth/callback",
 ];
-const isKnown = (to: URL) => LOCAL.includes(to.hostname) || KNOWN_APPS.some((app) => to.href.startsWith(app));
+const isKnown = (to: URL) => LOCAL.includes(to.hostname) || KNOWN_APPS.includes(to.href.replace(/(?<=\/connector\/oauth\/|\/user_bound_custom-mcp-)[\w-]+$/, "*"));
 
 export function consentPage(p: PickerInput & { client: OAuthClient; redirect: URL; query: Record<string, string> }): string {
   const hidden = Object.entries(p.query).map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("");
+  const known = isKnown(p.redirect);
   return page("Allow access", [{
-    title: `Allow ${esc(p.client.client_name)}?`, note: CHOOSE, foot: appFoot(`Access goes to ${esc(p.redirect.hostname)}`),
+    // An app picks its own name, so an unknown one goes by its address.
+    title: `Allow ${esc(known ? p.client.client_name : p.redirect.hostname)}?`, note: CHOOSE, foot: appFoot(`Access goes to ${esc(p.redirect.hostname)}`),
     content: `<form class="stack" method="post" action="/oauth/authorize">
-${isKnown(p.redirect) ? "" : notice("attention", "Allow only if you started this yourself, in an app you trust.")}
+${known ? "" : `<label class="trust"><input type="checkbox" class="check" required>${BOX_CHECK}<span>I started this myself, in an app I trust.</span></label>`}
 ${pickerHtml(p)}
-<div class="pair"><button type="submit" name="decision" value="deny" class="button">Deny</button><button type="submit" name="decision" value="allow" class="button primary" id="share" data-verb="Allow" disabled>Allow</button></div>
+<div class="pair"><button type="submit" name="decision" value="deny" class="button" formnovalidate>Deny</button><button type="submit" name="decision" value="allow" class="button primary" id="share" data-verb="Allow" disabled>Allow</button></div>
 ${hidden}</form>`,
   }], { data: { mark: treeMark(p.index) } });
 }

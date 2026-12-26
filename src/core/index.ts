@@ -77,7 +77,10 @@ const WALK_TYPES = ["Note", "Folder", "Hashtag", "Note_UserSpecific", "Folder_Us
 const EMBED_TYPES = ["Attachment", "InlineAttachment", "Attachment_UserSpecific"];
 // Text is looked up per note, only for notes in granted folders.
 const TEXT_KEYS = ["TitleEncrypted", "SnippetEncrypted", "TextDataEncrypted", "Folder", "ModificationDate", "CreationDate", "Deleted", "ReplicaIDToNotesVersionDataEncrypted", "ReplicaIDToUserIDEncrypted"];
+const TITLE_KEYS = TEXT_KEYS.filter((k) => k !== "TextDataEncrypted");
 const EMBED_TEXT_KEYS = ["MergeableDataEncrypted", "AltTextEncrypted", "SummaryEncrypted", "HandwritingSummaryEncrypted", "TitleEncrypted", "URLStringEncrypted"];
+// Notes whose text is fetched and held at once.
+const TEXT_BATCH = 200;
 const FRESH_MS = 1500;
 const BACKOFF_MS = 30_000;
 const IDLE_MS = 60 * 60 * 1000;
@@ -124,6 +127,26 @@ const searchable = (text: string, embeds: Embed[]) => ({
   body: [text.slice(text.indexOf("\n") + 1).replaceAll(OBJECT_REPLACEMENT_CHARACTER, " "), ...embeds.flatMap((e) => (isFile(e) ? [] : e.text))].filter(Boolean).join("\n"),
   embeds: embeds.map((e) => (isFile(e) ? e : { ...e, text: "" })),
 });
+// The most text one account keeps for search, so none fills the server's memory.
+const MOST_TEXT = 50 * 1024 * 1024;
+const weight = (n: NoteMeta) => [n.title, n.snippet, n.body, ...(n.embeds ?? []).map((e) => e.text)].reduce((sum, s) => sum + Buffer.byteLength(s), 0);
+// A copy: a piece cut from a text keeps all of it in memory.
+const own = (s: string) => Buffer.from(s.slice(0, 1000)).toString();
+// Past the most, the oldest notes keep only their title and first line. Returns when the newest of those last changed.
+function trim(accountId: string, index: AccountIndex): number {
+  const notes = [...index.notes.values()].map((n) => ({ n, size: weight(n) }));
+  let size = notes.reduce((sum, w) => sum + w.size, 0), cut = 0;
+  if (size <= MOST_TEXT) return cut;
+  for (const { n, size: was } of notes.sort((a, b) => a.n.modified - b.n.modified)) {
+    if (size <= MOST_TEXT) break;
+    cut = n.modified;
+    if (!n.body && !n.embeds?.some((e) => e.text) && was <= 8000) continue;
+    n.title = own(n.title); n.snippet = own(n.snippet); n.body = ""; n.embeds = n.embeds?.map((e) => ({ ...e, text: "" }));
+    size += weight(n) - was;
+    noteIndex.upsertNote(accountId, n);
+  }
+  return cut;
+}
 // A note's title as the user sees it: its whole first line without embeds. Apple stores it cut to 76 characters.
 export const titleOf = (text: string): string => text.split("\n", 1)[0]!.replaceAll(OBJECT_REPLACEMENT_CHARACTER, "").trim();
 
@@ -133,11 +156,15 @@ function unreadable(what: string, name: string, e: any) {
   alert("unreadable note", new Error(what));
 }
 
-// Embedded objects a note holds; their text lives in their own records.
-function embedIds(name: string, field: any): { id: string; uti: string }[] {
-  if (typeof field?.value !== "string") return [];
-  try { return (decodeNoteEmbedSlots(decodeNoteString(Buffer.from(field.value, "base64"))) ?? []).flatMap((s) => (s.kind === "attachment" ? [{ id: s.ref.attachmentIdentifier, uti: s.ref.typeUti }] : [])); }
-  catch (e: any) { unreadable("embeds", name, e); return []; }
+// A note's text and the objects embedded in it, whose text lives in their own records. What can't be read counts as empty.
+function readText(name: string, field: any): { text: string; embeds: { id: string; uti: string }[] } {
+  let text = "";
+  if (typeof field?.value !== "string") return { text, embeds: [] };
+  try {
+    const note = decodeNoteString(Buffer.from(field.value, "base64"));
+    text = note.string;
+    return { text, embeds: (decodeNoteEmbedSlots(note) ?? []).flatMap((s) => (s.kind === "attachment" ? [{ id: s.ref.attachmentIdentifier, uti: s.ref.typeUti }] : [])) };
+  } catch (e: any) { unreadable("text", name, e); return { text, embeds: [] }; }
 }
 
 // What search sees of an embed: table cells one row per line with tags and links, a hashtag, or a file's name or link's title, then text Apple read in it.
@@ -150,17 +177,6 @@ export function embedText(uti: string, record: CloudKitRecord | null | undefined
     catch (e: any) { unreadable("table", record.recordName, e); return ""; }
   }
   return [text(f.TitleEncrypted), text(f.AltTextEncrypted), text(f.URLStringEncrypted), text(f.SummaryEncrypted), text(f.HandwritingSummaryEncrypted)].filter(Boolean).join("\n");
-}
-
-// A note's text; an undecodable body reads as empty.
-function noteText(name: string, field: any): string {
-  if (typeof field?.value !== "string") return "";
-  try {
-    return decodeNoteString(Buffer.from(field.value, "base64")).string;
-  } catch (e: any) {
-    unreadable("body", name, e);
-    return "";
-  }
 }
 
 // One record from the change feed, into memory and the database together.
@@ -265,44 +281,20 @@ function hydrate(client: AppleClient, index: AccountIndex): Promise<void> {
   const run = calling.run(supportCode(client.accountId), async () => {
     const allowed = allowedFromGrants(grants.list(client.accountId), index);
     const purge: NoteMeta[] = [];
-    const want: string[] = [];
-    const tags = new Map<string, string | undefined>();
+    const want: NoteMeta[] = [];
     for (const n of index.notes.values()) {
       if (!allowed.has(n.folderId)) { if (n.textTag !== undefined || n.title || n.body || n.snippet) purge.push(n); }
-      else if (n.textTag === undefined || n.textTag !== n.tag) { want.push(n.id); tags.set(n.id, n.tag); }
+      else if (n.textTag === undefined || n.textTag !== n.tag) want.push(n);
     }
     for (const n of purge) { n.title = ""; n.snippet = ""; n.body = ""; n.textTag = undefined; n.embeds = undefined; }
     if (purge.length) db.transaction(() => { for (const n of purge) noteIndex.upsertNote(client.accountId, n); })();
-    if (!want.length) return;
-    // Each note comes with its embeds, so table cells, hashtags, image text and file names are searchable.
-    const records = await client.lookup(want, TEXT_KEYS);
-    const embedsOf = new Map(records.map((r) => [r.recordName, embedIds(r.recordName, (r.fields as any)?.TextDataEncrypted)]));
-    const embedRecords = new Map((await client.lookup([...embedsOf.values()].flat().map((e) => e.id), EMBED_TEXT_KEYS)).map((t) => [t.recordName, t]));
-    // Tags and links typed in table cells live in records of their own, one lookup more.
-    const cellIds = [...embedsOf.values()].flat().flatMap((e) => { const data = (embedRecords.get(e.id)?.fields as any)?.MergeableDataEncrypted?.value; try { return e.uti === TABLE_UTI && typeof data === "string" ? tableEmbedIds(Buffer.from(data, "base64")) : []; } catch { return []; } });
-    for (const t of cellIds.length ? await client.lookup(cellIds, EMBED_TEXT_KEYS) : []) embedRecords.set(t.recordName, t);
-    let maps: ReplicaMaps | undefined;
-    const still = allowedFromGrants(grants.list(client.accountId), index);
-    db.transaction(() => {
-      for (const r of records) {
-        const n = index.notes.get(r.recordName);
-        // A note unshared or changed since this pass began waits for the next one.
-        if (!n || !still.has(n.folderId) || n.tag !== tags.get(n.id)) { index.hydrateAgain = true; continue; }
-        const f: any = r.fields ?? {};
-        if (isGone(r)) { index.notes.delete(r.recordName); noteIndex.deleteNote(client.accountId, r.recordName); continue; }
-        if (typeof f.ReplicaIDToNotesVersionDataEncrypted?.value === "string" && typeof f.ReplicaIDToUserIDEncrypted?.value === "string") maps = { notesVersion: f.ReplicaIDToNotesVersionDataEncrypted.value, userId: f.ReplicaIDToUserIDEncrypted.value };
-        const embeds = (embedsOf.get(r.recordName) ?? []).map((e) => ({ ...e, text: embedText(e.uti, embedRecords.get(e.id), (id) => embedText("", embedRecords.get(id)) || undefined) }));
-        const body = noteText(r.recordName, f.TextDataEncrypted);
-        n.title = titleOf(body) || titleOf(text(f.TitleEncrypted));
-        n.snippet = text(f.SnippetEncrypted);
-        Object.assign(n, searchable(body, embeds));
-        n.modified = num(f.ModificationDate) || n.modified;
-        n.tag = r.recordChangeTag;
-        n.textTag = r.recordChangeTag;
-        noteIndex.upsertNote(client.accountId, n);
-      }
-    })();
-    if (maps) rememberMaps(client.accountId, maps);
+    // Newest first. Once the account is full, notes older than what it keeps come with their title alone.
+    want.sort((a, b) => b.modified - a.modified);
+    let cut = trim(client.accountId, index);
+    for (let i = 0; i < want.length; i += TEXT_BATCH) {
+      const batch = want.slice(i, i + TEXT_BATCH);
+      cut = Math.max(cut, await fetchTexts(client, index, new Map(batch.map((n) => [n.id, n.tag])), batch[0]!.modified > cut ? TEXT_KEYS : TITLE_KEYS));
+    }
   });
   index.hydrating = run;
   run.catch(() => {}).finally(() => {
@@ -312,6 +304,47 @@ function hydrate(client: AppleClient, index: AccountIndex): Promise<void> {
     if (cache.get(client.accountId) === index) hydrate(client, index).catch((e) => failed(client.accountId, "note texts", e));
   });
   return run;
+}
+
+// Fetches the notes in `tags`, each with the tag it is wanted at, and keeps their text within the account's most. Returns what `trim` does.
+async function fetchTexts(client: AppleClient, index: AccountIndex, tags: Map<string, string | undefined>, keys: string[]): Promise<number> {
+  // Each note comes with its embeds, so table cells, hashtags, image text and file names are searchable.
+  const found = new Map((await client.lookup([...tags.keys()], keys)).map((r) => [r.recordName, r]));
+  // Newest first, until these alone would fill the account: the rest are never unpacked.
+  const records = [...tags.keys()].flatMap((id) => found.get(id) ?? []), texts = new Map<string, ReturnType<typeof readText>>();
+  let room = MOST_TEXT;
+  for (const r of records) if (room > 0) { const t = readText(r.recordName, (r.fields as any)?.TextDataEncrypted); texts.set(r.recordName, t); room -= t.text.length; }
+  const embedIds = [...texts.values()].flatMap((t) => t.embeds);
+  const embedRecords = new Map((await client.lookup(embedIds.map((e) => e.id), EMBED_TEXT_KEYS)).map((t) => [t.recordName, t]));
+  // Tags and links typed in table cells live in records of their own, one lookup more.
+  const cellIds = embedIds.flatMap((e) => { const data = (embedRecords.get(e.id)?.fields as any)?.MergeableDataEncrypted?.value; try { return e.uti === TABLE_UTI && typeof data === "string" ? tableEmbedIds(Buffer.from(data, "base64")) : []; } catch { return []; } });
+  for (const t of cellIds.length ? await client.lookup(cellIds, EMBED_TEXT_KEYS) : []) embedRecords.set(t.recordName, t);
+  let maps: ReplicaMaps | undefined, cut = 0;
+  room = MOST_TEXT;
+  const still = allowedFromGrants(grants.list(client.accountId), index);
+  db.transaction(() => {
+    for (const r of records) {
+      const n = index.notes.get(r.recordName);
+      // A note unshared or changed since this pass began waits for the next one.
+      if (!n || !still.has(n.folderId) || n.tag !== tags.get(n.id)) { index.hydrateAgain = true; continue; }
+      const f: any = r.fields ?? {};
+      if (isGone(r)) { index.notes.delete(r.recordName); noteIndex.deleteNote(client.accountId, r.recordName); continue; }
+      if (typeof f.ReplicaIDToNotesVersionDataEncrypted?.value === "string" && typeof f.ReplicaIDToUserIDEncrypted?.value === "string") maps = { notesVersion: f.ReplicaIDToNotesVersionDataEncrypted.value, userId: f.ReplicaIDToUserIDEncrypted.value };
+      const { text: body, embeds: held } = texts.get(r.recordName) ?? { text: "", embeds: [] };
+      if (!texts.has(r.recordName)) cut = Math.max(cut, n.modified);
+      const embeds = held.map((e) => { const text = room > 0 ? embedText(e.uti, embedRecords.get(e.id), (id) => embedText("", embedRecords.get(id)) || undefined) : ""; room -= text.length; return { ...e, text }; });
+      n.title = titleOf(body) || titleOf(text(f.TitleEncrypted));
+      n.snippet = text(f.SnippetEncrypted);
+      Object.assign(n, searchable(body, embeds));
+      n.modified = num(f.ModificationDate) || n.modified;
+      n.tag = r.recordChangeTag;
+      n.textTag = r.recordChangeTag;
+      noteIndex.upsertNote(client.accountId, n);
+    }
+    cut = Math.max(cut, trim(client.accountId, index));
+  })();
+  if (maps) rememberMaps(client.accountId, maps);
+  return cut;
 }
 
 // Grants changed: newly granted folders fill in, revoked ones lose their text. Never waits.
@@ -334,6 +367,7 @@ export function rememberNote(accountId: string, index: AccountIndex, note: { id:
   const meta: NoteMeta = { id: note.id, title: note.title, snippet: body.split("\n").find((l) => l.trim())?.trim() ?? "", body, folderId: note.folderId, modified: note.modified, created: note.created, tag: note.tag, textTag: note.tag, embeds };
   index.notes.set(note.id, meta);
   noteIndex.upsertNote(accountId, meta);
+  trim(accountId, index);
 }
 
 // A moved note: its folder changes now, its text stays current at the new tag.

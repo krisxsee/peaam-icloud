@@ -26,9 +26,10 @@ const folders = () => [...document.querySelectorAll(".item")].map((e) => ({ box:
 // A refreshed page keeps the user's folds and ticks; a new folder takes its parent's.
 function keepChoices() {
   const was = new Map(folders().map(({ box, fold }) => [box.value, { on: box.checked, open: fold?.ariaExpanded, focused: box === document.activeElement }]));
-  const open = [...document.querySelectorAll("details")].map((d) => d.open);
+  const open = [...document.querySelectorAll("details")].map((d) => d.open), trusted = document.querySelector(".trust input")?.checked;
   return () => {
     document.querySelectorAll("details").forEach((d, i) => { d.open = open[i]; });
+    if (trusted) document.querySelector(".trust input").checked = true;
     for (const { box, fold, above } of folders()) {
       const old = was.get(box.value);
       if (fold && old?.open) fold.ariaExpanded = old.open;
@@ -241,7 +242,7 @@ function countShared() {
     me.indeterminate = me.checked ? on < kids.length : on > 0;
   }
   // Read from each box: a partly shared folder counts, and `:checked` leaves it out.
-  const n = [...document.querySelectorAll(".check")].filter((c) => c.checked).length;
+  const n = [...document.querySelectorAll(".node .check")].filter((c) => c.checked).length;
   const share = $("share");
   const revoke = !n && ticked && "revoke" in share.dataset;
   share.disabled = !n && !revoke;

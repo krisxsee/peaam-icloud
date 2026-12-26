@@ -22,6 +22,12 @@ export async function drawingPng(svg: string): Promise<Uint8Array> {
   return new Uint8Array(await sharp(Buffer.from(svg), { density: 144 }).png({ compressionLevel: 3 }).toBuffer());
 }
 
+/** A picture's size as shown, turned the way its camera noted; none when it is damaged. */
+export async function sizeOf(bytes: Uint8Array): Promise<{ width: number; height: number } | null> {
+  const { width, height, orientation = 1 } = await sharp(bytes).metadata().catch(() => ({ width: 0, height: 0, orientation: 1 }));
+  return !width || !height ? null : orientation >= 5 ? { width: height, height: width } : { width, height };
+}
+
 // Copies the model can see at full resolution, up to `side` wide; the original bytes when they already fit.
 export async function previewImages(bytes: Uint8Array, uti: string, side = MAX_SIDE): Promise<Preview[]> {
   try {

@@ -20,7 +20,7 @@ Everything a user wrote or signs in with is sealed with the account's key or has
 | Shared folders | Until changed |
 | Index: all folders, tags, shared text | Text drops on untick |
 | Drawing strokes and the shapes the AI drew, folder order, replica maps, last call | Account |
-| Versions of each note, kept as Undo in [requirements.md](../requirements.md) says | 7 days |
+| Versions of each note, kept as Undo in [requirements.md](../requirements.md) says | 7 days, and with all else kept for single notes at most 50 MB for each account, the oldest dropped first |
 | Last 10 copies of each note handed out, web file addresses | 1 day |
 | Create retry keys | 10 minutes |
 | OAuth tokens, browser sign-in | Until they expire |
@@ -34,9 +34,10 @@ An account and all of this lives until the user signs out all devices or 30 idle
 - Memory holds an open key until the account idles an hour. After a restart, work waits for the account's next request.
 ## Read
 The note decodes into markdown, and each line maps to its place in the note.
+- A note that unpacks to over 10 MB is not opened, nor a drawing over 50 MB.
 - A note read before comes from memory once the change feed says nothing in it changed, files included. Edits start the same way.
 - A first read asks for the note and its files together, by the ids the index keeps.
-- With `FILES_URL` set, files open on servers running `src/files.ts`, sent only Apple's short-lived link. Fly starts and stops them with demand, per `fly.files.toml`. Without it they open here. Either way in a worker, ended with the file after 20 seconds.
+- With `FILES_URL` set, files open on servers running `src/files.ts`, sent only Apple's short-lived link. A drawing being read or changed goes there with its bytes, and a picture from the web to be measured. Fly starts and stops them with demand, per `fly.files.toml`. Without it they open here. Either way in a worker, ended with the file after 20 seconds.
 ## Write
 One path for every change. Create edits an empty note. Moves and deletes fetch the notes and sync the folders first.
 1. Base: the note as last handed out for whole markdown, the note now for edits, else the newest copy that holds the old text.
@@ -48,10 +49,12 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 ## Search
 - The index follows Apple's change feed: folders for all, text for shared ones.
 - Each search syncs first, up to 0.9 s.
+- Text is fetched newest first, 200 notes at a time, up to 50 MB for each account. Older notes keep their title and first line, and get their text back when they change and there is room.
 - File names and text in files have their own column, so a reply names the file that matched. A file changed on a device is read again.
 - SQLite full-text search ranks by BM25, in memory only. A word found nowhere falls back to the closest words in the notes: one letter off from 4 letters, two from 8.
 ## Drawing
-- `core/drawing.ts` turns svg into strokes and text boxes, in a worker ended after 10 seconds, one at a time for each account, `core/preview.ts` renders the pictures, `apple/codec/paperBundle.ts` writes Apple's format.
+- `core/drawing.ts` turns svg into strokes and text boxes, in a worker ended after 10 seconds, one at a time for each account. A drawing file with anything but plain tables is refused.
+- `core/preview.ts` renders the pictures, `apple/codec/paperBundle.ts` writes Apple's format.
 - An edit changes only the records of changed elements and keeps the others byte for byte.
 - Models get up to 2576 px and 3.75 megapixels. Tall pictures come in overlapping slices, shrunk past 46,720 px.
 ## Always true

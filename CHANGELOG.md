@@ -5,6 +5,12 @@
 - AI sees the time a note last changed.
 - Settings sections are now Account & devices and Connect AI, above Shared folders.
 - Unslopped the copy.
+### Security
+- An unknown app shows its address, and gets access only after you tick that you started it yourself.
+- Drawings and pictures from the web open on servers that hold no accounts.
+- Searches take up to 1,000 characters and cover up to 50 MB of text, newest notes first. Older ones are found by title.
+- Earlier versions of notes take up to 50 MB for each account, and the oldest go first.
+- A note over 10 MB or a drawing over 50 MB stays closed.
 ## 0.9.5 - 2026-12-25
 ### Added
 - Math results update when you change a number.
