@@ -1,4 +1,4 @@
-FROM oven/bun:1.5.0
+FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8
 WORKDIR /app
 # Pangolin, the server's only font, writes the text in drawing pictures.
 ADD --chmod=644 https://raw.githubusercontent.com/google/fonts/ae709f65e8f86678a2517308b2ef2cf621595793/ofl/pangolin/Pangolin-Regular.ttf /usr/share/fonts/
