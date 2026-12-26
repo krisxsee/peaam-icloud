@@ -1,6 +1,7 @@
 // Starts the real server on data of its own, with made-up accounts and no Apple session: a call that needs Apple stops at "sign in again". Run: bun test
 import { dir, KEY } from "./data";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as mupdf from "mupdf";
@@ -224,3 +225,28 @@ test("damaged, locked and huge files get a clear answer, and the next file opens
     expect(await open("good.pdf")).toContain("Garden ticket");
   } finally { web.stop(true); await opener.stop(); }
 }, 30_000);
+
+test("a database from an older release opens: sign-ins, apps and folder choices stay", async () => {
+  const data = join(dir, "older");
+  mkdirSync(data);
+  const fill = Bun.spawnSync(["bun", "-e", `
+    const { accounts, oauth, grants, webSessions } = await import("./src/store");
+    const { id } = accounts.upsert({ apple_id: "older@example.test", dsid: "1", vault: "v", state: { jar: {}, clientId: "", ckUrl: "", trustToken: null, sessionToken: null } }).account;
+    accounts.markReconnect(id); grants.replace(id, [{ folder_id: "F", include_children: true }]);
+    oauth.saveToken({ token: "older", kind: "access", client_id: "c", account_id: id, scope: "notes", family: "f", ttlMs: 3_600_000 });
+    console.log(webSessions.create(id));`], { cwd: root, env: { ...process.env, DATA_DIR: data, DATA_KEY: KEY } }), cookie = fill.stdout.toString().trim();
+  expect(fill.stderr.toString()).toBe("");
+  // Back to the first release's tables: no reason on a call, no device on a sign-in, another layout of the notes.
+  const old = new Database(join(data, "app.db"));
+  old.exec("ALTER TABLE calls DROP COLUMN why; ALTER TABLE web_sessions DROP COLUMN device; DROP TABLE idx_notes; CREATE TABLE idx_notes (account_id TEXT, note_id TEXT, text BLOB); UPDATE meta SET value = '10' WHERE key = 'index_schema'");
+  old.close();
+  const now = await start("src/server.ts", data);
+  try {
+    expect((await visit(now, "/settings", cookie)).status).toBe(200);
+    expect((await rpc(now, "older", "tools/list")).status).toBe(200);
+    expect(await callTool(now, "older", "search", { query: "x" })).toContain("/settings");
+    const after = new Database(join(data, "app.db"), { readonly: true });
+    expect(after.query("SELECT folder_id, include_children FROM grants").all()).toEqual([{ folder_id: "F", include_children: 1 }]);
+    after.close();
+  } finally { await now.stop(); }
+});

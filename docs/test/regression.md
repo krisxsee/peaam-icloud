@@ -33,8 +33,12 @@ Everything a user or an AI can do, on every piece of the note:
 - A deleted note, and a deleted folder's notes, all come back.
 - No title or text reaches the log.
 ## Without Apple
-`bun test`, in about 5 seconds, with made-up accounts on data of its own. Each push runs it, and a failure stops the deploy.
+`bun test`, in about 8 seconds, with made-up accounts on data of its own. Each push runs it, and a failure stops the deploy.
 - Rules: merging, a request sent again, shared folders, every time limit, and what a fault report leaves out.
+- Notes: random ones with every text style, list and language, edited by two writers, taken back to a version, and totals that follow a number.
+- Tables, drawings, search with typos, and the browser's proof of the Apple password.
+- Pages clicked in a browser: picking folders, Allow and Deny, Copy, disconnecting a device, signing out all devices.
+- A database from an older release opens with sign-ins, apps and folder choices kept.
 - The running server: connecting, disconnecting, erasing, two accounts, a rush of large accounts, broken and locked files, and the names and inputs of the tools.
 - After a deploy, GitHub checks that the home page, settings and the AI address answer.
 ## Checked elsewhere

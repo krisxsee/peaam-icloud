@@ -19,7 +19,7 @@ import { defaultSizeOf, HASHTAG_UTI, kindOf, LINK_UTI, MATH_RESULT_UTI, mimeOf, 
 import { RETRY_MS } from "../config";
 import { grants, kept, noteIndex, replicaId } from "../store";
 import { applyEdits, CARD_LINES, cardDisplay, drawingLine, EditRefused, Fault, fileDisplay, formatEmbedMarker, fromMarkdown, LIST_ITEM, normalize, ROW, SEPARATOR, svgId, toMarkdown, withDrawings, withSize, withSvgs, type Edit, type Unfit } from "./edit";
-import { asLink, draft, linkPin, linkTitle, type Draft, type DraftContext, type Use } from "./draft";
+import { asLink, draft, standing, linkPin, linkTitle, type Draft, type DraftContext, type Use } from "./draft";
 import { distance, INVISIBLE_RE, layoutNote, merge, tableRuns, type Kept, type Layout } from "./layout";
 import { DEFAULT_FOLDER, QUICK_NOTES, STILL_READING, UNPLACED, descendants, fixedFolder, isTrash, titleKey, titleOf, placement, stamp, embedText, folderPath, noteById, refreshIndex, rememberFolder, sharedTitle, rememberMaps, rememberNote, rememberPlacement, rememberTag, replicaMaps, syncIndex, type AccountIndex, type Embed, type NoteMeta, type ReplicaMaps, type Seen } from "./index";
 import { allowedFolders, defaultFolder } from "./scope";
@@ -943,15 +943,7 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
   for (const op of ops) { const was = written.get(op.recordName); written.set(op.recordName, { ...was, recordName: op.recordName, fields: { ...was?.fields, ...op.fields } } as CloudKitRecord); }
   const embeds = embedsOf(slots, written, (cell) => old?.cellText.get(cell) ?? (embedText("", written.get(cell)) || undefined));
 
-  let at = 0;
-  const paragraphs = drafts.map((d) => {
-    const p = { ...d.para, start: at };
-    at += p.text.length + 1;
-    return p;
-  });
-  // A note ends with a newline, or a Mac adds it on open and saves the note again. An empty last list item needs it too, since its style is on that newline.
-  const last = paragraphs.at(-1);
-  if (last && (last.text || last.kind !== "body")) paragraphs.push({ kind: "body", indent: 0, blockQuoteLevel: 0, startNumber: 0, text: "", spans: [], start: at });
+  const paragraphs = standing(drafts);
   const after = layoutNote(paragraphs, renderNoteMarkdown(paragraphs), displays).markdown;
   return { paragraphs, text: paragraphs.map((p) => p.text).join("\n"), slots, ops, sizes, after, embeds, newTags, warnings, sources: downloaded, keep, pictures: await Promise.all(pictures) };
 }
@@ -1170,7 +1162,7 @@ function embedKeys(before: string, oldSlots: readonly EmbedSlot[], after: string
 }
 
 // Lines this edit created, by a new first character, get their own paragraph id. Every line it touched keeps one style across its runs.
-function changedLines(keys: { old: string; new: string }, paragraphs: readonly FormatParagraph[]): { fresh: Set<number>; touched: Set<number> } {
+export function changedLines(keys: { old: string; new: string }, paragraphs: readonly FormatParagraph[]): { fresh: Set<number>; touched: Set<number> } {
   const inserted: [number, number][] = [];
   let delta = 0;
   for (const s of computeSplices(keys.old, keys.new)) {

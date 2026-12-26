@@ -35,7 +35,7 @@ Test only on the deployed service, and only when the user asks for a test. Never
 - Judge only by requirements.md, mcp.md and what the Notes app shows. Anything else about Apple Notes is a guess: ask the user, never state it.
 - Judge by rereading each whole chat with every tool call and reply, as docs/test/agent-native.md "Run" says; the agent's summary can overstate. `data/dev-mcp.log.jsonl` adds times and errors. Check each note in the Notes app with background app tools only. Never take over the screen.
 - Dev server not running: `bun run dev`. `.mcp.json` runs `.claude/mcp-proxy.ts`; code changes apply on the next call, with no sign-in or restart. New tool wording reaches agents only in a new session, never through a reconnect, so test new wording from a fresh session.
-- No scripts, unit tests or curl on internal modules (`AppleClient`, store, core, codec) to check behavior: scripts know the syntax that agents must guess.
+- No scripts, unit tests or curl on internal modules (`AppleClient`, store, core, codec) to check how an AI uses the tools: scripts know the syntax that agents must guess. `bun test` checks Peaam's own code on them, without Apple.
 - Each agent works in one folder, Test/haiku or Test/sonnet, and leaves its notes there. Notes outside them are read-only.
 - Test once, when the change is finished, as docs/test/agent-native.md "Run" says.
 - Chat 1 and Chat 2 in docs/test/agent-native.md set the messages. The first note must read well as it lands; fix a flaw there in the service, never with another message.
