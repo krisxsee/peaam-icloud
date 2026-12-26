@@ -8,7 +8,7 @@
 - Update [requirements](docs/requirements.md) or the spec your change touches in the same pull request.
 ## Pull requests
 - One topic per pull request, from a branch in your fork.
-- Run `bun run typecheck` before you push.
+- Run `bun run typecheck` and `bun test` before you push.
 - Commit messages are all lowercase, `type: what was done in 1-7 words`. Types: feat, fix, refactor, perf, docs, chore.
 - A change users notice adds one line to [CHANGELOG.md](CHANGELOG.md) under Unreleased.
 - [CLAUDE.md](CLAUDE.md) holds the full rules for code, docs and tests.

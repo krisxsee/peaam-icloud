@@ -19,6 +19,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
+      - run: bun test
       - uses: superfly/flyctl-actions/setup-flyctl@bbcd1a56a152a17ba6a0f72011ea586b7364cbaa
         with:
           version: 0.5.38
@@ -29,6 +30,17 @@ jobs:
       - run: flyctl deploy --remote-only --build-arg COMMIT_URL=${{ github.server_url }}/${{ github.repository }}/commit/$(git rev-parse HEAD)
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      # The home page opens, settings ask a visitor to sign in, and the AI address asks for access. Waits out a restart, up to 2 minutes.
+      - run: |
+          set +e
+          url=https://peaam.com
+          for i in $(seq 24); do
+            said="$(curl -s -m 10 -o /dev/null -w '%{http_code}' "$url/") $(curl -s -m 10 -o /dev/null -w '%{http_code}' "$url/settings") $(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST "$url/mcp")"
+            [ "$said" = "200 302 401" ] && exit 0
+            sleep 5
+          done
+          echo "$url answers $said, 200 302 401 expected." >&2
+          exit 1
       - run: |
           tag=v$(bun -p 'require("./package.json").version')
           git ls-remote --exit-code origin "refs/tags/$tag" || { git tag "$tag" && git push origin "$tag"; }

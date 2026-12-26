@@ -1,0 +1,225 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`tools their names and inputs stay the same 1`] = `
+[
+  {
+    "input": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "after": {
+          "type": "string",
+        },
+        "before": {
+          "type": "string",
+        },
+        "cursor": {
+          "type": "string",
+        },
+        "folder": {
+          "type": "string",
+        },
+        "query": {
+          "maxLength": 1000,
+          "type": "string",
+        },
+        "related": {
+          "type": "string",
+        },
+        "type": {
+          "enum": [
+            "image",
+            "drawing",
+            "scan",
+            "pdf",
+            "audio",
+            "video",
+            "link",
+            "file",
+          ],
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "search",
+  },
+  {
+    "input": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "attachments": {
+          "anyOf": [
+            {
+              "const": false,
+              "type": "boolean",
+            },
+            {
+              "items": {
+                "type": "string",
+              },
+              "type": "array",
+            },
+          ],
+        },
+        "cursor": {
+          "type": "string",
+        },
+        "history": {
+          "anyOf": [
+            {
+              "const": true,
+              "type": "boolean",
+            },
+            {
+              "type": "string",
+            },
+          ],
+        },
+        "reference": {
+          "type": "string",
+        },
+        "references": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "section": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "svg": {
+          "type": "boolean",
+        },
+      },
+      "type": "object",
+    },
+    "name": "read",
+  },
+  {
+    "input": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "body": {
+          "type": "string",
+        },
+        "folder": {
+          "type": "string",
+        },
+        "markdown": {
+          "type": "string",
+        },
+        "notes": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "title": {
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "create",
+  },
+  {
+    "input": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "all": {
+          "type": "boolean",
+        },
+        "edits": {
+          "items": {
+            "properties": {
+              "all": {
+                "type": "boolean",
+              },
+              "new": {
+                "type": "string",
+              },
+              "old": {
+                "type": "string",
+              },
+            },
+            "required": [
+              "new",
+            ],
+            "type": "object",
+          },
+          "type": "array",
+        },
+        "markdown": {
+          "type": "string",
+        },
+        "new": {
+          "type": "string",
+        },
+        "old": {
+          "type": "string",
+        },
+        "reference": {
+          "type": "string",
+        },
+        "references": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+        "restore": {
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "edit",
+  },
+  {
+    "input": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "folder": {
+          "type": "string",
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string",
+        },
+        "reference": {
+          "type": "string",
+        },
+        "references": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+      },
+      "type": "object",
+    },
+    "name": "move",
+  },
+  {
+    "input": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "reference": {
+          "type": "string",
+        },
+        "references": {
+          "items": {
+            "type": "string",
+          },
+          "type": "array",
+        },
+      },
+      "type": "object",
+    },
+    "name": "delete",
+  },
+]
+`;
