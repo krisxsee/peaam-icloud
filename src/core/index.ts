@@ -12,7 +12,7 @@ import { accounts, db, grants, kept, noteIndex, type Grant } from "../store";
 import { lock, lockIdle, supportCode } from "../crypto";
 import { EditRefused } from "./edit";
 import { closeTable } from "./search";
-import { NO_TEXT, packText, type Packed } from "./text";
+import { NO_TEXT, packText, type Text } from "./text";
 
 export const DEFAULT_FOLDER = "DefaultFolder-CloudKit";
 /** Quick Notes: Apple flags its notes on their per-user record while their own folder stays Notes. */
@@ -29,7 +29,7 @@ export const isTrash = (index: AccountIndex, folder: string) => {
  * Every note's structure comes from the zone walk; title, snippet and text are fetched only in granted folders.
  * `textTag` is the change tag the text was fetched at; text is fresh while it equals `tag`.
  */
-export type NoteMeta = { id: string; title: string; snippet: string; text: Packed; folderId: string; modified: number; created: number; tag?: string; textTag?: string; embeds?: Omit<Embed, "text">[] };
+export type NoteMeta = { id: string; title: string; snippet: string; text: Text; folderId: string; modified: number; created: number; tag?: string; textTag?: string; embeds?: Omit<Embed, "text">[] };
 /** An embed a note holds. A file keeps its text for search, its name on line one; other text is part of the body. */
 export type Embed = { id: string; uti: string; text: string };
 export type FolderMeta = { id: string; title: string; parentId: string | null };
@@ -42,6 +42,7 @@ type Progress = { pages: number; records: number; startedAt: number; error?: str
 
 /** Everything the service holds in memory for one account. */
 export type AccountIndex = {
+  accountId: string;
   folders: Map<string, FolderMeta>;
   notes: Map<string, NoteMeta>;
   syncToken: string | undefined;
@@ -52,7 +53,7 @@ export type AccountIndex = {
   /** A failed walk waits until then before the next attempt. */
   retryAt: number;
   usedAt: number;
-  /** Bytes of text held for search. */
+  /** Bytes of text search covers. */
   size: number;
   inflight: Promise<void> | null;
   /** The account's tags by standardized text, each with its Hashtag record; complete once the index is ready. */
@@ -102,19 +103,22 @@ export const changed = (accountId: string) => { for (const fn of watchers.get(ac
 
 /** Signing out all devices and the 30-day purge: removes the account from the database and memory. */
 export function forgetAccount(accountId: string) {
-  cache.delete(accountId);
+  dropIndex(accountId);
   lock(accountId);
   accounts.delete(accountId);
 }
 
 // A new password started the account fresh: its index rebuilds from Apple on the next call.
-export const dropIndex = (accountId: string) => void cache.delete(accountId);
+export function dropIndex(accountId: string) {
+  const index = cache.get(accountId);
+  if (index) closeTable(index, false);
+  cache.delete(accountId);
+}
 
-// The most memory all accounts take together, on a server with 1 GB.
-const MOST_MEMORY = 400 * 1024 * 1024;
-// Measured: compressed text and its search table take about 1.7 times the size of the text, and each note 1 KB more. Three leaves room for loading it.
-const estimate = ({ size, notes }: { size: number; notes: number }) => size * 3 + notes * 1024;
-const memory = (index: AccountIndex) => estimate({ size: index.size, notes: index.notes.size });
+// The most memory all accounts' lists of notes take together, on a server with 1 GB. Search tables have their own.
+const MOST_MEMORY = 250 * 1024 * 1024;
+const estimate = (notes: number) => notes * 1024;
+const memory = (index: AccountIndex) => estimate(index.notes.size);
 const working = (index: AccountIndex) => index.inflight || index.hydrating;
 function unload(accountId: string, index: AccountIndex) {
   cache.delete(accountId);
@@ -144,7 +148,7 @@ const waiting = new Set<{ accountId: string; size: number; go: (fits: boolean) =
 const ROOM_MS = 20_000;
 /** Runs a call once its account fits beside those at work, so a rush never fills memory. Past the wait it runs with `fits` false and must leave the account unloaded. */
 export async function withRoom<T>(accountId: string, work: (fits: boolean) => Promise<T>): Promise<T> {
-  const index = cache.get(accountId), size = index ? memory(index) : estimate(noteIndex.weight(accountId));
+  const index = cache.get(accountId), size = index ? memory(index) : estimate(noteIndex.count(accountId));
   const fits = await new Promise<boolean>((go) => {
     const w = { accountId, size, go };
     waiting.add(w);
@@ -176,12 +180,14 @@ function admit() {
   }
 }
 
-// Large accounts take turns to fetch text. Small ones never wait.
-const SMALL = 20 * 1024 * 1024;
+// Accounts take turns to fetch text, a batch each, this many at once.
+const TURNS = 4;
 const filling = new Set<AccountIndex>();
 let moved = Promise.withResolvers<void>();
 async function turn(index: AccountIndex) {
-  while (memory(index) > SMALL && filling.values().next().value !== index) await moved.promise;
+  endTurn(index);
+  filling.add(index);
+  while (![...filling].slice(0, TURNS).includes(index)) await moved.promise;
 }
 function endTurn(index: AccountIndex) {
   filling.delete(index);
@@ -191,7 +197,7 @@ function endTurn(index: AccountIndex) {
 
 /** Accounts idle for an hour leave memory, keys included; the next call reloads them. */
 export function unloadIdle() {
-  for (const [id, index] of cache) if (Date.now() - index.usedAt > IDLE_MS && !busy(id, index)) unload(id, index);
+  for (const [id, index] of cache) if (Date.now() - index.usedAt > IDLE_MS && !busy(id, index)) { unload(id, index); lock(id); }
   lockIdle(IDLE_MS, (id) => cache.has(id));
 }
 
@@ -369,11 +375,10 @@ function hydrate(client: AppleClient, index: AccountIndex): Promise<void> {
       else if (n.textTag === undefined || n.textTag !== n.tag) want.push(n);
     }
     for (const n of purge) { n.title = ""; n.snippet = ""; n.text = NO_TEXT; n.textTag = undefined; n.embeds = undefined; }
-    if (purge.length) db.transaction(() => { for (const n of purge) noteIndex.upsertNote(client.accountId, n); })();
+    if (purge.length) db.transaction(() => { closeTable(index, false); for (const n of purge) noteIndex.upsertNote(client.accountId, n); })();
     // Newest first. Once the account is full, notes older than what it keeps come with their title alone.
     want.sort((a, b) => b.modified - a.modified);
     let cut = trim(client.accountId, index);
-    filling.add(index);
     for (let i = 0; i < want.length; i += TEXT_BATCH) {
       await turn(index);
       const batch = want.slice(i, i + TEXT_BATCH);
@@ -417,16 +422,17 @@ async function fetchTexts(client: AppleClient, index: AccountIndex, tags: Map<st
       const f: any = r.fields ?? {};
       if (isGone(r)) { index.notes.delete(r.recordName); noteIndex.deleteNote(client.accountId, r.recordName); continue; }
       if (typeof f.ReplicaIDToNotesVersionDataEncrypted?.value === "string" && typeof f.ReplicaIDToUserIDEncrypted?.value === "string") maps = { notesVersion: f.ReplicaIDToNotesVersionDataEncrypted.value, userId: f.ReplicaIDToUserIDEncrypted.value };
-      const { text: body, embeds: held } = texts.get(r.recordName) ?? { text: "", embeds: [] };
+      const { text: body, embeds: inside } = texts.get(r.recordName) ?? { text: "", embeds: [] };
       if (!texts.has(r.recordName)) cut = Math.max(cut, n.modified);
-      const embeds = held.map((e) => { const text = room > 0 ? embedText(e.uti, embedRecords.get(e.id), (id) => embedText("", embedRecords.get(id)) || undefined) : ""; room -= text.length; return { ...e, text }; });
+      const embeds = inside.map((e) => { const text = room > 0 ? embedText(e.uti, embedRecords.get(e.id), (id) => embedText("", embedRecords.get(id)) || undefined) : ""; room -= text.length; return { ...e, text }; });
       n.title = titleOf(body) || titleOf(text(f.TitleEncrypted));
       n.snippet = text(f.SnippetEncrypted);
-      Object.assign(n, searchable(bodyOf(body, embeds), embeds));
+      const { data, ...held } = searchable(bodyOf(body, embeds), embeds);
+      Object.assign(n, held);
       n.modified = num(f.ModificationDate) || n.modified;
       n.tag = r.recordChangeTag;
       n.textTag = r.recordChangeTag;
-      noteIndex.upsertNote(client.accountId, n);
+      noteIndex.upsertNote(client.accountId, { ...n, data });
     }
     cut = Math.max(cut, trim(client.accountId, index));
   })();
@@ -450,10 +456,10 @@ export function rememberMaps(accountId: string, maps: ReplicaMaps) {
 
 // A note just written: searchable at once, fresh at the tag Apple returned.
 export function rememberNote(accountId: string, index: AccountIndex, note: { id: string; title: string; text: string; embeds: Embed[]; folderId: string; modified: number; created: number; tag: string }) {
-  const body = bodyOf(note.text, note.embeds);
-  const meta: NoteMeta = { id: note.id, title: note.title, snippet: body.split("\n").find((l) => l.trim())?.trim() ?? "", folderId: note.folderId, modified: note.modified, created: note.created, tag: note.tag, textTag: note.tag, ...searchable(body, note.embeds) };
+  const body = bodyOf(note.text, note.embeds), { data, ...held } = searchable(body, note.embeds);
+  const meta: NoteMeta = { id: note.id, title: note.title, snippet: body.split("\n").find((l) => l.trim())?.trim() ?? "", folderId: note.folderId, modified: note.modified, created: note.created, tag: note.tag, textTag: note.tag, ...held };
   index.notes.set(note.id, meta);
-  noteIndex.upsertNote(accountId, meta);
+  noteIndex.upsertNote(accountId, { ...meta, data });
   trim(accountId, index);
 }
 
@@ -539,7 +545,7 @@ async function walk(client: AppleClient, index: AccountIndex, fromScratch: boole
 export function loadIndex(accountId: string): AccountIndex {
   let index = cache.get(accountId);
   if (!index) {
-    index = { folders: new Map(), notes: new Map(), syncToken: undefined, ready: false, syncedAt: 0, behind: false, retryAt: 0, usedAt: 0, size: 0, inflight: null, tags: new Map(Object.entries(kept.get<Record<string, string>>(accountId, "tags") ?? {})), paper: new Set(kept.get<string[]>(accountId, "paper") ?? []), order: new Map(Object.entries(kept.get<Record<string, string[]>>(accountId, "order") ?? {})), blocked: null, hydrating: null, hydrateAgain: false, recent: [], progress: null, seen: new Map() };
+    index = { accountId, folders: new Map(), notes: new Map(), syncToken: undefined, ready: false, syncedAt: 0, behind: false, retryAt: 0, usedAt: 0, size: 0, inflight: null, tags: new Map(Object.entries(kept.get<Record<string, string>>(accountId, "tags") ?? {})), paper: new Set(kept.get<string[]>(accountId, "paper") ?? []), order: new Map(Object.entries(kept.get<Record<string, string[]>>(accountId, "order") ?? {})), blocked: null, hydrating: null, hydrateAgain: false, recent: [], progress: null, seen: new Map() };
     const stored = noteIndex.syncState(accountId);
     if (stored) {
       for (const f of noteIndex.loadFolders(accountId)) index.folders.set(f.id, f);

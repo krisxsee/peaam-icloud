@@ -5,6 +5,7 @@ import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "../apple/codec/noteAttachm
 import { kindOf } from "../apple/codec/uti";
 import { HASHTAG_RE } from "../apple/codec/parseNoteMarkdown";
 import { standardTag } from "./records";
+import { noteIndex } from "../store";
 import { unpackText } from "./text";
 
 export const dateOf = (ms: number): string => (ms ? new Date(ms).toISOString().slice(0, 10) : "");
@@ -64,12 +65,12 @@ function editsApart(a: string, b: string, most: number): number {
 const bare = (text: string) => text.toLowerCase().normalize("NFD").replace(/(\p{sc=Latin})\p{M}+/gu, "$1").normalize("NFC");
 
 type Hit = { note: NoteMeta; /** How the note starts, or the passage that best matches the query. */ excerpt: string; /** Files the query matches, by kind, name and the words found. */ files: string[] };
-type Row = Pick<NoteMeta, "title" | "snippet" | "text" | "embeds"> & { row: number; place: string };
+const textOf = (n: NoteMeta, index: AccountIndex) => unpackText(noteIndex.text(index.accountId, n.id), n.embeds);
 // Each file on a line of its own, its name apart from the text Apple read in it.
 const fileLines = (embeds: Embed[]) => embeds.filter(isFile).map((e) => e.text.replace("\n", "\t").replace(/\n/g, " ")).join("\n");
 // A note's text as the table takes it.
-function columns(n: Pick<Row, "title" | "snippet" | "text" | "embeds">) {
-  const { body: text, embeds } = unpackText(n), body = text || n.snippet;
+function columns(n: NoteMeta, index: AccountIndex) {
+  const { body: text, embeds } = textOf(n, index), body = text || n.snippet;
   return { title: n.title, body, files: fileLines(embeds), tags: (`${n.title}\n${body}`.match(HASHTAG_RE) ?? []).map((t) => t.slice(1)).join(" ") };
 }
 // Marks around the words found.
@@ -103,60 +104,93 @@ function passage(marked: string): string {
 
 // "#" stays part of a word, so a tag matches itself.
 const TOKENS = `tokenize = "porter unicode61 remove_diacritics 2 tokenchars '#'"`;
-// Each account's search table, in memory only, dropped with its index. It holds the words alone; the text stays with the notes.
-type Table = { db: Database; rows: Map<string, Row>; /** The update under way. */ updating?: Promise<void>; /** Every word in the notes, gathered when a query's word is in none. */ words?: string };
-const tables = new WeakMap<AccountIndex, Table>();
-/** Frees the table's memory at once; the next search builds it again. */
-export function closeTable(index: AccountIndex) {
-  tables.get(index)?.db.close();
-  tables.delete(index);
-}
+// Each account's search table. It holds the words alone; the text stays in the database, and so does the table while nobody searches.
+type Table = { db: Database; rows: Map<string, { row: number; mark: string }>; size: number; /** Searches using it. */ uses: number; /** Differs from the saved one. */ changed: boolean; /** The update under way. */ updating?: Promise<void>; /** Every word in the notes, gathered when a query's word is in none. */ words?: string };
+// A tag's bare word has its own column.
+const LAYOUT = `CREATE VIRTUAL TABLE notes USING fts5(title, body, files, tags, place, content = '', contentless_delete = 1, ${TOKENS}); CREATE TABLE rows (row INTEGER PRIMARY KEY, id TEXT NOT NULL, mark TEXT NOT NULL)`;
+// The open tables, the one searched last at the end, and the most memory they take together.
+const tables = new Map<AccountIndex, Table>();
+const MOST_TABLES = 150 * 1024 * 1024;
+let freed = Promise.withResolvers<void>();
 
-// The account's table, brought up to date with the notes that changed since the last search.
-async function tableOf(index: AccountIndex): Promise<Table> {
-  let table = tables.get(index);
-  if (!table) {
-    const db = new Database(":memory:");
-    // A tag's bare word has its own column.
-    db.run(`CREATE VIRTUAL TABLE notes USING fts5(title, body, files, tags, place, content = '', ${TOKENS})`);
-    tables.set(index, table = { db, rows: new Map() });
+/** Frees the table's memory. The next search opens it as saved here, or without `save` builds it anew. */
+export function closeTable(index: AccountIndex, save = true) {
+  const table = tables.get(index);
+  if (!save) noteIndex.dropTable(index.accountId);
+  if (!table) return;
+  if (save && table.changed) noteIndex.saveTable(index.accountId, LAYOUT, table.db.serialize());
+  tables.delete(index);
+  if (!table.uses) table.db.close();
+}
+function openTable(index: AccountIndex): Table {
+  const saved = noteIndex.table(index.accountId, LAYOUT), db = saved ? Database.deserialize(saved) : new Database(":memory:");
+  if (!saved) db.run(LAYOUT);
+  const rows = db.query<{ row: number; id: string; mark: string }, []>("SELECT row, id, mark FROM rows").all();
+  return { db, rows: new Map(rows.map(({ row, id, mark }) => [id, { row, mark }])), size: saved?.length ?? index.size, uses: 0, changed: false };
+}
+// Closes the tables idle longest until one of `size` fits beside the others, or none is left.
+function fits(size: number): boolean {
+  let total = size;
+  for (const t of tables.values()) total += t.size;
+  for (const [index, t] of tables) {
+    if (total <= MOST_TABLES) break;
+    if (t.uses) continue;
+    closeTable(index);
+    total -= t.size;
   }
-  const now = table;
-  // One that waited for another search's update still adds what changed meanwhile.
-  while (now.updating) await now.updating;
-  await (now.updating = update(now, index).finally(() => { now.updating = undefined; }));
-  return now;
+  return total <= MOST_TABLES || !tables.size;
+}
+// Runs a search on the account's table, brought up to date with the notes that changed since the last one. Waits while the open tables leave no room: a table takes less than the text it covers.
+async function withTable<T>(index: AccountIndex, work: (table: Table) => T): Promise<T> {
+  while (!tables.has(index) && !fits(index.size)) await freed.promise;
+  const table = tables.get(index) ?? openTable(index);
+  tables.delete(index);
+  tables.set(index, table);
+  table.uses++;
+  try {
+    // One that waited for another search's update still adds what changed meanwhile.
+    while (table.updating) await table.updating;
+    await (table.updating = update(table, index).finally(() => { table.updating = undefined; }));
+    return work(table);
+  } finally {
+    table.uses--;
+    if (!table.uses && tables.get(index) !== table) table.db.close();
+    freed.resolve();
+    freed = Promise.withResolvers();
+  }
 }
 // Longest the table's update holds up other accounts at a time.
 const SLICE_MS = 20;
 async function update(now: Table, index: AccountIndex) {
-  const { db, rows } = now, add = db.query("INSERT INTO notes (title, body, files, tags, place) VALUES (?, ?, ?, ?, ?)"), remove = db.query("INSERT INTO notes (notes, rowid, title, body, files, tags, place) VALUES ('delete', ?, ?, ?, ?, ?, ?)");
-  // The table finds a note's words by its text as it was added.
-  const drop = (was: Row) => { const { title, body, files, tags } = columns(was); remove.run(was.row, title, body, files, tags, was.place); };
+  const { db, rows } = now, add = db.query("INSERT INTO notes (rowid, title, body, files, tags, place) VALUES (?, ?, ?, ?, ?, ?)"), name = db.query("INSERT INTO rows (id, mark) VALUES (?, ?)");
+  const touch = () => { now.changed = true; now.words = undefined; };
+  const drop = (id: string) => { const { row } = rows.get(id)!; db.run("DELETE FROM notes WHERE rowid = ?", [row]); db.run("DELETE FROM rows WHERE row = ?", [row]); rows.delete(id); touch(); };
   const left = [...index.notes.values()].reverse();
   const slice = db.transaction(() => {
     for (const until = performance.now() + SLICE_MS; left.length && performance.now() < until; ) {
-      const n = left.pop()!;
-      const was = rows.get(n.id);
-      if (!n.title && !n.snippet && !n.text.size) { if (was) { drop(was); rows.delete(n.id); } continue; }
-      const place = `${folderPath(index, n.folderId)} ${dateOf(n.modified)}`;
-      if (was && was.title === n.title && was.snippet === n.snippet && was.text === n.text && was.place === place) continue;
-      if (was) drop(was);
-      now.words = undefined;
-      const { title, body, files, tags } = columns(n);
-      rows.set(n.id, { row: Number(add.run(title, body, files, tags, place).lastInsertRowid), title, snippet: n.snippet, text: n.text, embeds: n.embeds, place });
+      const n = left.pop()!, was = rows.get(n.id);
+      if (!n.title && !n.snippet && !n.text.size) { if (was) drop(n.id); continue; }
+      const place = `${folderPath(index, n.folderId)} ${dateOf(n.modified)}`, mark = Bun.hash([n.text.mark, n.title, n.snippet, place].join("\n")).toString(36);
+      if (was?.mark === mark) continue;
+      if (was) drop(n.id);
+      const { title, body, files, tags } = columns(n, index), row = Number(name.run(n.id, mark).lastInsertRowid);
+      add.run(row, title, body, files, tags, place);
+      rows.set(n.id, { row, mark });
+      touch();
     }
   });
   for (slice(); left.length; slice()) await Bun.sleep(0);
-  db.transaction(() => { for (const [id, was] of rows) if (!index.notes.has(id)) { drop(was); rows.delete(id); now.words = undefined; } })();
+  db.transaction(() => { for (const id of rows.keys()) if (!index.notes.has(id)) drop(id); })();
+  now.size = db.query<{ size: number }, []>("SELECT page_count * page_size size FROM pragma_page_count(), pragma_page_size()").get()!.size;
 }
 // Kept as one text: a word cut from a note holds the whole note in memory.
-function wordsIn(table: Table): string[] {
+function wordsIn(table: Table, index: AccountIndex): string[] {
   if (table.words === undefined) {
     const words = new Set<string>();
-    for (const r of table.rows.values()) {
-      const { title, body, files } = columns(r);
-      for (const word of bare(`${title}\n${body}\n${files}\n${r.place}`).match(WORD) ?? []) words.add(word);
+    for (const n of index.notes.values()) {
+      if (!table.rows.has(n.id)) continue;
+      const { title, body, files } = columns(n, index);
+      for (const word of bare(`${title}\n${body}\n${files}\n${folderPath(index, n.folderId)} ${dateOf(n.modified)}`).match(WORD) ?? []) words.add(word);
     }
     table.words = [...words].join(" ");
   }
@@ -173,9 +207,9 @@ export async function rank(notes: NoteMeta[], index: AccountIndex, query: string
   const terms = bare(query).match(WORD) ?? [];
   if (!query.trim()) return { count: notes.length, hits: [...notes].sort((a, b) => b.modified - a.modified).slice(start, end).map((note) => ({ note, excerpt: note.snippet.slice(0, 100), files: [] })) };
   if (!terms.length) return { count: 0, hits: [] };
-  return matches(notes, await tableOf(index), terms, start, end);
+  return withTable(index, (table) => matches(notes, table, index, terms, start, end));
 }
-function matches(notes: NoteMeta[], table: Table, terms: string[], start: number, end: number): Page {
+function matches(notes: NoteMeta[], table: Table, index: AccountIndex, terms: string[], start: number, end: number): Page {
   const { db } = table, has = db.query("SELECT 1 FROM notes WHERE notes MATCH ? LIMIT 1");
   // A whole word counts twice, as itself and as a word start; the whole phrase once more.
   // Two words may be one in the note, as "note book".
@@ -188,7 +222,7 @@ function matches(notes: NoteMeta[], table: Table, terms: string[], start: number
     if (t.startsWith("#") || (!UNSPACED.test(t) && has.get(forms.join(" OR ")))) continue;
     // Words that hold this one, and those spelled closest to it.
     let most = t.length > 7 ? 2 : t.length > 3 ? 1 : 0, near: string[] = [];
-    for (const word of wordsIn(table)) {
+    for (const word of wordsIn(table, index)) {
       if ((t.length > 2 || UNSPACED.test(t)) && word.includes(t)) { wanted.push(quoted(word)); continue; }
       const apart = most ? editsApart(word, t, most) : 1;
       if (apart > most) continue;
@@ -200,13 +234,13 @@ function matches(notes: NoteMeta[], table: Table, terms: string[], start: number
   }
   const match = wanted.join(" OR "), among = new Map(notes.map((n) => [table.rows.get(n.id)?.row, n]));
   const found = (db.query("SELECT rowid FROM notes WHERE notes MATCH ? ORDER BY bm25(notes, 10, 1, 1, 1, 1)").all(match) as { rowid: number }[]).flatMap(({ rowid }) => among.get(rowid) ?? []);
-  return { count: found.length, hits: excerpts(found.slice(start, end), table, match) };
+  return { count: found.length, hits: excerpts(found.slice(start, end), index, match) };
 }
 // The notes of one page with the words found marked, in a table of their own that lasts only for this.
-function excerpts(notes: NoteMeta[], table: Table, match: string): Hit[] {
+function excerpts(notes: NoteMeta[], index: AccountIndex, match: string): Hit[] {
   using db = new Database(":memory:");
   db.run(`CREATE VIRTUAL TABLE page USING fts5(body, files, ${TOKENS})`);
-  const add = db.query("INSERT INTO page (rowid, body, files) VALUES (?, ?, ?)"), rows = notes.map((n) => columns(table.rows.get(n.id)!));
+  const add = db.query("INSERT INTO page (rowid, body, files) VALUES (?, ?, ?)"), rows = notes.map((n) => columns(n, index));
   db.transaction(() => rows.forEach((r, i) => add.run(i, r.body, r.files)))();
   const marked = new Map((db.query("SELECT rowid, highlight(page, 0, ?1, ?2) AS body, highlight(page, 1, ?1, ?2) AS files FROM page WHERE page MATCH ?3").all(FOUND, END, match) as { rowid: number; body: string; files: string }[]).map((m) => [m.rowid, m]));
   // One found by its title, tag or folder alone has no words marked.
@@ -218,7 +252,7 @@ export function sharedTags(index: AccountIndex, allowed: Set<string>): string[] 
   const count = new Map<string, { tag: string; uses: number }>();
   for (const n of index.notes.values()) {
     if (!allowed.has(n.folderId)) continue;
-    for (const t of new Set(`${n.title}\n${unpackText(n).body}`.match(HASHTAG_RE) ?? [])) {
+    for (const t of new Set(`${n.title}\n${textOf(n, index).body}`.match(HASHTAG_RE) ?? [])) {
       const key = standardTag(t.slice(1));
       if (!index.tags.has(key)) continue;
       const seen = count.get(key) ?? { tag: t, uses: 0 };
@@ -232,7 +266,7 @@ export function sharedTags(index: AccountIndex, allowed: Set<string>): string[] 
 // One note in two lines: title, folder, date, tags and files, then how it starts.
 export function skimNote(n: NoteMeta, index: AccountIndex): string {
   // A note of files alone opens with the words in them.
-  const { body: text, embeds } = unpackText(n), body = text.trim() || embeds.filter(isFile).map((e) => e.text.split("\n").slice(1).join(" ")).join(" ").trim() || n.snippet;
+  const { body: text, embeds } = textOf(n, index), body = text.trim() || embeds.filter(isFile).map((e) => e.text.split("\n").slice(1).join(" ")).join(" ").trim() || n.snippet;
   const tags = [...new Set(body.match(HASHTAG_RE) ?? [])].slice(0, 6);
   const kinds = new Map<string, number>();
   for (const e of embeds.filter(isFile)) { const k = kindOf(e.uti); kinds.set(k, (kinds.get(k) ?? 0) + 1); }
@@ -247,9 +281,9 @@ export function skimNote(n: NoteMeta, index: AccountIndex): string {
 const WORDS = /#?[\p{L}\p{N}][\p{L}\p{M}\p{N}_\-]{2,}/gu;
 // Short words and bare numbers are skipped; words common across the notes weigh less, in any language.
 const telling = (w: string) => w.startsWith("#") || (w.length >= 4 && !/^\d+$/.test(w));
-function wordsOf(n: NoteMeta): Map<string, number> {
+function wordsOf(n: NoteMeta, index: AccountIndex): Map<string, number> {
   const words = new Map<string, number>();
-  const { title, body, files } = columns(n);
+  const { title, body, files } = columns(n, index);
   for (const w of `${title}\n${body}\n${files}`.toLowerCase().match(WORDS) ?? []) if (telling(w)) words.set(w, (words.get(w) ?? 0) + 1);
   return words;
 }
@@ -257,14 +291,14 @@ function wordsOf(n: NoteMeta): Map<string, number> {
 type Related = { note: NoteMeta; shared: string[] };
 
 // Notes sharing the target's key words: frequent in it, rare across the others. Tags count double.
-export function relatedNotes(target: NoteMeta, notes: NoteMeta[], limit = 10): Related[] {
+export function relatedNotes(target: NoteMeta, notes: NoteMeta[], index: AccountIndex, limit = 10): Related[] {
   const others = notes.filter((n) => n.id !== target.id);
   if (!others.length) return [];
   const df = new Map<string, number>();
-  const counts = new Map(others.map((n) => [n, wordsOf(n)]));
+  const counts = new Map(others.map((n) => [n, wordsOf(n, index)]));
   for (const words of counts.values()) for (const w of words.keys()) df.set(w, (df.get(w) ?? 0) + 1);
   const idf = (w: string) => Math.log((others.length + 1) / ((df.get(w) ?? 0) + 1)) * (w.startsWith("#") ? 2 : 1);
-  const threads = [...wordsOf(target)]
+  const threads = [...wordsOf(target, index)]
     .filter(([w]) => (df.get(w) ?? 0) > 0 && (df.get(w) ?? 0) <= Math.max(2, others.length * 0.25))
     .map(([w, tf]) => ({ w, weight: Math.log(1 + tf) * idf(w) }))
     .sort((a, b) => b.weight - a.weight)

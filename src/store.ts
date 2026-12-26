@@ -15,7 +15,7 @@ const metaPut = (key: string, value: string) => db.run("INSERT OR REPLACE INTO m
 // Index and kept values share a version; an older layout is dropped and rebuilt from Apple on the next call.
 const CACHE_SCHEMA = "11";
 if (metaGet("index_schema") !== CACHE_SCHEMA) {
-  db.exec("DROP TABLE IF EXISTS idx_folders; DROP TABLE IF EXISTS idx_notes; DROP TABLE IF EXISTS idx_sync; DROP TABLE IF EXISTS kept; DELETE FROM meta WHERE key LIKE '%:%';");
+  db.exec("DROP TABLE IF EXISTS idx_folders; DROP TABLE IF EXISTS idx_notes; DROP TABLE IF EXISTS idx_sync; DROP TABLE IF EXISTS idx_search; DROP TABLE IF EXISTS kept; DELETE FROM meta WHERE key LIKE '%:%';");
   metaPut("index_schema", CACHE_SCHEMA);
 }
 
@@ -90,6 +90,11 @@ CREATE TABLE IF NOT EXISTS idx_sync (
   sync_token TEXT NOT NULL,
   complete INTEGER NOT NULL DEFAULT 1,
   updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS idx_search (
+  account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+  layout TEXT NOT NULL,
+  data BLOB NOT NULL
 );
 CREATE TABLE IF NOT EXISTS kept (
   account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -362,15 +367,25 @@ export const noteIndex = {
       "SELECT folder_id, title, parent_id FROM idx_folders WHERE account_id = ?",
     ).all(accountId).map((r) => ({ id: r.folder_id, title: openFor(accountId, r.title), parentId: r.parent_id }));
   },
-  /** The size of the account's text, before it was compressed, and its number of notes. */
-  weight: (accountId: string) => db.query<{ size: number; notes: number }, [string]>("SELECT coalesce(sum(size), 0) size, count(*) notes FROM idx_notes WHERE account_id = ?").get(accountId)!,
+  count: (accountId: string) => db.query<{ notes: number }, [string]>("SELECT count(*) notes FROM idx_notes WHERE account_id = ?").get(accountId)!.notes,
+  /** A note's packed text. */
+  text(accountId: string, noteId: string): Uint8Array | null {
+    const body = db.query<{ body: Uint8Array | null }, [string, string]>("SELECT body FROM idx_notes WHERE account_id = ? AND note_id = ?").get(accountId, noteId)?.body;
+    return body ? openBytes(accountId, body) : null;
+  },
+  /** The account's search table as last saved; null when it was built another way. */
+  table(accountId: string, layout: string): Uint8Array | null {
+    const row = db.query<{ data: Uint8Array }, [string, string]>("SELECT data FROM idx_search WHERE account_id = ? AND layout = ?").get(accountId, layout);
+    return row ? Bun.zstdDecompressSync(openBytes(accountId, row.data)) : null;
+  },
+  saveTable: (accountId: string, layout: string, data: Uint8Array) => void db.run("INSERT OR REPLACE INTO idx_search (account_id, layout, data) VALUES (?, ?, ?)", [accountId, layout, sealFor(accountId, Bun.zstdCompressSync(data))]),
+  dropTable: (accountId: string) => void db.run("DELETE FROM idx_search WHERE account_id = ?", [accountId]),
   loadNotes(accountId: string): NoteMeta[] {
-    // Row by row, so the locked text never fills memory all at once.
-    return Array.from(db.query<{ note_id: string; text: Uint8Array | null; body: Uint8Array | null; size: number | null; text_tag: string | null; folder_id: string; modified: number; created: number; tag: string | null }, [string]>(
-      "SELECT note_id, text, body, size, text_tag, folder_id, modified, created, tag FROM idx_notes WHERE account_id = ?",
+    return Array.from(db.query<{ note_id: string; text: Uint8Array | null; size: number | null; text_tag: string | null; folder_id: string; modified: number; created: number; tag: string | null }, [string]>(
+      "SELECT note_id, text, size, text_tag, folder_id, modified, created, tag FROM idx_notes WHERE account_id = ?",
     ).iterate(accountId), (r) => {
-      const [title, snippet, embeds] = r.text ? (JSON.parse(openFor(accountId, r.text)) as [string, string, NoteMeta["embeds"]]) : ["", ""];
-      return { id: r.note_id, title, snippet, embeds, text: r.body ? { data: openBytes(accountId, r.body), size: r.size! } : NO_TEXT, folderId: r.folder_id, modified: r.modified, created: r.created, tag: r.tag ?? undefined, textTag: r.text_tag ?? undefined };
+      const [title, snippet, embeds, mark] = r.text ? (JSON.parse(openFor(accountId, r.text)) as [string, string, NoteMeta["embeds"], string?]) : ["", ""];
+      return { id: r.note_id, title, snippet, embeds, text: r.size ? { size: r.size, mark } : NO_TEXT, folderId: r.folder_id, modified: r.modified, created: r.created, tag: r.tag ?? undefined, textTag: r.text_tag ?? undefined };
     });
   },
   syncState(accountId: string): { token: string; complete: boolean } | null {
@@ -386,9 +401,11 @@ export const noteIndex = {
   deleteFolder(accountId: string, folderId: string) {
     db.run("DELETE FROM idx_folders WHERE account_id = ? AND folder_id = ?", [accountId, folderId]);
   },
-  upsertNote(accountId: string, n: NoteMeta) {
-    db.run("INSERT OR REPLACE INTO idx_notes (account_id, note_id, text, body, size, text_tag, folder_id, modified, created, tag) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      [accountId, n.id, n.textTag === undefined ? null : sealFor(accountId, JSON.stringify([n.title, n.snippet, n.embeds ?? []])), n.text.data && sealFor(accountId, n.text.data), n.text.size, n.textTag ?? null, n.folderId, n.modified, n.created, n.tag ?? null]);
+  /** Without `data`, the packed text stays as saved. */
+  upsertNote(accountId: string, n: NoteMeta & { data?: Uint8Array | null }) {
+    db.run(`INSERT INTO idx_notes (account_id, note_id, text, body, size, text_tag, folder_id, modified, created, tag) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT DO UPDATE SET text = excluded.text, body = iif(excluded.size, coalesce(excluded.body, body), NULL), size = excluded.size, text_tag = excluded.text_tag, folder_id = excluded.folder_id, modified = excluded.modified, created = excluded.created, tag = excluded.tag`,
+      [accountId, n.id, n.textTag === undefined ? null : sealFor(accountId, JSON.stringify([n.title, n.snippet, n.embeds ?? [], n.text.mark])), n.data ? sealFor(accountId, n.data) : null, n.text.size, n.textTag ?? null, n.folderId, n.modified, n.created, n.tag ?? null]);
   },
   deleteNote(accountId: string, noteId: string) {
     db.run("DELETE FROM idx_notes WHERE account_id = ? AND note_id = ?", [accountId, noteId]);

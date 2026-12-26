@@ -1,16 +1,15 @@
 import type { Embed } from "./index";
 
-/** A note's text as memory holds it: compressed, with its size in bytes before. */
-export type Packed = { data: Uint8Array | null; size: number };
-export const NO_TEXT: Packed = { data: null, size: 0 };
-type Texts = { text: Packed; embeds?: Omit<Embed, "text">[] };
+/** What memory holds of a note's text: its size in bytes and a mark that changes with it. The text itself stays in the database. */
+export type Text = { size: number; mark?: string };
+export const NO_TEXT: Text = { size: 0 };
 
-/** A note's body and the texts of its embeds, compressed together. */
-export function packText(body: string, embeds: Embed[]): Required<Texts> {
-  const texts = [body, ...embeds.map((e) => e.text)], size = texts.reduce((sum, t) => sum + Buffer.byteLength(t), 0);
-  return { text: size ? { data: Bun.zstdCompressSync(JSON.stringify(texts)), size } : NO_TEXT, embeds: embeds.map(({ id, uti }) => ({ id, uti })) };
+/** A note's body and the texts of its embeds, compressed together as the database keeps them. */
+export function packText(body: string, embeds: Embed[]): { text: Text; data: Uint8Array | null; embeds: Omit<Embed, "text">[] } {
+  const texts = [body, ...embeds.map((e) => e.text)], size = texts.reduce((sum, t) => sum + Buffer.byteLength(t), 0), whole = JSON.stringify(texts);
+  return { text: size ? { size, mark: Bun.hash(whole).toString(36) } : NO_TEXT, data: size ? Bun.zstdCompressSync(whole) : null, embeds: embeds.map(({ id, uti }) => ({ id, uti })) };
 }
-export function unpackText({ text, embeds = [] }: Texts): { body: string; embeds: Embed[] } {
-  const [body = "", ...texts] = text.data ? JSON.parse(Bun.zstdDecompressSync(text.data).toString()) as string[] : [];
+export function unpackText(data: Uint8Array | null, embeds: Omit<Embed, "text">[] = []): { body: string; embeds: Embed[] } {
+  const [body = "", ...texts] = data ? JSON.parse(Bun.zstdDecompressSync(data).toString()) as string[] : [];
   return { body, embeds: embeds.map((e, i) => ({ ...e, text: texts[i] ?? "" })) };
 }
