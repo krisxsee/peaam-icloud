@@ -1,4 +1,4 @@
-import { diffComm } from "node-diff3";
+import { diff } from "../diff";
 import { busyAnswer, CloudKitError, Unsure, type AppleClient, type ModifyResult, type RecordCreate } from "../apple/client";
 import type { CloudKitRecord, RecordDelete, RecordUpdate } from "../apple/codec/cloudkit";
 import { classifyNoteRecord, classifyNoteText, isGone, type OkNoteDecodeResult } from "../apple/codec/decodeNoteRecord";
@@ -448,14 +448,14 @@ function bySource(accountId: string, noteId: string, note: string): (text: strin
 
 export async function readNote(client: AppleClient, index: AccountIndex, noteId: string, drawn = false, time?: string): Promise<ReadNote> {
   const { record, folderId, related } = await visibleNote(client, index, noteId);
-  const then = time ? versionBy(client.accountId, noteId, time) : null, now = classifyNoteRecord(record);
+  const then = time ? versionBy(client.accountId, noteId, time) : null, now = then && classifyNoteRecord(record);
   // A version's files keep their own records, so its text finds them. It is not what the next edit starts from.
   const d = await decode(client, index, then?.text ? { ...record, fields: { ...record.fields, TextDataEncrypted: { ...record.fields.TextDataEncrypted!, value: then.text } } } : record, then ? new Map(related) : related, drawn);
   if (!then) handOut(client.accountId, record.recordName, d.markdown);
   const merged = then ? "" : changedSince(client.accountId, record.recordName, d.markdown);
   return {
     ...(merged ? { merged } : {}),
-    ...(then ? { still: new Set((now.status === "ok" ? now.embedSlots : []).flatMap((s) => (s.kind === "attachment" ? [s.ref.attachmentIdentifier] : []))) } : {}),
+    ...(now ? { still: new Set((now.status === "ok" ? now.embedSlots : []).flatMap((s) => (s.kind === "attachment" ? [s.ref.attachmentIdentifier] : []))) } : {}),
     id: record.recordName,
     title: titleOf(d.classified.titleLine),
     folderId,
@@ -1190,8 +1190,8 @@ function changedLines(keys: { old: string; new: string }, paragraphs: readonly F
 
 // What an edit tells the AI: how many lines changed, warnings, lines others changed since its read, and what Apple filled in or the edit took out.
 function editSummary(before: string, after: string, warnings: string[], others: string, differs: string, lines: string): string {
-  const parts = diffComm(unnumbered(before).split("\n"), unnumbered(after).split("\n")).filter((p) => !p.common);
-  const count = Math.max(solid(parts.flatMap((p) => p.buffer1 ?? [])).length, solid(parts.flatMap((p) => p.buffer2 ?? [])).length);
+  const parts = diff(unnumbered(before).split("\n"), unnumbered(after).split("\n")).filter((p) => !p.same);
+  const count = Math.max(solid(parts.flatMap((p) => p.olds)).length, solid(parts.flatMap((p) => p.news)).length);
   return `Done.${count ? ` ${count} line${count === 1 ? "" : "s"} changed.` : ""}${warnings.map((w) => ` ${w}`).join("")}${others}${differs}${lines}`;
 }
 

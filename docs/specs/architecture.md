@@ -1,7 +1,7 @@
 # Architecture
 One Bun process, one SQLite file. Apple is the source of truth.
 ## Stack
-Bun, Hono, `bun:sqlite`, MCP SDK, remark, node-diff3, sharp, heic-convert, MuPDF.
+Bun, Hono, `bun:sqlite`, MCP SDK, remark, sharp, heic-convert, MuPDF.
 ## Parts
 | Part | Does |
 | --- | --- |

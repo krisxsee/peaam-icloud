@@ -4,6 +4,7 @@
 - AI knows which totals update by themselves and which it has to update.
 - AI sees the time a note last changed.
 - AI checks your recent edits before it answers from your notes. The README has a line to paste into Claude's instructions.
+- Long notes open and change faster.
 - Settings sections are now Account & devices and Connect AI, above Shared folders.
 - Unslopped the copy.
 ### Fixed

@@ -21,7 +21,6 @@
     "heic-convert": "^2.1.0",
     "hono": "^4.13.21",
     "mupdf": "^1.28.6",
-    "node-diff3": "^3.2.1",
     "remark-gfm": "^4.0.1",
     "remark-parse": "^11.0.0",
     "remark-stringify": "^11.0.0",

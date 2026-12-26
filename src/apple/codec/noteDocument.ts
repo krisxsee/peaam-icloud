@@ -7,7 +7,7 @@
  */
 
 import { clone, create, fromBinary, isFieldSet, toBinary } from "@bufbuild/protobuf";
-import { diffIndices } from "node-diff3";
+import { diff } from "../../diff.js";
 import {
   AttributeRunSchema,
   CharIDSchema,
@@ -404,10 +404,11 @@ export function computeSplices(oldText: string, newText: string, whole = false):
   const oldOffsets = lineStartOffsets(oldLines);
 
   const splices: Splice[] = [];
-  for (const hunk of diffIndices(oldLines, newLines)) {
-    const oldStart = oldOffsets[hunk.buffer1[0]]!;
-    const oldHunk = hunk.buffer1Content.join("");
-    const newHunk = hunk.buffer2Content.join("");
+  for (const { same, at, olds, news } of diff(oldLines, newLines)) {
+    if (same) continue;
+    const oldStart = oldOffsets[at]!;
+    const oldHunk = olds.join("");
+    const newHunk = news.join("");
     // A whole hunk keeps only its shared last line break, which holds the paragraph's place.
     const end = whole && oldHunk.endsWith("\n") && newHunk.endsWith("\n") ? 1 : 0;
     const inner = whole ? { start: 0, deleteLength: oldHunk.length - end, insertText: newHunk.slice(0, newHunk.length - end) } : computeSplice(oldHunk, newHunk);

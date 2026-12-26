@@ -1,4 +1,4 @@
-import { diffComm } from "node-diff3";
+import { diff } from "../diff";
 import type { ViewSize } from "../apple/codec/attachmentViewSize";
 import type { FormattedCell } from "../apple/codec/decodeTableRecord";
 import { findMarkdownTableBlocks } from "../apple/codec/markdownTable";
@@ -171,23 +171,23 @@ function pairItems(olds: OldItem[], news: string[]): (Pair | undefined)[] {
   const pairs: (Pair | undefined)[] = new Array(news.length);
   let i = 0;
   let j = 0;
-  for (const part of diffComm(olds.map((o) => o.text), news)) {
-    if (part.common) {
-      for (let k = 0; k < part.common.length; k++) pairs[j + k] = { old: olds[i + k]!, equal: true };
-      i += part.common.length;
-      j += part.common.length;
+  for (const part of diff(olds.map((o) => o.text), news)) {
+    if (part.same) {
+      for (let k = 0; k < part.olds.length; k++) pairs[j + k] = { old: olds[i + k]!, equal: true };
+      i += part.olds.length;
+      j += part.olds.length;
       continue;
     }
     let from = 0;
-    for (let k = 0; k < part.buffer2.length; k++) {
+    for (let k = 0; k < part.news.length; k++) {
       const text = news[j + k]!;
       // A changed drawing is a new one: nothing carries over, and diffing its long line would be slow.
       if (DRAWING_LINE.test(text)) continue;
-      const best = versionOf(text, part.buffer1, from);
+      const best = versionOf(text, part.olds, from);
       if (best >= 0) { pairs[j + k] = { old: olds[i + best]!, equal: false }; from = best + 1; }
     }
-    i += part.buffer1.length;
-    j += part.buffer2.length;
+    i += part.olds.length;
+    j += part.news.length;
   }
   return pairs;
 }

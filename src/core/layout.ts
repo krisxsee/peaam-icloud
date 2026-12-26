@@ -1,4 +1,4 @@
-import { diffComm, diffPatch } from "node-diff3";
+import { diff } from "../diff";
 import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "../apple/codec/noteAttachments";
 import type { FormatParagraph } from "../apple/codec/noteFormat";
 import { codeScanner, isLanguage } from "../apple/codec/parseNoteMarkdown";
@@ -125,7 +125,7 @@ export function versionOf(text: string, from: readonly string[], start: number):
 
 // What `to` changes in `from`, block by block: in a stretch that grew or shrank, each new block meets the old one it is a version of.
 function changes(from: string[], to: string[]): Change[] {
-  return diffPatch(from, to).flatMap(({ buffer1: { offset, chunk: olds }, buffer2: { chunk: news } }) => {
+  return diff(from, to).filter((p) => !p.same).flatMap(({ at: offset, olds, news }) => {
     const out: Change[] = [];
     let i = 0, j = 0;
     const until = (oldEnd: number, newEnd: number) => {
@@ -200,7 +200,7 @@ function weave(base: string[], now: string[], ai: string[], rows = false): { out
   }
   for (const u of users) {
     if (clashed.has(u)) continue;
-    for (const part of diffComm(flat(base.slice(u.start, u.end)), flat(u.to))) if (!part.common) user.push({ removed: part.buffer1, added: part.buffer2 });
+    for (const part of diff(flat(base.slice(u.start, u.end)), flat(u.to))) if (!part.same) user.push({ removed: part.olds, added: part.news });
   }
   const out: string[] = [];
   let at = 0;
@@ -232,15 +232,15 @@ export function sameRuns(a: string, b: string): Same[] {
   const pieces = (whole: string) => { const text = whole.slice(start, whole.length - end); return long ? text.match(/\S+\s*|\s+/g) ?? [] : [...text]; };
   const out: Same[] = start ? [{ a: 0, b: 0, length: start }] : [];
   let i = start, j = start;
-  for (const part of diffComm(pieces(a), pieces(b))) {
-    if (part.common) {
-      const length = size(part.common);
+  for (const part of diff(pieces(a), pieces(b))) {
+    if (part.same) {
+      const length = size(part.olds);
       out.push({ a: i, b: j, length });
       i += length;
       j += length;
     } else {
-      i += size(part.buffer1);
-      j += size(part.buffer2);
+      i += size(part.olds);
+      j += size(part.news);
     }
   }
   if (end) out.push({ a: i, b: j, length: end });

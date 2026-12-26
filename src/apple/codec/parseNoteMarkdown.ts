@@ -48,6 +48,11 @@ function highlightMarks(this: Processor) {
   });
 }
 
+// Symbols markdown could read, a list's start, an address, and spaces at the ends.
+const SYNTAX = /[\\`*_~[\]<>#&|=@\p{Cc}\ufdd0-\ufdef]|^[-+:\s]|^\d+[.)]|:\/|www|\s$/iu;
+/** Whether a line reads and writes as itself, so it can skip remark, which takes most of a note's time. */
+export const isPlain = (line: string): boolean => line !== "" && !SYNTAX.test(line);
+
 type ParseNoteMarkdownResult = { paragraphs: FormatParagraph[]; text: string; /** 0-based source line of each paragraph. */ lines: number[] };
 
 // A line's kind from its start, after any quote markers; the text may hold Apple's soft line breaks.
@@ -92,7 +97,7 @@ type NoteLine = LineStart & { inline?: string; code?: string; line: number };
 export function parseNoteMarkdown(source: string): ParseNoteMarkdownResult {
   const noteLines = readLines(source.split(/\r?\n/));
   // Parses each line's inline markdown as its own heading, so one parse covers all and no line affects another.
-  const inline = noteLines.filter((l) => l.inline !== undefined).map((l) => `# ${l.inline!.replace(/\r/g, " ").replace(/(?<=^|[ \t])#+[ \t]*$/, "\\$&")}`).join("\n");
+  const inline = noteLines.filter((l) => l.inline !== undefined && !isPlain(l.inline)).map((l) => `# ${l.inline!.replace(/\r/g, " ").replace(/(?<=^|[ \t])#+[ \t]*$/, "\\$&")}`).join("\n");
   const headings = markdown.parse(inline).children as Heading[];
   const paragraphs: FormatParagraph[] = [];
   const lines: number[] = [];
@@ -113,7 +118,7 @@ export function parseNoteMarkdown(source: string): ParseNoteMarkdownResult {
     // A <br> opens a body line below its own; in a heading, which is one line, it is a space.
     const rows: InlinePiece[][] = [[]];
     const joins = at.kind === "title" || at.kind === "heading" || at.kind === "subheading";
-    for (const piece of flattenInline(headings[next++]!.children, inline)) {
+    for (const piece of isPlain(marked) ? [{ text: marked, style: PLAIN_STYLE }] : flattenInline(headings[next++]!.children, inline)) {
       (joins ? [piece.text.replaceAll("\n", " ")] : piece.text.split("\n")).forEach((text, i) => {
         if (i > 0) rows.push([]);
         if (text) rows[rows.length - 1]!.push({ text, style: piece.style });

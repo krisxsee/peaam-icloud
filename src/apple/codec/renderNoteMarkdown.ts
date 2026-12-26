@@ -1,6 +1,6 @@
 /** Renders the formatting model as markdown, one line per note paragraph, each readable by itself. remark-stringify handles inline notation and escaping. */
 
-import type { Heading, Paragraph, PhrasingContent, Root } from "mdast";
+import type { Heading, Paragraph, PhrasingContent, Table } from "mdast";
 import remarkStringify, { type Options } from "remark-stringify";
 import {
   effectiveStart,
@@ -17,7 +17,7 @@ import {
 } from "./noteFormat.js";
 import { ListLayout } from "./listLayout.js";
 import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "./noteAttachments.js";
-import { isLanguage, markdown, parseNoteMarkdown } from "./parseNoteMarkdown.js";
+import { isLanguage, isPlain, markdown, parseNoteMarkdown } from "./parseNoteMarkdown.js";
 
 // remark-stringify escapes every symbol that could be syntax somewhere. These are plain text where they stand:
 const INERT = new RegExp(
@@ -49,7 +49,11 @@ const text: NonNullable<NonNullable<Options["handlers"]>["text"]> = (node, _, st
 
 const writer = markdown().use(remarkStringify, { bullet: "*", handlers: { text } }).freeze();
 /** Writes one block: symbols that mean nothing where they stand go out as they are. */
-export const write = (block: Root["children"][number]): string => show(writer.stringify({ type: "root", children: [block] }).replace(/\n$/, ""));
+export function write(block: Paragraph | Heading | Table): string {
+  const [only, more] = block.children;
+  if (block.type !== "table" && only?.type === "text" && !more && isPlain(only.value)) return (block.type === "heading" ? `${"#".repeat(block.depth)} ` : "") + only.value;
+  return show(writer.stringify({ type: "root", children: [block] }).replace(/\n$/, ""));
+}
 
 const HEADING_DEPTHS: Partial<Record<ParagraphKind, 1 | 2 | 3>> = {
   title: 1,
