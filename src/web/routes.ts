@@ -49,7 +49,7 @@ webRoutes.get("/", async (c) => {
   const account = webSessions.account(getCookie(c, WEB_COOKIE));
   if (account?.apple_status === "terms") return c.redirect(next ? `/settings?next=${encodeURIComponent(next)}` : "/settings");
   if (account && (!next || account.apple_status === "ok")) return c.redirect(next ?? "/settings");
-  return c.html(signInPage(next ?? "/settings", account?.apple_id));
+  return c.html(signInPage(next ?? "/settings", account?.apple_id, addon?.agree));
 });
 
 // The connector flow: checks the client and its redirect, then sign-in if needed, then consent with the folder picker.

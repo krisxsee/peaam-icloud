@@ -57,7 +57,7 @@ details p, .note { line-height: 1.4; text-wrap: balance; } details p { min-heigh
 /* A settings row that opens into more rows. */
 .group { max-width: none; text-align: left; } .group > summary { justify-content: flex-start; padding: 0; margin: 0; } .group > summary > svg { margin-right: calc(-1 * var(--space-4)); }
 .group .texts { color: var(--color-blue-700); } .group > div { min-height: 0; overflow: hidden; } .group .stack { padding-top: var(--space-24); }
-footer a { color: inherit; }
+footer a, .note a { color: inherit; } .note a { text-decoration: underline; } .note p + details { margin-top: var(--space-12); }
 .button { display: flex; align-items: center; justify-content: center; gap: var(--space-12); width: 100%; padding: var(--space-16) var(--space-12); border-radius: var(--radius-999); font: var(--text-button); color: var(--color-blue-900); background: var(--opacity-white-30); box-shadow: var(--glass); }
 /* Under the mouse a main button fades to a brighter fill, and on HDR screens its text to a brighter white. Both are backgrounds, so nothing covers the text. */
 @property --fill { syntax: "<percentage>"; inherits: false; initial-value: 100%; }
@@ -312,9 +312,9 @@ ${step(3, "Come back here and tap Try again")}
 
 export const webAccessPage = (next: string | null) => page("Web access", [webScreen("checkWeb")], { data: { next: next ?? "/settings" } });
 
-export function signInPage(next: string, prefillEmail?: string): string {
+export function signInPage(next: string, prefillEmail?: string, agree?: string): string {
   return page("Sign in", [
-    { id: "signin", title: "Sign in to iCloud", note: `<details><summary>How your sign-in stays private${icon("chev", 20)}</summary><p>We don't see your password. Your browser sends Apple a proof that you know it. This is called a zero-knowledge proof.</p></details>`, content: `<form class="stack" data-submit="startSignIn" novalidate>
+    { id: "signin", title: "Sign in to iCloud", note: `${agree ? `<p>${agree}</p>` : ""}<details><summary>How your sign-in stays private${icon("chev", 20)}</summary><p>We don't see your password. Your browser sends Apple a proof that you know it. This is called a zero-knowledge proof.</p></details>`, content: `<form class="stack" data-submit="startSignIn" novalidate>
 <label class="field">Apple ID<input id="email" type="email" autocomplete="username" enterkeyhint="next" placeholder="you@icloud.com" value="${esc(prefillEmail ?? "")}" required></label>
 <label class="field">Password<input id="password" type="password" autocomplete="current-password" enterkeyhint="go" placeholder="Your Apple password" required></label>
 ${errorLine}

@@ -12,6 +12,8 @@ export type Addon = {
   /** Answers a signed-in user's address the product doesn't know. */
   handle(req: Request, user: AddonUser): Promise<Response>;
   access(user: AddonUser): Access | null;
+  /** What signing in agrees to, as HTML, shown under the sign-in card. Optional. */
+  agree?: string;
   /** Files a report the user agreed to send from their AI. Optional. */
   report?(user: AddonUser, report: Report): Promise<"sent" | "busy" | "off" | "error">;
   /** Hears about a fault in the service, as it happens. Optional, never waited on. */
