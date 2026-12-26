@@ -2,9 +2,9 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DATA_DIR, WEB_SESSION_TTL } from "./config";
-import type { Embed, FolderMeta, NoteMeta } from "./core/index";
-import { packText, unpackText } from "./core/text";
-import { keyOf, lockKey, lookupHash, newAccountKey, openFor, openKey, sealFor, sha256, unlock, unlockWith } from "./crypto";
+import type { FolderMeta, NoteMeta } from "./core/index";
+import { NO_TEXT } from "./core/text";
+import { keyOf, lockKey, lookupHash, newAccountKey, openBytes, openFor, openKey, sealFor, sha256, unlock, unlockWith } from "./crypto";
 
 mkdirSync(DATA_DIR, { recursive: true });
 export const db = new Database(join(DATA_DIR, "app.db"), { create: true });
@@ -13,7 +13,7 @@ db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT N
 const metaGet = (key: string): string | null => db.query<{ value: string }, [string]>("SELECT value FROM meta WHERE key = ?").get(key)?.value ?? null;
 const metaPut = (key: string, value: string) => db.run("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", [key, value]);
 // Index and kept values share a version; an older layout is dropped and rebuilt from Apple on the next call.
-const CACHE_SCHEMA = "10";
+const CACHE_SCHEMA = "11";
 if (metaGet("index_schema") !== CACHE_SCHEMA) {
   db.exec("DROP TABLE IF EXISTS idx_folders; DROP TABLE IF EXISTS idx_notes; DROP TABLE IF EXISTS idx_sync; DROP TABLE IF EXISTS kept; DELETE FROM meta WHERE key LIKE '%:%';");
   metaPut("index_schema", CACHE_SCHEMA);
@@ -76,6 +76,8 @@ CREATE TABLE IF NOT EXISTS idx_notes (
   account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
   note_id TEXT NOT NULL,
   text BLOB,
+  body BLOB,
+  size INTEGER,
   text_tag TEXT,
   folder_id TEXT NOT NULL,
   modified INTEGER NOT NULL,
@@ -360,15 +362,15 @@ export const noteIndex = {
       "SELECT folder_id, title, parent_id FROM idx_folders WHERE account_id = ?",
     ).all(accountId).map((r) => ({ id: r.folder_id, title: openFor(accountId, r.title), parentId: r.parent_id }));
   },
-  /** The size of the account's stored text and its number of notes. */
-  weight: (accountId: string) => db.query<{ size: number; notes: number }, [string]>("SELECT coalesce(sum(length(text)), 0) size, count(*) notes FROM idx_notes WHERE account_id = ?").get(accountId)!,
+  /** The size of the account's text, before it was compressed, and its number of notes. */
+  weight: (accountId: string) => db.query<{ size: number; notes: number }, [string]>("SELECT coalesce(sum(size), 0) size, count(*) notes FROM idx_notes WHERE account_id = ?").get(accountId)!,
   loadNotes(accountId: string): NoteMeta[] {
     // Row by row, so the locked text never fills memory all at once.
-    return Array.from(db.query<{ note_id: string; text: Uint8Array | null; text_tag: string | null; folder_id: string; modified: number; created: number; tag: string | null }, [string]>(
-      "SELECT note_id, text, text_tag, folder_id, modified, created, tag FROM idx_notes WHERE account_id = ?",
+    return Array.from(db.query<{ note_id: string; text: Uint8Array | null; body: Uint8Array | null; size: number | null; text_tag: string | null; folder_id: string; modified: number; created: number; tag: string | null }, [string]>(
+      "SELECT note_id, text, body, size, text_tag, folder_id, modified, created, tag FROM idx_notes WHERE account_id = ?",
     ).iterate(accountId), (r) => {
-      const [title, snippet, body, embeds] = r.text ? (JSON.parse(openFor(accountId, r.text)) as [string, string, string, Embed[]?]) : ["", "", ""];
-      return { id: r.note_id, title, snippet, ...packText(body, embeds ?? []), folderId: r.folder_id, modified: r.modified, created: r.created, tag: r.tag ?? undefined, textTag: r.text_tag ?? undefined };
+      const [title, snippet, embeds] = r.text ? (JSON.parse(openFor(accountId, r.text)) as [string, string, NoteMeta["embeds"]]) : ["", ""];
+      return { id: r.note_id, title, snippet, embeds, text: r.body ? { data: openBytes(accountId, r.body), size: r.size! } : NO_TEXT, folderId: r.folder_id, modified: r.modified, created: r.created, tag: r.tag ?? undefined, textTag: r.text_tag ?? undefined };
     });
   },
   syncState(accountId: string): { token: string; complete: boolean } | null {
@@ -385,9 +387,8 @@ export const noteIndex = {
     db.run("DELETE FROM idx_folders WHERE account_id = ? AND folder_id = ?", [accountId, folderId]);
   },
   upsertNote(accountId: string, n: NoteMeta) {
-    const { body, embeds } = unpackText(n);
-    db.run("INSERT OR REPLACE INTO idx_notes (account_id, note_id, text, text_tag, folder_id, modified, created, tag) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-      [accountId, n.id, n.textTag === undefined ? null : sealFor(accountId, JSON.stringify([n.title, n.snippet, body, embeds])), n.textTag ?? null, n.folderId, n.modified, n.created, n.tag ?? null]);
+    db.run("INSERT OR REPLACE INTO idx_notes (account_id, note_id, text, body, size, text_tag, folder_id, modified, created, tag) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [accountId, n.id, n.textTag === undefined ? null : sealFor(accountId, JSON.stringify([n.title, n.snippet, n.embeds ?? []])), n.text.data && sealFor(accountId, n.text.data), n.text.size, n.textTag ?? null, n.folderId, n.modified, n.created, n.tag ?? null]);
   },
   deleteNote(accountId: string, noteId: string) {
     db.run("DELETE FROM idx_notes WHERE account_id = ? AND note_id = ?", [accountId, noteId]);
@@ -407,7 +408,7 @@ const MOST_KEPT = 50 * 1024 * 1024;
 export const kept = {
   get<T>(accountId: string, key: string): T | null {
     const row = db.query<{ value: Uint8Array }, [string, string, number]>("SELECT value FROM kept WHERE account_id = ? AND key = ? AND (expires_at IS NULL OR expires_at > ?)").get(accountId, key, now());
-    return row ? (JSON.parse(openFor(accountId, row.value)) as T) : null;
+    return row ? (JSON.parse(Bun.zstdDecompressSync(openBytes(accountId, row.value)).toString()) as T) : null;
   },
   /** Whether a value stands, without opening it. */
   has: (accountId: string, key: string): boolean => !!db.query("SELECT 1 FROM kept WHERE account_id = ? AND key = ?").get(accountId, key),
@@ -416,7 +417,7 @@ export const kept = {
     return db.query<{ key: string }, [string, string, string, number]>("SELECT key FROM kept WHERE account_id = ? AND key > ? AND key < ? AND (expires_at IS NULL OR expires_at > ?) ORDER BY key").all(accountId, prefix, `${prefix}~`, now()).map((r) => r.key);
   },
   put(accountId: string, key: string, value: unknown, ttlMs?: number) {
-    db.run("INSERT OR REPLACE INTO kept (account_id, key, value, expires_at) VALUES (?, ?, ?, ?)", [accountId, key, sealFor(accountId, JSON.stringify(value)), ttlMs === undefined ? null : now() + ttlMs]);
+    db.run("INSERT OR REPLACE INTO kept (account_id, key, value, expires_at) VALUES (?, ?, ?, ?)", [accountId, key, sealFor(accountId, Bun.zstdCompressSync(JSON.stringify(value))), ttlMs === undefined ? null : now() + ttlMs]);
     // What is kept for single notes has a ":" in its key. Past the most, the oldest written goes, so no account fills the disk.
     db.run(`DELETE FROM kept WHERE rowid IN (SELECT id FROM (SELECT rowid AS id, sum(length(value)) OVER (ORDER BY rowid DESC) AS size FROM kept WHERE account_id = ? AND key LIKE '%:%') WHERE size > ?)`, [accountId, MOST_KEPT]);
   },

@@ -12,7 +12,7 @@ Bun, Hono, `bun:sqlite`, MCP SDK, remark, sharp, heic-convert, MuPDF.
 | Apple | Sign-in relay, session, CloudKit, codec. |
 | Store | Everything below. |
 ## Data
-Everything a user wrote or signs in with is sealed with the account's key or hashed. Ids, dates, the kind of each signed-in device, the sync token and the call log are plain.
+Everything a user wrote or signs in with is sealed with the account's key or hashed. Note text and what is kept for notes are compressed first. Ids, dates, the kind of each signed-in device, the sync token and the call log are plain.
 
 | Data | Lives |
 | --- | --- |

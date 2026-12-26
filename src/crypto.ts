@@ -35,18 +35,18 @@ export const supportCode = (accountId: string): string => createHash("sha256").u
 /** A keyed signature: a value the service handed out comes back only unchanged. */
 export const sign = (value: string): string => createHmac("sha256", signKey).update(value).digest("base64url");
 
-function sealWith(key: Uint8Array, value: string): Uint8Array {
+function sealWith(key: Uint8Array, value: string | Uint8Array): Uint8Array {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const cipher = createCipheriv("aes-256-gcm", key, iv);
-  const box = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  const box = Buffer.concat([cipher.update(value), cipher.final()]);
   return Buffer.concat([iv, box, cipher.getAuthTag()]);
 }
 
-function openWith(key: Uint8Array, blob: Uint8Array): string {
+function openWith(key: Uint8Array, blob: Uint8Array): Buffer {
   const b = Buffer.from(blob);
   const decipher = createDecipheriv("aes-256-gcm", key, b.subarray(0, 12));
   decipher.setAuthTag(b.subarray(b.length - 16));
-  return Buffer.concat([decipher.update(b.subarray(12, b.length - 16)), decipher.final()]).toString("utf8");
+  return Buffer.concat([decipher.update(b.subarray(12, b.length - 16)), decipher.final()]);
 }
 
 // Each account's random key seals all it owns. Disk holds it locked by the user's secret mixed with the master.
@@ -58,7 +58,7 @@ export const newAccountKey = (): Buffer => Buffer.from(crypto.getRandomValues(ne
 export const lockKey = (secret: string, key: Buffer): Uint8Array => sealWith(slotKey(secret), key.toString("base64"));
 export function openKey(secret: string, slot: Uint8Array): Buffer | null {
   try {
-    return Buffer.from(openWith(slotKey(secret), slot), "base64");
+    return Buffer.from(openWith(slotKey(secret), slot).toString(), "base64");
   } catch {
     return null;
   }
@@ -82,8 +82,9 @@ export function lockIdle(ms: number, busy: (accountId: string) => boolean) {
   for (const [id, e] of unlocked) if (Date.now() - e.usedAt > ms && !busy(id)) unlocked.delete(id);
 }
 
-export const sealFor = (accountId: string, value: string): Uint8Array => sealWith(keyOf(accountId), value);
-export const openFor = (accountId: string, blob: Uint8Array): string => openWith(keyOf(accountId), blob);
+export const sealFor = (accountId: string, value: string | Uint8Array): Uint8Array => sealWith(keyOf(accountId), value);
+export const openFor = (accountId: string, blob: Uint8Array): string => openBytes(accountId, blob).toString();
+export const openBytes = (accountId: string, blob: Uint8Array): Buffer => openWith(keyOf(accountId), blob);
 
 export function token(bytes = 32): string {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(bytes))).toString("base64url");
