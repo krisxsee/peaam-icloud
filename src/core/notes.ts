@@ -573,7 +573,8 @@ function draftContext(client: AppleClient, index: AccountIndex, allowed: Set<str
   return {
     tagsReady: index.ready,
     unlinked,
-    answers: { live: [], plain: [] },
+    results: new Map(d?.classified.embedSlots.flatMap((s, i) => (s.kind === "attachment" && s.ref.typeUti === MATH_RESULT_UTI ? [[i, d.displays[i]!.replace(/^\s*=\s*/, "").trim()] as const] : []))),
+    answers: { live: [], plain: [], old: [] },
     paragraphs: d?.classified.format ?? [],
     slotsOf: (para) => bySlot[para] ?? [],
     cardsByUrl,
@@ -927,6 +928,7 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
   if (attached.length) warnings.push(`Attached: ${attached.join(", ")}.`);
   if (ctx.answers.live.length) warnings.push(`Saved as live math: ${ctx.answers.live.join(", ")}.`);
   if (ctx.answers.plain.length) warnings.push(`Saved as plain text, to update by edit when a value above changes: ${ctx.answers.plain.join(", ")}.`);
+  if (ctx.answers.old.length) warnings.push(`May be out of date until Apple Notes works them out again: ${ctx.answers.old.join(", ")}.`);
   ops.push(...(await Promise.all(uploads)).flat());
   // Embeds no paragraph keeps go to the note's trash; an older version brings them back under their own ids.
   const live = new Set(slots.flatMap((s) => (s.kind === "attachment" ? [s.ref.attachmentIdentifier] : [])));

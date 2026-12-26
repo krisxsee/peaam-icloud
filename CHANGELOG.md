@@ -6,6 +6,8 @@
 - AI checks your recent edits before it answers from your notes. The README has a line to paste into Claude's instructions.
 - Settings sections are now Account & devices and Connect AI, above Shared folders.
 - Unslopped the copy.
+### Fixed
+- When AI changes a number, the totals under it change at once.
 ### Security
 - An unknown app shows its address, and gets access only after you tick that you started it yourself.
 - Drawings and pictures from the web open on servers that hold no accounts.

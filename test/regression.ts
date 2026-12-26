@@ -342,6 +342,14 @@ try {
   finds.forEach((r, i) => expect(/note:([0-9A-F-]{36})/.exec(r.text)?.[0] === trip, `search ${i + 1} put another note first: ${r.text.slice(0, 300)}`));
   done();
 
+  start("change a number, and its totals follow");
+  const sums = /note:[0-9A-F-]{36}/.exec((await call("create", { folder: FOLDER, markdown: `# Core sums ${stamp}\nfence = 1200€\nsoil = 300€\ntotal = fence + soil\n**total = 1500€**\nhalf = total / 4\nhalf = 375€\nrope = 4.50 + 2.25\nrope = 6.75` })).text)![0];
+  const summed = await call("edit", { reference: sums, edits: [{ old: "1200", new: "1350" }] }), sumsNow = await read(sums);
+  expect(sumsNow.includes("**total = 1650€**") && sumsNow.includes("half = 412.50€"), sumsNow);
+  expect(/plain text[^.]*rope = 6\.75/.test(summed.text), `the plain total isn't named: ${summed.text.slice(0, 400)}`);
+  await call("delete", { references: [sums] });
+  done();
+
   start("go back past every step");
   const lastSketches = await drawings(trip), gone = await call("edit", { reference: trip, restore: first });
   expect(!gone.error, gone.text.slice(0, 300));
