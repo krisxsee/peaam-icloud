@@ -35,7 +35,7 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - HTTP 421, 450 or 401 means a dead session: renew, keys, retry once.
 - Client identity: `clientBuildNumber` and `clientMasteringNumber` from `data-cw-private-build-number` on www.icloud.com, `ckjsBuildVersion` and `ckjsVersion` from `/applications/notes3/current/en-us/index.html`. Records carry device id "2".
 ## Notes and folders
-- Note: `TitleEncrypted` and `SnippetEncrypted` are base64 UTF-8. `TextDataEncrypted` is gzip over `versioned_document.Document` wrapping `topotext.String`. `TextDataAsset` marks huge read-only notes.
+- Note: `TitleEncrypted` and `SnippetEncrypted` are base64 UTF-8. The title is the first line; a long one is cut at a word near 70 characters and ends with …. The snippet is the rest of that line, or else the next line, cut at 255 characters, and empty when nothing follows. Seen on Mac. `TextDataEncrypted` is gzip over `versioned_document.Document` wrapping `topotext.String`. `TextDataAsset` marks huge read-only notes.
 - Note text ends with a newline, or a Mac adds one and saves the note.
 - Recently Deleted: folder `TrashFolder-CloudKit`. Notes stay live and move out to restore.
 - Quick Notes: `Note_UserSpecific.IsSystemPaper` 1, shown as folder `SystemPaper-CloudKit` from its `Folder_UserSpecific` record. The note's `Folder` stays Notes, so read both. The mark can arrive long after the note. Only devices move notes in or out.

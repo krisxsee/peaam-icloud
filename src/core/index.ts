@@ -246,7 +246,7 @@ function trim(accountId: string, index: AccountIndex): number {
   makeRoom(index);
   return cut;
 }
-// A note's title as the user sees it: its whole first line without embeds. Apple stores it cut to 76 characters.
+// A note's title as the user sees it: its whole first line without embeds. Apple stores a long one cut, ending with ….
 export const titleOf = (text: string): string => text.split("\n", 1)[0]!.replaceAll(OBJECT_REPLACEMENT_CHARACTER, "").trim();
 
 // A stored format this service can't read, which may mean Apple changed it.

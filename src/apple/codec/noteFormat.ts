@@ -52,12 +52,10 @@ export const MARK_OPEN = /<mark(?:\s+color="([a-z]+)")?\s*>/i;
 // The opening tag read renders for a highlight color: bare for orange, Apple's default.
 export const markOpen = (name: string) => (name === "orange" ? "<mark>" : `<mark color="${name}">`);
 
-// Apple offers five highlight colors. A bare <mark> is orange, its default; any other name maps to the nearest.
-const HIGHLIGHT_NEAREST: Record<string, number> = { green: 4, yellow: 3, red: 2, cyan: 4, teal: 4, magenta: 2, violet: 1, indigo: 5, lime: 4, amber: 3, coral: 2, salmon: 2, gold: 3, aqua: 4, navy: 5, lavender: 1, rose: 2, peach: 3 };
+// Notes offers five highlight colors. A bare <mark>, or one it doesn't name, is orange, its default.
 export function highlightIndex(color: string | undefined): number {
-  const name = (color ?? "orange").toLowerCase();
-  const index = HIGHLIGHT_NAMES.indexOf(name as (typeof HIGHLIGHT_NAMES)[number]);
-  return index > 0 ? index : (HIGHLIGHT_NEAREST[name] ?? 3);
+  const index = HIGHLIGHT_NAMES.indexOf((color ?? "orange").toLowerCase() as (typeof HIGHLIGHT_NAMES)[number]);
+  return index > 0 ? index : 3;
 }
 
 export interface InlineSpan extends InlineStyle {

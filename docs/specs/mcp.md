@@ -99,7 +99,7 @@ A note is one markdown document, and each line break is a paragraph. Beyond stan
 | `+ item` | Dashed list |
 | `---` on its own line | Divider |
 | `==text==` | Orange highlight |
-| `<mark color="purple\|pink\|mint\|blue">` | Other highlights |
+| `<mark color="purple\|pink\|orange\|mint\|blue">` | Highlight in one of Notes' five colors; any other name is orange |
 | `![name](address)` | The file at its own address, any type, up to 25 MB |
 | `![name](url "photo")` | The photo the page shows in link previews, a size after it. A page without one becomes a card. |
 | `![name](url "small\|large")` | Preview card |

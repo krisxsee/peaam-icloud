@@ -2,30 +2,32 @@ import { recordRef, type CloudKitRecord } from "./cloudkit.js";
 
 // Field sets for `records/modify`, matching what Apple's own clients send.
 
-// Cuts a long first line at a word within 76 characters; devices derive the title again on their own edits.
+// Cuts a long first line at a word within 76 characters and ends it with …, as a Mac stores it; devices derive the title again on their own edits.
 const TITLE_MAX_LENGTH = 76;
 
-const SNIPPET_MAX_LENGTH = 500;
+// A Mac cuts the snippet at 255 characters, mid-word.
+const SNIPPET_MAX_LENGTH = 255;
 
-// Apple stores this placeholder as the snippet of a note with nothing after its first line.
-const EMPTY_SNIPPET_PLACEHOLDER = "No additional text";
-
-// The title Apple stores: the first line, cut at a word within 76 characters.
-function deriveNoteTitle(text: string): string {
+// The part of the first line the title keeps: all of it, or up to a word within 76 characters.
+function titlePart(text: string): string {
   const lineEnd = text.indexOf("\n");
   const firstLine = lineEnd === -1 ? text : text.slice(0, lineEnd);
-  if (firstLine.length <= TITLE_MAX_LENGTH) {
-    return firstLine;
-  }
+  if (firstLine.length <= TITLE_MAX_LENGTH) return firstLine;
   const wordBoundary = firstLine.lastIndexOf(" ", TITLE_MAX_LENGTH);
   return wordBoundary > 0 ? firstLine.slice(0, wordBoundary) : firstLine.slice(0, TITLE_MAX_LENGTH);
 }
 
+// The title Apple stores: the first line, or its cut part ending with ….
+function deriveNoteTitle(text: string): string {
+  const part = titlePart(text), lineEnd = text.indexOf("\n");
+  return part.length < (lineEnd === -1 ? text.length : lineEnd) ? `${part}…` : part;
+}
+
+// The rest of a cut first line, or else the next line; empty when nothing follows.
 function deriveNoteSnippet(text: string): string {
-  const afterTitle = text.slice(deriveNoteTitle(text).length).replace(/^\s+/, "");
+  const afterTitle = text.slice(titlePart(text).length).replace(/^\s+/, "");
   const lineEnd = afterTitle.indexOf("\n");
-  const snippet = (lineEnd === -1 ? afterTitle : afterTitle.slice(0, lineEnd)).slice(0, SNIPPET_MAX_LENGTH);
-  return snippet.length > 0 ? snippet : EMPTY_SNIPPET_PLACEHOLDER;
+  return (lineEnd === -1 ? afterTitle : afterTitle.slice(0, lineEnd)).slice(0, SNIPPET_MAX_LENGTH);
 }
 
 /** Text as CloudKit stores an encrypted string field: UTF-8 in base64. */

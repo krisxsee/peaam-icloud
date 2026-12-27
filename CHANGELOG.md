@@ -1,6 +1,7 @@
 # Changelog
 ## Unreleased
 ### Changed
+- Highlights use only Notes' five colors; any other color becomes orange.
 - When your undo request fits several versions, AI restores the latest and offers the others.
 - Math AI writes is saved as text, and Apple Notes works out its answers on your device.
 - AI sees the time a note last changed.
@@ -18,6 +19,7 @@
 - Unslopped the copy.
 - A code block holds only the code, without a line for its language.
 ### Fixed
+- A long title ends with … and the preview under it matches what Notes shows.
 - Sign-in limits count per Apple ID, so people on one Wi-Fi never lock each other out.
 - When Apple can't be reached or is busy, AI says so and sends your change again, never twice.
 - When your iCloud storage is full, AI says nothing was saved, names the file that doesn't fit and how to free space.
