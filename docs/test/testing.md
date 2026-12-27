@@ -5,7 +5,7 @@ Three tests prove that [requirements.md](../requirements.md) holds.
 |---|---|---|---|
 | `bun test` | Does Peaam's own code work, such as joining the user's edits with the AI's? It runs the real code, so the answer is reliable. | On each push, by itself | 25 seconds |
 | `bun run check` | Does Apple accept and save the note? Only real Apple Notes can tell. | Before a release, by hand | 1 minute |
-| [AI chats](ai-chats.md) | Does a real AI understand people and get it right the first time? | When the user asks, by hand | The length of the chats |
+| [User tests](user-tests.md) | Does a real AI understand people and get it right the first time? | When the user asks, by hand | The length of the chats |
 
 Whether a note looks right on an iPhone, only a person looking at it can tell.
 ## Rules

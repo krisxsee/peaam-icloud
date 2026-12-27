@@ -65,7 +65,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - For 7 days, the user can bring back an earlier version of a note exactly as it was, files included. Past 50 MB in one account, the oldest go sooner.
 - A version is kept after every AI edit, and before one when the user changed the note since. After a day, the last of each hour stays, and the oldest.
 - "Undo that" brings back the version before the AI's last edit. The version left is kept, so redo brings it back, the user's typing included.
-- When the request fits several versions, the AI asks which one, by time and change.
+- When the request fits several versions, the latest returns, and the AI names the others by time and change and offers them.
 - The reply shows what left the note and what came back.
 ## Organize
 - A note keeps its content and links wherever it moves and whatever its name.

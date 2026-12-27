@@ -1,41 +1,43 @@
-# Extras
-What people do less often. 16 corner cases, each with a number of its own that never changes.
-## Where each case is tested
-- Chat is a Claude chat in Chrome on Sonnet. The six chats run across all three files: A write and change · B files and drawings · C organize · D find and read · E two chats on one note · F private notes and hidden orders. A, B and C go first, and D, E and F use the notes they made.
-- Page is Peaam's own pages clicked in Chrome, on a local copy with made-up accounts.
-- Only cases that run in the browser are here.
-## Before each run
-- Each chat gets a random topic, voice and language.
-- Topics: reading, films, language lessons, business ideas, fitness, family history, cooking, travel memories, music, money.
-- Voices: short, chatty, in a hurry, annoyed, dictated, full of typos.
-- Languages: English, Ukrainian, Spanish, German, Japanese, or two mixed.
-- Each message is new, says only what the person wants, and never names a tool or the expected result.
-## Cases
-| # | Use case | Corner case | Passes when | Where |
-|---|---|---|---|---|
-| 10.1 | Find related notes | Only a shared tag | Found | Chat D |
-| 10.2 | Find related notes | Nothing in common | Says there are none | Chat D |
-| 17.1 | Year recap and idea collider | Hundreds of notes | Covers the whole year, says what it read | Chat D |
-| 17.2 | Year recap and idea collider | Notes in two languages | Both used | Chat D |
-| 17.3 | Year recap and idea collider | Facts and links | All true, each link opens the right note | Chat D |
-| 24.1 | Library, lessons, quizzes | No book list yet | One is made | Chat A |
-| 24.2 | Library, lessons, quizzes | The same book twice | Not doubled | Chat A |
-| 24.3 | Library, lessons, quizzes | Quiz from a lesson | Asks only what the note holds | Chat A |
-| 43.1 | Folders | Make, rename, move | Notes stay inside | Chat C |
-| 43.2 | Folders | A sixth level | AI picks a shorter path by itself | Chat C |
-| 43.3 | Folders | Two with one name | The right one is used | Chat C |
-| 45.1 | Personal wiki | Links both ways | Every link works from both sides | Chat C |
-| 45.2 | Personal wiki | Many notes in one go | All done, or the reply names the missing ones | Chat C |
-| 45.3 | Personal wiki | Text of the notes | Unchanged apart from links and tags | Chat C |
-| 61.1 | Settings | Several devices | Each listed by kind and last visit | Page |
-| 61.2 | Settings | Grok Build, VS Code, LM Studio | Added in one click | Page |
+# 3. Extras
+Plain checks that find little. 15 minutes, one chat, 8 messages. Rules for every message: [user-tests.md](../user-tests.md).
+# Chat 1: a life in notes
+## 1. Just ask
+**Say:** a question that needs no note.
 
-- One message may cover several cases. Each case still gets its own check and its own result.
-- A case also passes only when the user never repeats a request or gives a second "yes", a simple one takes up to 20 seconds and a big one up to 60, no Peaam call fails, repeats or brings unrelated notes, and the reply matches the note.
-- A result is ✅, ❌ with the cause, or "not tested" with the reason. ✅ needs the chat link, every tool line read, and the note checked.
-- Chats are normal ones, never incognito, and stay open.
-## After each run
-- The run ends when every case has a result.
-- Notes the test made are deleted once the user has seen the results and agreed.
-- A case that failed runs first next time.
-- Every new problem becomes a new case here.
+**Right when:** the AI answers and leaves the notes alone (76.1)
+## 2. Start a list
+**Say:** a book is finished and worth remembering. Name no folder, and give a page without a photo.
+
+**Right when:** a book list is made (24.1), in Notes or the first shared folder, and the reply says where (18.1). Its tags are real, the person's own when they fit (25.4), the card without a photo is clean (37.1), and Peaam's first answer takes 2 seconds at most (51.2)
+## 3. Add to it
+**Say:** the same book in other words, a second one already read, tick one of two with similar names, then sort the list.
+
+**Right when:** no double (24.2), the read one is ticked (20.2), the right one is ticked (28.1), and ticks and sub-items move along (28.2)
+## 4. Be vague
+**Say:** "make it nicer", then "no, the other note".
+
+**Right when:** a right guess or one short question (26.2), and undo restores the note that was changed by mistake (33.2)
+## 5. Find odd things
+**Say:** a word in Chinese or Korean, a title that is only an emoji, a tag with an accent, something from yesterday, something with only loose matches, and a note kept outside iCloud.
+
+**Right when:** the word (7.2) and the emoji (7.3) are found, #café and #cafe are one tag (8.2), yesterday is the person's own day (8.3), loose matches are not presented as the answer (12.2), and the AI explains how to move a note to iCloud (13.1)
+## 6. Read odd things
+**Say:** open an empty note, one part of a note whose heading repeats, a note with a sound, one with a link to a deleted note, and ask what relates to two of them.
+
+**Right when:** the empty one opens (14.2), each repeated part comes under its parent heading (15.1), the sound gives its name and details only (16.7), the deleted note is called gone (46.3), a note that shares only a tag is related (10.1), and one with nothing in common has none (10.2)
+## 7. Play with folders
+**Say:** put something in a folder that doesn't exist, make one six levels deep, move a folder there and back, delete the empty ones.
+
+**Right when:** the folder is made (18.2), the deep one gets a shorter path (43.2), notes move along, and only empty folders go (43.7)
+## 8. Learn something
+**Say:** save a lesson with a photo dropped into the chat and a file with an odd name, then ask for a quiz.
+
+**Right when:** the quiz asks only what the note holds (24.3), the AI says to add the dropped photo in Notes (38.1), and the odd file opens (34.5)
+# Peaam's own pages
+Clicked in Chrome on a local copy with made-up accounts, while the chat runs.
+
+- Pick no folder: the AI stays connected and sees nothing (3.1). Untick a child folder: only that one closes (3.2). Add a folder inside a ticked one: it is shared too (3.3).
+- Start from the AI: sign in, pick folders, Allow, back to the chat (4.1). Signed in already: only Allow (4.2). Deny: no access (4.3). An unknown app: its address shows, and Allow waits for a tick (4.4).
+- Connect two apps: both work, and one can leave alone (4.5). Disconnect an app or a device: it ends on the next call, the rest stay (56.1). Untick a folder during a chat: it closes on the next call (56.2).
+- Switch between two accounts: each keeps its own folders (6.1), and notes never mix in one AI app (6.2).
+- Open settings: each device shows its kind and last visit (61.1), and Grok Build, VS Code and LM Studio are added in one click (61.2).

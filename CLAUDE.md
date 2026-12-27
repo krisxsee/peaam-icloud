@@ -38,6 +38,5 @@ Tests are designed based on docs before implementation. A passing test must mean
 - [architecture.md](docs/specs/architecture.md): how and where.
 - [apple.md](docs/specs/apple.md): Apple's side.
 - [testing.md](docs/test/testing.md): how Peaam is tested, and the rules for tests.
-- [ai-chats.md](docs/test/ai-chats.md): what a user asks, and how well AI does it.
-- [user-tests/](docs/test/user-tests/): what a user meets in the browser, case by case, in three groups by importance.
+- [user-tests.md](docs/test/user-tests.md): how a person's real use is tested in Claude chats, with every case in [three groups](docs/test/user-tests/) by importance.
 - [CHANGELOG.md](CHANGELOG.md): what changed, per version.
