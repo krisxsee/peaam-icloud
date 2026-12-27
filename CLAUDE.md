@@ -29,6 +29,11 @@ Instant performance. Fewest passes over the same work. Prefer platform-native so
 ### Commit style
 All lowercase. type: what was done in 1-7 words. Types: feat, fix, refactor, perf, docs, chore. One line only, nothing else.
 # Knowledges
+### Regression testing
+- A run takes 1 minute at most.
+- The fewest notes and calls possible.
+- As reliable as possible, and covering the product well.
+- No fake Apple.
 ### Testing the MCP
 Test only on the deployed service, and only when the user asks for a test. Never ask the user to sign in, open a session or check anything.
 - Haiku and Sonnet do every test as the `notes-user` agent, which holds only Apple Notes and the web, never the codebase. They get only a folder and plain, brief messages as a user would write them, with no hint about tools, search or formatting. A hint hides the fault the test should find. Your own hand-written calls prove nothing.
