@@ -12,7 +12,7 @@ Bun, Hono, `bun:sqlite`, MCP SDK, remark, sharp, heic-convert, MuPDF.
 | Apple | Sign-in relay, session, CloudKit, codec. |
 | Store | Everything below. |
 ## Data
-Everything a user wrote or signs in with is sealed with the account's key or hashed. Note text and what is kept for notes are compressed first. Ids, dates, the kind of each signed-in device, the sync token and the call log are plain.
+Everything a user wrote or signs in with is sealed with the account's key or hashed. Note text and what is kept for notes are compressed first. Ids, dates, the kind of each signed-in device, the sync token, the call log and the count of requests to Apple are plain.
 
 | Data | Lives |
 | --- | --- |
@@ -26,6 +26,7 @@ Everything a user wrote or signs in with is sealed with the account's key or has
 | OAuth tokens, browser sign-in | Until they expire |
 | Failed sign-in counts | 1 day |
 | Each tool call's time, tool, duration and outcome, with the reason when it failed, cut before any quoted text | 90 days |
+| Requests to Apple for each account, counted by minute, kind and Apple's answer: resends, background work and file transfers too, the sign-in itself left out | 90 days |
 
 An account and all of this lives until the user signs out all devices or 30 idle days.
 ## Keys

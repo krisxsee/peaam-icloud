@@ -117,6 +117,14 @@ CREATE TABLE IF NOT EXISTS calls (
   why TEXT
 );
 CREATE INDEX IF NOT EXISTS calls_at ON calls (at);
+CREATE TABLE IF NOT EXISTS apple_requests (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  at INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  answer TEXT NOT NULL,
+  count INTEGER NOT NULL,
+  PRIMARY KEY (at, account_id, kind, answer)
+) WITHOUT ROWID;
 `);
 // Calls saved before reasons were kept have none.
 if (!db.query("SELECT 1 FROM pragma_table_info('calls') WHERE name = 'why'").get()) db.exec("ALTER TABLE calls ADD COLUMN why TEXT");
@@ -285,13 +293,17 @@ export const signinFails = {
   },
 };
 
-// One row per tool call, with the reason when it failed and without its content, kept 90 days.
+// One row per tool call, with the reason when it failed and without its content, and the number of requests to Apple by minute, kept 90 days.
 export const calls = {
   add(accountId: string, tool: string, ms: number, why: string | null) {
     db.run("INSERT INTO calls (account_id, at, tool, ms, ok, why) VALUES (?, ?, ?, ?, ?, ?)", [accountId, now(), tool, ms, why === null ? 1 : 0, why]);
   },
+  /** Counts a request to Apple in its minute. An account erased meanwhile gets no row. */
+  apple(accountId: string, kind: string, answer: string) {
+    db.run("INSERT INTO apple_requests SELECT id, ?, ?, ?, 1 FROM accounts WHERE id = ? ON CONFLICT DO UPDATE SET count = count + 1", [Math.floor(now() / 60_000) * 60_000, kind, answer, accountId]);
+  },
   sweep() {
-    db.run("DELETE FROM calls WHERE at < ?", [now() - 90 * 24 * 60 * 60 * 1000]);
+    for (const table of ["calls", "apple_requests"]) db.run(`DELETE FROM ${table} WHERE at < ?`, [now() - 90 * 24 * 60 * 60 * 1000]);
   },
 };
 

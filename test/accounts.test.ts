@@ -47,13 +47,17 @@ describe("time", () => {
     kept.put(id, "a:1", 1, DAY);
     kept.put(id, "tags", 1);
     calls.add(id, "read", 1, null);
+    calls.apple(id, "records/lookup", "ok"); calls.apple(id, "records/lookup", "ok"); calls.apple(id, "records/lookup", "THROTTLED");
+    expect(db.query("SELECT answer, count FROM apple_requests WHERE account_id = ? ORDER BY answer").all(id)).toEqual([{ answer: "THROTTLED", count: 1 }, { answer: "ok", count: 2 }]);
     signinFails.put("k", { count: 1, strikes: 0, until: 0, last: Date.now() });
     later(2 * DAY);
     kept.sweep(); calls.sweep(); signinFails.sweep();
-    expect([count("kept"), count("calls"), signinFails.get("k")]).toEqual([1, 1, null]);
+    expect([count("kept"), count("calls"), count("apple_requests"), signinFails.get("k")]).toEqual([1, 1, 2, null]);
     later(89 * DAY);
     calls.sweep();
-    expect(count("calls")).toBe(0);
+    expect([count("calls"), count("apple_requests")]).toEqual([0, 0]);
+    calls.apple("erased", "records/lookup", "ok");
+    expect(db.query("SELECT 1 FROM apple_requests WHERE account_id = 'erased'").get()).toBeNull();
   });
 });
 

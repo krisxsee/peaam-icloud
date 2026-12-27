@@ -2,7 +2,7 @@ import { ICLOUD, absorbCookies, cookieHeader, type Jar } from "./session";
 import { BASE_URL } from "../config";
 import { alert, calling } from "../alert";
 import { supportCode } from "../crypto";
-import { accounts, webVersion, type Account, type AppleState } from "../store";
+import { accounts, calls, webVersion, type Account, type AppleState } from "../store";
 import { NOTES_ZONE, type CloudKitRecord, type RecordDelete, type RecordUpdate } from "./codec/cloudkit";
 
 const SETUP = "https://setup.icloud.com/setup/ws/1";
@@ -108,6 +108,10 @@ const busy = (res: Response, data: any, body: any): boolean =>
   res.status === 503 || TRY_AGAIN.test(data?.serverErrorCode) ||
   (body?.atomic !== false && [...(data?.records ?? []), ...(data?.zones ?? [])].some((r: any) => TRY_AGAIN.test(r.serverErrorCode) || BUSY_REASON.test(r.reason)));
 
+/** Apple's answer in a word: ok, its first error code, or the HTTP status of a refusal without one. */
+const answerOf = (res: Response, data: any): string =>
+  String(data?.serverErrorCode ?? [data?.records, data?.zones, data?.assets].flatMap((l) => (Array.isArray(l) ? l : [])).find((r) => r?.serverErrorCode)?.serverErrorCode ?? (res.ok ? "ok" : res.status));
+
 export type ModifyResult = { recordName: string; ok: true; record: CloudKitRecord } | { recordName: string; ok: false; code: string; reason: string };
 
 export class AppleClient {
@@ -168,20 +172,21 @@ export class AppleClient {
     return this.exchange(url, () => fetch(url, { method: "POST", headers: icloudJson(this.state.jar), body: JSON.stringify(body), signal: AbortSignal.timeout(wait) }));
   }
 
-  // Makes every Apple call: logs failures and calls over two seconds, saves changed cookies, parses the answer.
+  // Makes every Apple call: counts it, logs failures and calls over two seconds, saves changed cookies, parses the answer.
   private async exchange(url: string, send: () => Promise<Response>): Promise<{ res: Response; data: any }> {
     const before = cookieHeader(this.state.jar);
     const t0 = performance.now();
-    const label = url.replace(/^https?:\/\/[^/]+/, "").replace(/\?.*/, "");
-    const res = await send().catch((e) => { answered(this.accountId, false); throw e; });
+    const label = url.replace(/^https?:\/\/[^/]+/, "").replace(/\?.*/, ""), kind = label.replace(/^.*\/(private|ws\/1)\//, "");
+    const res = await send().catch((e) => { calls.apple(this.accountId, kind, "none"); answered(this.accountId, false); throw e; });
     if (res.ok || res.status >= 500 || res.status === 429) answered(this.accountId, res.ok);
     const ms = Math.round(performance.now() - t0);
     if (!res.ok || ms > 2000) console.warn(`[apple] ${supportCode(this.accountId)} ${res.status} ${label} ${ms}ms`);
     absorbCookies(this.state.jar, res);
     if (cookieHeader(this.state.jar) !== before) accounts.saveState(this.accountId, this.state);
-    const text = await res.text();
+    const text = await res.text().catch((e) => { calls.apple(this.accountId, kind, "none"); throw e; });
     let data: any = null;
     try { data = JSON.parse(text); } catch { data = { reason: text.slice(0, 300) }; }
+    calls.apple(this.accountId, kind, answerOf(res, data));
     return { res, data };
   }
 
@@ -334,8 +339,9 @@ export class AppleClient {
     const data = await this.ck("assets/upload", { tokens: [{ recordName: input.recordName, recordType: input.recordType, fieldName: input.fieldName }], zoneID: NOTES_ZONE });
     const url = data?.tokens?.[0]?.url;
     if (typeof url !== "string") throw new CloudKitError(200, undefined, "No upload URL returned");
-    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: await input.bytes, signal: AbortSignal.timeout(30_000) });
+    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: await input.bytes, signal: AbortSignal.timeout(30_000) }).catch((e) => { calls.apple(this.accountId, "upload", "none"); throw e; });
     const body: any = await res.json().catch(() => null);
+    calls.apple(this.accountId, "upload", answerOf(res, body));
     if (!res.ok || !body?.singleFile?.receipt) throw new CloudKitError(res.status, undefined, `Asset upload failed with ${res.status}`);
     return body.singleFile;
   }

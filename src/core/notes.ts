@@ -17,7 +17,7 @@ import { buildTableDocument } from "../apple/codec/tableSeed";
 import { decodeViewSize, encodeViewSize, userSpecificRecordName, type ViewSize } from "../apple/codec/attachmentViewSize";
 import { defaultSizeOf, HASHTAG_UTI, kindOf, LINK_UTI, MATH_RESULT_UTI, mimeOf, PAPER_UTI, sizesOf, TABLE_UTI, URL_PREVIEW_UTI, utiOfName } from "../apple/codec/uti";
 import { RETRY_MS } from "../config";
-import { grants, kept, noteIndex, replicaId } from "../store";
+import { calls, grants, kept, noteIndex, replicaId } from "../store";
 import { applyEdits, CARD_LINES, cardDisplay, drawingLine, EditRefused, Fault, fileDisplay, formatEmbedMarker, fromMarkdown, LIST_ITEM, normalize, ROW, SEPARATOR, svgId, toMarkdown, withDrawings, withSize, withSvgs, type Edit, type Unfit } from "./edit";
 import { asLink, draft, standing, linkPin, linkTitle, type Draft, type DraftContext, type Use } from "./draft";
 import { distance, INVISIBLE_RE, layoutNote, merge, readBy, tableRuns, type Kept, type Layout } from "./layout";
@@ -26,7 +26,7 @@ import { allowedFolders, defaultFolder } from "./scope";
 import { findFolder } from "./search";
 import type { DrawJob, DrawReply, KeptDrawing } from "./drawing";
 import { gate, Late } from "./worker";
-import { away, type Block, download, draw, FAULT, type FileJob, FILES_URL, notLoaded, openFile } from "./files";
+import { away, type Block, download, downloads, draw, FAULT, type FileJob, FILES_URL, notLoaded, openFile } from "./files";
 import { alert } from "../alert";
 import { drawingPng } from "./preview";
 import { cardMetadataSize, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, linkTargetId, newId, resultRecord, resultText, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
@@ -113,6 +113,7 @@ const strokeFile = async (client: AppleClient, att: CloudKitRecord | undefined) 
   const [fresh] = att ? await client.lookup([att.recordName]) : [];
   const asset = parseAssetField(fresh?.fields.PaperDatabase);
   const bytes = asset ? await download(asset.downloadURL) : undefined;
+  if (asset) calls.apple(client.accountId, "download", bytes ? "ok" : "none");
   if (bytes && key) kept.put(client.accountId, key, Buffer.from(bytes).toString("base64"));
   return bytes;
 };
@@ -514,7 +515,10 @@ export async function readFiles(client: AppleClient, note: ReadNote, ids: string
   return Promise.all(wanted.map(({ id, name, type }) => {
     const att = fresh.get(id), own = parseAssetField(fresh.get(mediaOf(id))?.fields.Asset);
     const asset = own ?? parseAssetField(att?.fields.FallbackImage) ?? parseAssetField(att?.fields.FallbackPDF);
-    return (FILES_URL ? openAway : openFile)({ ...how(id, type), id, name, type, url: asset?.downloadURL, own: !!own }, signal, openFault);
+    const job: FileJob = { ...how(id, type), id, name, type, url: asset?.downloadURL, own: !!own };
+    // A file server keeps Apple's answer to itself, so only the request counts.
+    if (downloads(job)) calls.apple(client.accountId, "download", "sent");
+    return (FILES_URL ? openAway : openFile)(job, signal, openFault);
   }));
 }
 

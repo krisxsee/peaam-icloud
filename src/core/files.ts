@@ -37,6 +37,9 @@ export async function download(url: string, signal = AbortSignal.timeout(30_000)
 const named = (job: FileJob, name = job.name) => `${job.at}: ${name} (attachment:${job.id})`;
 export const notLoaded = (job: FileJob) => [text(`${named(job)}: This file did not load. Read the note with this id alone in attachments to load it.`)];
 
+/** Whether opening the file downloads it from Apple. */
+export const downloads = (job: Pick<FileJob, "url" | "own" | "type">) => !!job.url && (!job.own || isReadable(job.type));
+
 /** Where files open when not here: the address of a server running src/files.ts. */
 export const FILES_URL = process.env.FILES_URL;
 /** Asks a file server. One that fails tells the host, and the AI to ask again. */
