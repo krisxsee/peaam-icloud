@@ -253,6 +253,8 @@ try {
       // After one more small edit the AI rewrites from its own old read, without the phone's line.
       await must(ai, "edit", { reference: trip, edits: [{ old: "Towels are at the desk.", new: "Towels are in the room." }] });
       const mine = first.replace("- Cafe", "- Cafe\n- Ai line").replace("Towels are at the desk.", "Towels are in the room.").replace("2. Rest", "2. Sleep");
+      // Another chat reads the note in between, the phone's line included.
+      await read(ai, trip);
       await must(ai, "edit", { reference: trip, markdown: mine });
       const typed = mine.replace("+ Dashed item", "+ Dashed item\n+ Phone line");
       same(await read(phone, trip), typed, `after both wrote at once and a rewrite, sent again: ${resent.join("; ") || "nothing"}`);

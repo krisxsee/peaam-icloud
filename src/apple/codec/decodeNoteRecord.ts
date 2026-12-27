@@ -29,12 +29,15 @@ type NoteDecodeResult =
   | { status: "unsyncable"; reason: "undecodable" | "missing-body" | "locked" }
   | OkNoteDecodeResult;
 
+/** Whether a password locks the note in Apple Notes. */
+export const isLocked = (record: CloudKitRecord) => !!(record.fields.CryptoSalt || record.fields.CryptoWrappedKey);
+
 export function classifyNoteRecord(record: CloudKitRecord): NoteDecodeResult {
   if (isGone(record)) {
     return { status: "deleted" };
   }
 
-  if (record.fields.CryptoSalt || record.fields.CryptoWrappedKey) {
+  if (isLocked(record)) {
     return { status: "unsyncable", reason: "locked" };
   }
 

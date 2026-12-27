@@ -1,6 +1,6 @@
 // The user's changes and the AI's joined in one note, and an edit sent twice. Run: bun test
 import { describe, expect, test } from "bun:test";
-import { merge } from "../src/core/layout";
+import { merge, readBy } from "../src/core/layout";
 import { landed } from "../src/core/notes";
 import { rule, type Random } from "./random";
 
@@ -76,6 +76,28 @@ describe("merge", () => {
     const base = ["| Item | Count |", "| - | - |", "| Milk | 1 |", "| Eggs | 6 |"];
     const { markdown } = merge(base, [...base.slice(0, 2), "| Milk | 2 |", base[3]!], [...base, "| Tea | 3 |"], []);
     expect(markdown.split("\n")).toEqual([...base.slice(0, 2), "| Milk | 2 |", "| Eggs | 6 |", "| Tea | 3 |"]);
+  });
+});
+
+describe("two chats on one note", () => {
+  const old = "# Trip\nHotel by the river\nTrain at nine\nLunch in Asakusa", now = `${old}\nCall the bank about the card`;
+  test("a rewrite from an older read keeps the line the user typed since", () => {
+    const ai = old.replace("river", "park"), at = readBy([now, old], ai);
+    expect(at).toBe(1);
+    expect(merge([now, old][at]!.split("\n"), now.split("\n"), ai.split("\n"), []).markdown).toBe(now.replace("river", "park"));
+    expect(readBy([now.replace("nine", "ten"), now, old], ai)).toBe(2);
+    expect(readBy([old.replace("nine", "ten"), old], ai)).toBe(1);
+  });
+  test("a rewrite that read the line is free to keep, move, translate or shorten it", () => {
+    for (const ai of [now.replace("river", "park"), "# Trip\n- [ ] Bank: call about card\nHotel by the river\nTrain at nine\nLunch in Asakusa", "# Поїздка\nГотель біля річки\nПотяг о дев'ятій\nОбід в Асакусі\nПодзвонити в банк", "# Trip\nHotel, train, lunch"]) expect([ai, readBy([now, old], ai)]).toEqual([ai, 0]);
+  });
+  rule("a rewrite is matched to the text it was made from", 10000, (r, size) => {
+    const line = (by: string) => `${by} ${r.n(1e9)} ${r.n(1e9)}`, old = r.times(6 + r.n(size * 3), () => line("note"));
+    const typed = r.times(1 + r.n(4), () => line("user")), now = [...old];
+    for (const l of typed) now.splice(r.n(now.length + 1), 0, l);
+    const rewrite = (from: string[]) => { const out = [...from], at = r.pick(out.flatMap((l, i) => (l.startsWith("note") ? [i] : []))); if (r.n(2)) out[at] = line("ai"); else out.splice(at, 1); return out.join("\n"); }, shown = [now.join("\n"), old.join("\n")];
+    const got = [readBy(shown, rewrite(old)), readBy(shown, rewrite(now))].join();
+    if (got !== "1,0") throw new Error(`Matched to ${got}\n${JSON.stringify({ old, now }, null, 1)}`);
   });
 });
 

@@ -1,7 +1,7 @@
 import { diff } from "../diff";
 import { busyAnswer, CloudKitError, Unsure, type AppleClient, type ModifyResult, type RecordCreate } from "../apple/client";
 import type { CloudKitRecord, RecordDelete, RecordUpdate } from "../apple/codec/cloudkit";
-import { classifyNoteRecord, classifyNoteText, isGone, type OkNoteDecodeResult } from "../apple/codec/decodeNoteRecord";
+import { classifyNoteRecord, isLocked, classifyNoteText, isGone, type OkNoteDecodeResult } from "../apple/codec/decodeNoteRecord";
 import { decodeTableMarkdown, encodeTableDocument, gridFromTableDocument, parseTableDocument, roundTrippedTable, showCellEmbeds, tableEmbedIds, type CellEmbed, type FormattedCell } from "../apple/codec/decodeTableRecord";
 import { b64, buildFolderCreateFields, buildFolderMoveFields, buildFolderRenameFields, buildNoteCreateFields, buildNoteMoveFields, buildNoteUpdateFields, TRASH_FOLDER_RECORD_NAME } from "../apple/codec/encodeNoteRecord";
 import { reconcileNoteFormat } from "../apple/codec/formatReconcile";
@@ -20,7 +20,7 @@ import { RETRY_MS } from "../config";
 import { grants, kept, noteIndex, replicaId } from "../store";
 import { applyEdits, CARD_LINES, cardDisplay, drawingLine, EditRefused, Fault, fileDisplay, formatEmbedMarker, fromMarkdown, LIST_ITEM, normalize, ROW, SEPARATOR, svgId, toMarkdown, withDrawings, withSize, withSvgs, type Edit, type Unfit } from "./edit";
 import { asLink, draft, standing, linkPin, linkTitle, type Draft, type DraftContext, type Use } from "./draft";
-import { distance, INVISIBLE_RE, layoutNote, merge, tableRuns, type Kept, type Layout } from "./layout";
+import { distance, INVISIBLE_RE, layoutNote, merge, readBy, tableRuns, type Kept, type Layout } from "./layout";
 import { DEFAULT_FOLDER, QUICK_NOTES, STILL_READING, UNPLACED, descendants, fixedFolder, isTrash, titleKey, titleOf, placement, stamp, embedText, folderPath, noteById, refreshFolders, refreshIndex, rememberFolder, sharedTitle, rememberMaps, rememberNote, rememberOwner, rememberPlacement, rememberTag, replicaMaps, syncIndex, type AccountIndex, type Embed, type NoteMeta, type ReplicaMaps, type Seen } from "./index";
 import { allowedFolders, defaultFolder } from "./scope";
 import { findFolder } from "./search";
@@ -162,7 +162,7 @@ async function visibleNote(client: AppleClient, index: AccountIndex, noteId: str
   const synced = refreshFolders(client);
   if (index.seen.has(noteId)) await synced;
   const seen = index.seen.get(noteId), meta = index.notes.get(noteId);
-  if (seen && index.ready && !index.behind && seen.record.recordChangeTag === meta?.tag) return { ...seen, folderId: visibleFolder(client, index, seen.record) };
+  if (seen && index.ready && !index.behind && seen.record.recordChangeTag === meta?.tag) return { ...seen, folderId: openFolder(client, index, seen.record) };
   const asked = [...new Set([...(seen?.related.keys() ?? []), ...(meta?.embeds ?? []).flatMap((e) => [e.id, ...(index.owner ? [userSpecificRecordName(index.owner, e.id)] : [])])])];
   // Apple answers a lookup record by record, so small parallel lookups beat one large one.
   const batches = [[noteId], ...Array.from({ length: Math.ceil(asked.length / 10) }, (_, i) => asked.slice(i * 10, i * 10 + 10))];
@@ -172,7 +172,13 @@ async function visibleNote(client: AppleClient, index: AccountIndex, noteId: str
   if (!record || record.recordType !== "Note") throw new Gone("Note not found.");
   const fresh: Seen = { record, related: new Map(asked.map((id) => [id, found.get(id) ?? null])) };
   remember(index, noteId, fresh);
-  return { ...fresh, folderId: visibleFolder(client, index, record) };
+  return { ...fresh, folderId: openFolder(client, index, record) };
+}
+// The folder of a shared note that has no lock. A locked one keeps its history and files closed too.
+function openFolder(client: AppleClient, index: AccountIndex, record: CloudKitRecord): string {
+  const folderId = visibleFolder(client, index, record);
+  if (isLocked(record)) throw new EditRefused("This note is password-protected in Apple Notes. Unlock it there first.");
+  return folderId;
 }
 
 async function lookupMap(client: AppleClient, ids: string[]): Promise<Map<string, CloudKitRecord>> {
@@ -274,7 +280,6 @@ async function decode(client: AppleClient, index: AccountIndex, record: CloudKit
   if (classified.status === "deleted") throw new Gone("Note was deleted.");
   if (classified.status === "unsyncable") {
     // The note exists and is shared but its body can't be read: the reply says that, never "not found".
-    if (classified.reason === "locked") throw new EditRefused("This note is password-protected in Apple Notes. Unlock it there first.");
     throw new EditRefused(classified.reason === "missing-body" ? "Note body is unavailable right now. Try again shortly." : "Note body cannot be decoded here. Edit it in Apple Notes.");
   }
 
@@ -368,15 +373,18 @@ function keepVersion(accountId: string, noteId: string, markdown: string, made: 
   kept.put(accountId, versionKey(noteId) + at, { ...now, made } satisfies Version, VERSION_DAYS * DAY);
   return at;
 }
-// The markdown an agent has seen whole, kept a day: only that much may be replaced whole. A note read in parts counts once
-// every part of the same text was shown from the top.
+// The texts agents have seen whole, newest first, kept a day: only those may be replaced whole. A note read in parts counts
+// once every part of the same text was shown from the top.
 const wholeKey = (noteId: string) => `whole:${noteId}`, partKey = (noteId: string) => `part:${noteId}`;
+// Version 0.9.5 and before kept one text alone.
+const seenWhole = (accountId: string, noteId: string) => [kept.get<string | string[]>(accountId, wholeKey(noteId)) ?? []].flat();
+const keepWhole = (accountId: string, noteId: string, texts: string[]) => kept.put(accountId, wholeKey(noteId), [...new Set(texts)].slice(0, 4), DAY);
 export function noteShown(accountId: string, note: ReadNote, start: number, end: number) {
   const of = String(Bun.hash(note.markdown)), part = kept.get<{ of: string; to: number }>(accountId, partKey(note.id));
   const from = start ? (part?.of === of ? part.to : 0) : end;
   if (start > from) return;
   if (Math.max(from, end) >= note.markdown.length) {
-    kept.put(accountId, wholeKey(note.id), note.markdown, DAY);
+    keepWhole(accountId, note.id, [note.markdown, ...seenWhole(accountId, note.id)]);
     // A rewrite sent after a new read is a new change.
     for (const ask of kept.keys(accountId, askKey(note.id, REWRITE))) kept.delete(accountId, ask);
   }
@@ -1270,7 +1278,7 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   drawn ||= /<svg\b|\]\(drawing:/i.test(JSON.stringify(input));
   const d = await decode(client, index, record, related, drawn);
   const copies = handedOut(accountId, noteId), alike = (c: string) => (drawn ? withDrawings(c, [...copies, d.markdown]) : toMarkdown(c)), copied = copies.map(alike);
-  const whole = kept.get<string>(accountId, wholeKey(noteId)), asks = asksOf(input);
+  const whole = seenWhole(accountId, noteId), asks = asksOf(input);
   const unchanged = async (summary: string): Promise<WriteResult> => { handOut(accountId, noteId, d.markdown); return { id: noteId, changed: false, summary, title: d.classified.titleLine }; };
   if (d.readOnly || !d.layout) throw new EditRefused(`This note is read-only here: ${d.readOnly ?? "its content has no markdown form"}. Edit it in Apple Notes.`);
   if (sent.after === d.markdown) return sent.finish!(d.classified.titleLine);
@@ -1294,9 +1302,9 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
     const stands = new Map(toMarkdown(d.markdown).split("\n").map((l) => [unjoined(l), l]));
     ai = back.note.split("\n").map((l) => stands.get(l) ?? l).join("\n");
   } else if (input.markdown !== undefined) {
-    // The agent's markdown is based on the text it last saw whole, so later device changes merge instead of being undone.
-    if (whole === null) throw new EditRefused("markdown replaces the whole note, and you have not read all of it. Read every part first, or change it with edits.");
-    base = alike(whole);
+    // The agent's markdown is based on a text it saw whole, so later device changes merge instead of being undone.
+    if (!whole.length) throw new EditRefused("markdown replaces the whole note, and you have not read all of it. Read every part first, or change it with edits.");
+    base = alike(whole[readBy(whole.map((w) => plain(toMarkdown(w))), plain(input.markdown))]!);
     ai = fromMarkdown(withSvgs(bySource(accountId, noteId, toMarkdown(d.markdown))(input.markdown), base), base);
   } else if (input.title !== undefined) {
     const [first = "", ...rest] = base.split("\n");
@@ -1343,7 +1351,7 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   ai = adopt(ai);
   const merged = merge(base.split("\n"), now.map((l) => l.text), ai.split("\n"), tableRuns(now));
   // An edit applies to the note now, so what the user changed since the note last went to the AI is told here.
-  const known = whole !== null && base === d.markdown ? plain(copied[0] ?? alike(whole)) : null, read = plain(base);
+  const known = whole.length && base === d.markdown ? plain(copied[0] ?? alike(whole[0]!)) : null, read = plain(base);
   const clashes = keptNote(merged.kept), others = meanwhile(known === null ? merged.user : [{ removed: solid(linesLost(known, read)), added: solid(linesLost(read, known)) }]) + clashes + unmade;
   const settled = () => unchanged(`${clashes || unmade ? "" : "No change: the note already reads that way."}${others}`.trim());
   if (merged.markdown === d.layout.markdown) return settled();
@@ -1369,7 +1377,7 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
     },
     before: remembers(was, will),
     // What the agent knows gains its own change alone, so a rewrite from its old read keeps the lines the user typed since.
-    after: () => { if (whole !== null) kept.put(accountId, wholeKey(noteId), merge(d.markdown.split("\n"), plan.after.split("\n"), alike(whole).split("\n"), tableRuns(now)).markdown, DAY); },
+    after: () => { if (whole.length) keepWhole(accountId, noteId, whole.map((w) => merge(d.markdown.split("\n"), plan.after.split("\n"), alike(w).split("\n"), tableRuns(now)).markdown)); },
   });
 }
 
@@ -1536,7 +1544,7 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
   tell?.(answer);
   const saved = await commitNew(client, recordName, ops);
   handOut(client.accountId, recordName, plan.after);
-  kept.put(client.accountId, wholeKey(recordName), plan.after, DAY);
+  keepWhole(client.accountId, recordName, [plan.after]);
   rememberSources(client.accountId, recordName, plan.sources);
   rememberWrite(client, index, recordName, undefined, ops, saved, plan, input.folderId, now);
   keepVersion(client.accountId, recordName, plan.after, "created here", index.seen.get(recordName)!);

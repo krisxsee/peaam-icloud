@@ -174,6 +174,25 @@ function without(list: Change[], stay: ReadonlySet<number>, base: string[]): Cha
   });
 }
 
+const WORDS = /[\p{L}\p{N}]+/gu;
+const wordsIn = (lines: readonly string[]) => new Set(lines.join("\n").toLowerCase().match(WORDS) ?? []);
+/** Which text the AI rewrote, of those it was shown, newest first. Two chats look the same, so when a rewrite keeps most of an older text and nothing of what came after, it was made from the older one. */
+export function readBy(shown: readonly string[], ai: string): number {
+  const lines = (text: string) => text.split("\n").filter((l) => l.trim()), wrote = lines(ai), has = new Set(wrote);
+  const older = (at: number) => {
+    const was = lines(shown[at + 1]!), then = new Set(was), now = lines(shown[at]!), stands = new Set(now);
+    const typed = now.filter((l) => !then.has(l)), left = was.filter((l) => !stands.has(l));
+    if (was.filter((l) => has.has(l)).length * 2 < was.length || typed.some((l) => has.has(l))) return false;
+    if (!typed.length) return left.some((l) => has.has(l));
+    // Typed words that the AI put elsewhere or in its own words show that it read them.
+    const old = wordsIn(was), fresh = [...wordsIn(typed)].filter((w) => !old.has(w)), said = wordsIn(wrote.filter((l) => !then.has(l)));
+    return !fresh.length || fresh.filter((w) => said.has(w)).length * 2 <= fresh.length;
+  };
+  let at = 0;
+  while (at + 1 < shown.length && older(at)) at++;
+  return at;
+}
+
 // Puts the AI's changes on the note as it is now. Both sides apply, the user's first at one place. Where both changed
 // the same blocks, the user's stay and the AI's are kept aside; a table merges by rows.
 function weave(base: string[], now: string[], ai: string[], rows = false): { out: string[]; kept: Kept[]; user: Report[] } {

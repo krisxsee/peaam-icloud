@@ -1,8 +1,9 @@
-// Which folders an AI reaches, by what the user ticked. Run: bun test
+// Which folders and notes an AI reaches, by what the user ticked and locked. Run: bun test
 import { describe, expect, test } from "bun:test";
-import { allowedFromGrants, type AccountIndex, type FolderMeta } from "../src/core/index";
+import { allowedFromGrants, loadIndex, type AccountIndex, type FolderMeta } from "../src/core/index";
 import { folderTree, grantsFromSelection } from "../src/core/scope";
-import { accounts } from "../src/store";
+import { noteVersions } from "../src/core/notes";
+import { accounts, grants, kept } from "../src/store";
 
 describe("shared folders", () => {
   const { id } = accounts.upsert({ apple_id: "folders@example.test", dsid: "1", vault: "v", state: { jar: {}, clientId: "", ckUrl: "", trustToken: null, sessionToken: null } }).account;
@@ -31,4 +32,21 @@ describe("shared folders", () => {
     now.folders.delete("Open");
     expect(opens(tick("Open"), now)).toBe("");
   });
+});
+
+test("a note locked after AI edited it keeps its history closed", async () => {
+  const { id } = accounts.upsert({ apple_id: "locked@example.test", dsid: "1", vault: "v", state: { jar: {}, clientId: "", ckUrl: "", trustToken: null, sessionToken: null } }).account, index = loadIndex(id);
+  index.folders.set("F", { id: "F", title: "F", parentId: null });
+  grants.replace(id, [{ folder_id: "F", include_children: true }]);
+  kept.put(id, "version:N:1", { note: "Trip", made: "edited here" });
+  kept.put(id, "version:N:2", { note: "Trip\nSafe code", made: "edited here" });
+  // Synced this moment and read before, so nothing asks Apple.
+  const history = (fields = {}) => {
+    Object.assign(index, { ready: true, syncedAt: Date.now() });
+    index.notes.set("N", { id: "N", folderId: "F", tag: "t" } as any);
+    index.seen.set("N", { record: { recordName: "N", recordType: "Note", recordChangeTag: "t", fields: { Folder: { value: { recordName: "F" } }, ...fields } } as any, related: new Map() });
+    return noteVersions({ accountId: id } as any, index, "N");
+  };
+  expect(JSON.stringify(await history())).toContain("Safe code");
+  await expect(history({ CryptoSalt: { value: "x" } })).rejects.toThrow("password-protected");
 });

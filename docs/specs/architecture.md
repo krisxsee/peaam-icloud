@@ -40,7 +40,7 @@ The note decodes into markdown, and each line maps to its place in the note.
 - With `FILES_URL` set, files open on servers running `src/files.ts`, sent only Apple's short-lived link. A drawing being read or changed goes there with its bytes, and a picture from the web to be measured. Fly starts and stops them with demand, per `fly.files.toml`. Without it they open here. Either way in a worker, ended with the file after 20 seconds.
 ## Write
 One path for every change. Create edits an empty note. Moves and deletes fetch the notes and sync the folders first.
-1. Base: the note as last handed out for whole markdown, the note now for edits, else the newest copy that holds the old text.
+1. Base: for whole markdown, the text it was made from, of the last 4 an AI saw whole, the note now for edits, else the newest copy that holds the old text.
 2. Target: the AI's markdown, or the base with edits applied.
 3. Merge base, target and the note now. A table counts as one block, or merges by rows when both changed it.
 4. Parse the merged note whole. Unchanged blocks keep what Apple stored.
