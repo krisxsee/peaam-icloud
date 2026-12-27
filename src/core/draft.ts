@@ -1,4 +1,4 @@
-import { diff } from "../diff";
+import { diff, type Part } from "../diff";
 import type { ViewSize } from "../apple/codec/attachmentViewSize";
 import type { FormattedCell } from "../apple/codec/decodeTableRecord";
 import { findMarkdownTableBlocks } from "../apple/codec/markdownTable";
@@ -9,6 +9,7 @@ import { DIVIDER } from "../apple/codec/uti";
 import { CARD_EMBED, DRAWING_EMBED, DRAWING_LINE, EditRefused, evenRows, Fault, FILE_EMBED, MARKER_EMBED, markerType } from "./edit";
 import { blocks, carry, carryRange, isTable, sameRuns, tableRuns, versionOf, type Line } from "./layout";
 import type { LinkTarget } from "./records";
+import { eachInTurn } from "./worker";
 
 /** The embed behind one U+FFFC of a drafted paragraph. */
 export type Use =
@@ -73,28 +74,24 @@ function gridOf(block: string): FormattedCell[][] | undefined {
 const withEmbeds = (line: Line, fill: (length: number) => string) => [...line.atoms].reverse().reduce((t, a) => t.slice(0, a.start) + fill(a.end - a.start) + t.slice(a.end), line.text);
 
 // Pairs old items with new blocks: equal ones first, then in each changed stretch the most similar lines in order, and tables with tables.
-function pairItems(olds: OldItem[], news: string[]): (Pair | undefined)[] {
+async function pairItems(olds: OldItem[], news: string[]): Promise<(Pair | undefined)[]> {
   const pairs: (Pair | undefined)[] = new Array(news.length);
-  let i = 0;
+  const changed: { stretch: Part; newAt: number; text: string }[] = [];
   let j = 0;
   for (const part of diff(olds.map((o) => o.text), news)) {
-    if (part.same) {
-      for (let k = 0; k < part.olds.length; k++) pairs[j + k] = { old: olds[i + k]!, equal: true };
-      i += part.olds.length;
-      j += part.olds.length;
-      continue;
-    }
-    let from = 0;
-    for (let k = 0; k < part.news.length; k++) {
-      const text = news[j + k]!;
+    part.news.forEach((text, k) => {
+      if (part.same) pairs[j + k] = { old: olds[part.at + k]!, equal: true };
       // A changed drawing is a new one: nothing carries over, and diffing its long line would be slow.
-      if (DRAWING_LINE.test(text)) continue;
-      const best = versionOf(text, part.olds, from);
-      if (best >= 0) { pairs[j + k] = { old: olds[i + best]!, equal: false }; from = best + 1; }
-    }
-    i += part.olds.length;
+      else if (!DRAWING_LINE.test(text)) changed.push({ stretch: part, newAt: j + k, text });
+    });
     j += part.news.length;
   }
+  let within: Part | undefined, from = 0;
+  await eachInTurn(changed, ({ stretch, newAt, text }) => {
+    if (stretch !== within) [within, from] = [stretch, 0];
+    const best = versionOf(text, stretch.olds, from);
+    if (best >= 0) { pairs[newAt] = { old: olds[stretch.at + best]!, equal: false }; from = best + 1; }
+  });
   return pairs;
 }
 
@@ -203,7 +200,7 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
   const tables = tableRuns(old);
   const olds = oldItems(old, tables);
   const news = blocks(lines, tables);
-  const pairs = pairItems(olds, news);
+  const pairs = await pairItems(olds, news);
   // A paragraph stays whole only when every block it held stayed.
   const stayed = new Set(pairs.flatMap((p) => (p?.equal ? [p.old] : [])));
   const broken = new Set<number | null>(olds.flatMap((o) => (o.lines[0]!.para !== null && !stayed.has(o) ? [o.lines[0]!.para] : [])));
@@ -217,7 +214,7 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
     // The old line's plain text, embeds blanked: syntax that was text stays text.
     return { input: carried.line, pre: carried.uses, trailing: carried.trailing, plainBefore: withEmbeds(oldLine, (n) => " ".repeat(n)), from: oldLine.para! };
   };
-  const rows = news.flatMap((text, k): Row[] => {
+  const rows: Row[] = [], rowsOf = (text: string, k: number): Row[] => {
     const origin = pairs[k];
     const first = origin?.old.lines[0];
     if (origin?.equal && !broken.has(first!.para)) {
@@ -232,7 +229,8 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
     const slot = origin && isTable(origin.old.text) ? ctx.slotsOf(first!.para!)[0] : undefined;
     if (slot !== undefined) ctx.claimed.add(slot);
     return [{ input: FFFC, pre: [{ kind: "table", slot, grid }], trailing: "", plainBefore: "" }];
-  });
+  };
+  await eachInTurn(news, (text, k) => rows.push(...rowsOf(text, k)));
   if (!rows.length) return [];
 
   const parsed = parseNoteMarkdown(rows.map((r) => r.input).join("\n"));

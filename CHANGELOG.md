@@ -4,7 +4,7 @@
 - Math AI writes is saved as text, and Apple Notes works out its answers on your device.
 - AI sees the time a note last changed.
 - AI checks your recent edits before it answers from your notes. The README has a line to paste into Claude's instructions.
-- Long notes open and change faster.
+- Long notes open and change faster, also when AI translates or rewrites one whole.
 - Related notes and searches for misspelled words answer faster with thousands of notes.
 - Search and read answer in about a second after a break, however much changed.
 - AI finds and reads a note in one step: search brings the best matches whole.

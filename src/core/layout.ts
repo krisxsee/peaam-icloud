@@ -132,14 +132,46 @@ type Report = { removed: string[]; added: string[] };
 /** Lines both changed: the user's version stays, the AI's is left out. */
 export type Kept = { user: string[]; ai: string[] };
 
-/** How much of two lines stayed the same, 0 to 1. */
-const likeness = (a: string, b: string) => (a.length || b.length ? (2 * sameRuns(a, b).reduce((n, r) => n + r.length, 0)) / (a.length + b.length) : 1);
+// How many characters a line shares with others in the same order, 32 at a time, after Hyyrö.
+function sharedWith(text: string): (other: string) => number {
+  const words = Math.ceil(text.length / 32), places = new Map<number, Int32Array>();
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i), at = places.get(code) ?? places.set(code, new Int32Array(words)).get(code)!;
+    at[i >> 5]! |= 1 << (i & 31);
+  }
+  return (other) => {
+    const row = new Int32Array(words).fill(-1);
+    for (let j = 0; j < other.length; j++) {
+      const at = places.get(other.charCodeAt(j));
+      if (!at) continue;
+      let carry = 0;
+      for (let w = 0; w < words; w++) {
+        const was = row[w]!, hit = was & at[w]!, sum = (was >>> 0) + (hit >>> 0) + carry;
+        carry = sum > 0xffffffff ? 1 : 0;
+        row[w] = sum | (was & ~hit);
+      }
+    }
+    let shared = 0;
+    for (let i = 0; i < text.length; i++) if (!((row[i >> 5]! >>> (i & 31)) & 1)) shared++;
+    return shared;
+  };
+}
+/** How much of a line stayed the same in another, 0 to 1. */
+function likenessTo(text: string): (other: string) => number {
+  const shared = text.length <= BY_WORD ? sharedWith(text) : undefined;
+  return (other) => {
+    if (!text.length && !other.length) return 1;
+    const same = shared && other.length <= BY_WORD ? shared(other) : sameRuns(other, text).reduce((n, r) => n + r.length, 0);
+    return (2 * same) / (text.length + other.length);
+  };
+}
 /** The block of `from`, at `start` or later, that `text` is a version of: a table's next table, a line's most similar line; -1 when none is. */
 export function versionOf(text: string, from: readonly string[], start: number): number {
   if (isTable(text)) return from.findIndex((f, i) => i >= start && isTable(f));
+  const likeness = likenessTo(text);
   let best = -1, most = 0;
   for (let i = start; i < from.length; i++) {
-    const like = isTable(from[i]!) ? 0 : likeness(from[i]!, text);
+    const like = isTable(from[i]!) ? 0 : likeness(from[i]!);
     if (like >= 0.3 && like > most) [best, most] = [i, like];
   }
   return best;

@@ -45,7 +45,7 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 1. Base: for whole markdown, the text it was made from, of the last 4 an AI saw whole, the note now for edits, else the newest copy that holds the old text.
 2. Target: the AI's markdown, or the base with edits applied.
 3. Merge base, target and the note now. A table counts as one block, or merges by rows when both changed it.
-4. Parse the merged note whole. Unchanged blocks keep what Apple stored.
+4. Parse the merged note whole. Unchanged blocks keep what Apple stored. A changed line keeps what stayed of the old line most like it, compared in steps of 20 ms, so a long rewrite doesn't hold up other accounts.
 5. Verify the round trip, keep the version before and what the request is about to do, commit one atomic batch, update the index. The same request sent again within 10 minutes finds its change already in, known by how far Peaam's own replica clock reaches in the note, or in the table when only cells change. It runs again when the user took the change back.
 6. The answer goes out just before the commit. Until the change is in, the call that made it stays on disk, sealed.
 7. Read the note back from Apple's answer to the save. A difference from what was meant goes to the AI to fix, and to the host as a fault.

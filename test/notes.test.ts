@@ -268,6 +268,17 @@ rule("a random drawing reads back as drawn, a change redraws that shape alone, a
   for (const [id, s] of strokes(paper)) expect(after.get(id)).toEqual(s);
 });
 
+test("a long note translated whole leaves the service free for others meanwhile", async () => {
+  const text = (from: string, i: number) => Array.from({ length: 10 }, (_, k) => from.split(" ")[(i * 7 + k * k + (i >> 3)) % 8]).join(" ");
+  const old = Array.from({ length: 600 }, (_, i): Line => ({ text: text("река город фонарь улица завтрак поезд билет письмо", i), para: i, atoms: [], hidden: [], trailing: "" }));
+  let last = performance.now(), longest = 0;
+  const beat = () => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, timer = setInterval(beat, 1);
+  const done = await draft(old, old.map((_, i) => text("river city lantern street breakfast train ticket letter", i)), context());
+  beat();
+  clearInterval(timer);
+  expect(done).toHaveLength(600);
+  expect(longest).toBeLessThan(250);
+});
 rule("a damaged note is refused or read, never a crash without a reason", 400, async (r, size) => {
   const raw = Buffer.from(encodeNoteDocument(unpack(await write(note(r, size)))));
   for (let i = 0; i <= r.n(4); i++) raw[r.n(raw.length)] = r.n(256);
