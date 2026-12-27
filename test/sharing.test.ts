@@ -29,6 +29,16 @@ describe("shared folders", () => {
     expect(opens(tick("Work", "Open"), index({ Closed: "Home" }))).toBe("Open Work");
     expect(opens(tick("Home"), index({ Open: "Home" }))).toBe("Home Open");
   });
+  test("choices saved while folders still load keep the rest as it was", () => {
+    const now = { ...index(), ready: false } as AccountIndex;
+    now.folders.delete("Home"); now.folders.delete("Deep");
+    // Closed was shared without what is inside, and Home hasn't come yet.
+    grants.replace(id, [{ folder_id: "Closed", include_children: false }, { folder_id: "Home", include_children: true }]);
+    const saved = (...names: string[]) => opens(grantsFromSelection(id, now, folderTree(now), new Set(names)));
+    expect(saved("Work", "Open", "Closed")).toBe("Closed Home Open Work");
+    expect(saved()).toBe("");
+    grants.replace(id, []);
+  });
   test("a folder that is gone opens nothing", () => {
     const now = index();
     now.folders.delete("Open");
