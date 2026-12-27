@@ -22,11 +22,12 @@ Whether a note looks right on an iPhone, only a person looking at it can tell.
 ## bun test
 Made-up accounts on data of their own, and no call to Apple. A failure stops the deploy.
 - Random content is new on every run. A failure shows the smallest case it finds and the command that runs it again. `DEEP=20 bun test` tries 20 times as many cases.
-- Rules: a request sent again, shared folders, every time limit, and what a fault report leaves out.
+- Rules: a request sent again, shared folders, also while they still load after sign-in, every time limit, and what a fault report leaves out.
 - Merging: 30,000 random notes and tables that the user and the AI change at once. No line of the user's is lost or doubled, and what the AI wrote is in or named.
 - Notes: random ones in every text style, list and language, edited by two writers, edited by the user and the AI at once, and taken back to any version, styles included.
 - Broken markdown and damaged notes: no word is lost, the lines beside an edit stay, and nothing crashes.
-- Tables whose rows and columns come, go and move, and drawings where one shape changes and the user's strokes stay.
+- A note made on Apple devices, kept in `data/device-note.json` out of the repository: written from scratch it is stored as the device stored it, and a changed line leaves the others as they were. Without the file this is skipped, as on GitHub.
+- Tables with typed signs, equal rows and one cell. Tables whose rows and columns come, go and move, and drawings where one shape changes and the user's strokes stay.
 - Search: every word finds its note, with one letter wrong too. The browser's proof of the Apple password.
 - Pages clicked in a browser: picking folders, Allow and Deny, Copy, disconnecting a device, signing out all devices.
 - A database from an older release opens with sign-ins, apps and folder choices kept.
