@@ -4,19 +4,20 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - Notes stay in Apple. Peaam keeps the Apple ID and session, the names of all folders, and the text, tags, drawings and earlier versions of notes in shared ones, encrypted.
 - The time, tool, duration and outcome of each call, with the reason when it failed, stay 90 days.
 - The Apple password stays in the browser.
-- One account never sees another's data.
+- One account never sees or changes another's data.
 - The user's AI sends a report only after the user says yes, with no note text or personal data.
-- Signing out all devices in Settings, or 30 idle days, deletes everything about the user.
+- Signing out all devices in Settings, or 30 idle days, deletes everything about the user. The notes stay in Apple as they are, and the screen says so first.
 - Settings lists each signed-in device by its kind and last visit, and any of them can be disconnected. That ends only that device: the account and its AI apps stay.
 - When the Apple password changes, the account starts fresh: folder choices stay, apps connect again.
 ## Speed
 - Read, edit, search, move and delete take under 1 second on a huge note, without Apple's save and downloads.
 - Finding and reading a note takes one call and at most 2 seconds in Peaam, also after a long break, unless Apple itself is slow to send that note.
 - Pages open at once from what Peaam knows, while Apple is asked.
-- One person's page, file or drawing never slows down others.
+- With many people working at once, each sees the same speed as alone. One person's page, file or drawing never slows down others.
 ## Connect
 - Anyone with an Apple ID signs in with 2FA. Works with Advanced Data Protection.
-- A newcomer signs in, picks folders, then connects an AI.
+- A newcomer signs in, picks folders, then connects an AI, and has a first note in 5 minutes with only what the screen says.
+- Every wrong turn, such as a missed code, a closed page or a setting that is off, says what to do and goes on from there.
 - When an AI opens Peaam first, the user signs in, picks folders, allows access and returns to the chat.
 - When the user is signed in already, the AI asks only for Allow.
 - Settings adds Peaam to Grok Build, VS Code and LM Studio in one click.
@@ -28,6 +29,12 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - When Apple refuses an account already signed in on 3 devices, the reason is the device limit.
 - Only a clear refusal from Apple signs the user out, never an outage.
 - When the connection to Apple ends, the AI gets the settings link to pass on.
+## Any AI
+- Plain words are enough, in any language. The first result needs no second request and no fixing by hand, in any AI app and model, the cheapest included.
+- The AI sees what the user sees: text, pictures, drawings and the words inside files.
+- One call covers a request. A long note reads in parts, each naming the next.
+- A reply holds all the AI needs to go on: no call only checks, repeats or corrects an earlier one.
+- After any failure, the reply or the page says what happened and what to do next.
 ## Sharing
 - An AI reaches only shared folders. Everything else reads as not found.
 - What the user hasn't shared stays private, even when an AI moves the folder around it.
@@ -44,8 +51,9 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - Skims a whole folder in one call.
 - A search or folder list shows what just changed on the user's devices. When Apple takes over 1 second to send it, the reply says so.
 ## Write
-- Only what was asked changes. Writing a note back as read changes nothing.
-- A change lands whole or not at all, and once, even when resent.
+- Only what was asked changes. What was written reads back the same, and writing a note back as read changes nothing.
+- What a device made stays as the device made it, after any number of edits from both sides.
+- A change lands whole or not at all, and once, even when resent, when Apple is down or slow, or when Peaam restarts in the middle.
 - Every reply says on its way, done, not done or not sure.
 - A change is answered as soon as it is checked, before Apple saves it. When Apple then doesn't take it, the AI hears so on its next call.
 - When a change removes something the user wrote, the reply names it.
@@ -60,11 +68,18 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - When the request fits several versions, the AI asks which one, by time and change.
 - The reply shows what left the note and what came back.
 ## Organize
+- A note keeps its content and links wherever it moves and whatever its name.
 - Create, rename, move and delete notes and folders, nested up to five levels, as Notes shows them.
 - Merge and split into new notes. Originals stay until the user asks.
 - Deleted notes go to Recently Deleted and can come back. An AI deletes nothing for good.
 ## Format
-What Peaam can't handle stays untouched, or the reply names it. Read and write what Apple Notes has:
+- A note lands as if the same thing was done by hand on an iPhone, iPad or Mac: same text, styles, lists, tables, links, files, drawings, sizes, order and spacing.
+- It opens, syncs and shows the same on every device, in light and dark.
+- Every part stays native: the user goes on typing, ticking, resizing and drawing in it by hand.
+- Everything is added, read, changed, moved and removed the same way, alone or mixed together.
+- What Peaam can't handle stays untouched, or the reply names it.
+
+Read and write what Apple Notes has:
 - **Text:** headings H1 to H3, **bold**, *italic*, ~~strikethrough~~, <u>underline</u>, quote, divider (iOS 27+), indented lines.
 - **Lists:** bullet, dashed, numbered, checklist with done state.
 - **Color and code:** five highlight colors, orange by default, code block that keeps its language, inline code.

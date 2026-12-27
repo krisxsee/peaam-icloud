@@ -1,4 +1,4 @@
-// Notes, tables, drawings, search and the sign-in proof, written and read back by Peaam's own code. Whether Apple takes them is for test/regression.ts. Run: bun test
+// Notes, tables, drawings, search and the sign-in proof, written and read back by Peaam's own code. Whether Apple takes them is for test/apple.ts. Run: bun test
 import { createHash, pbkdf2Sync, randomBytes } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import { classifyNoteText } from "../src/apple/codec/decodeNoteRecord";

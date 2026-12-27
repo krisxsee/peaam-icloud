@@ -3,7 +3,7 @@
 **Specs first**
 Requirements, specifications, constraints, decisions, and architectural choices must be defined as a core before code. Log alternatives or better proposals when you find one.
 ### Design tests
-Acceptance, stress, and unit tests are designed based on docs before implementation. A passing test must mean the feature actually works for a user, not that code called code. A failure means fix the code, or fix the docs first and say why.
+Tests are designed based on docs before implementation. A passing test must mean the feature actually works for a user, not that code called code. A failure means fix the code, or fix the docs first and say why.
 ### How to write specs
 - One line, one behavior anyone can check, with a number where there is one: "When X, Y happens."
 - If the code can change without users or AI apps noticing, leave it out. architecture.md and apple.md hold the inner rules the product breaks without.
@@ -28,7 +28,6 @@ Acceptance, stress, and unit tests are designed based on docs before implementat
 - [mcp.md](docs/specs/mcp.md): the interface.
 - [architecture.md](docs/specs/architecture.md): how and where.
 - [apple.md](docs/specs/apple.md): Apple's side.
-- [acceptance.md](docs/test/acceptance.md): what a user sees pass.
-- [agent-native.md](docs/test/agent-native.md): what a user asks, and how well AI does it.
-- [regression.md](docs/test/regression.md): what must keep working.
+- [testing.md](docs/test/testing.md): how Peaam is tested, and the rules for tests.
+- [ai-chats.md](docs/test/ai-chats.md): what a user asks, and how well AI does it.
 - [CHANGELOG.md](CHANGELOG.md): what changed, per version.

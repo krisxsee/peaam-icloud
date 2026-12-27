@@ -1,4 +1,4 @@
-// What only real Apple Notes can prove, by docs/test/regression.md: one note with every kind of content, the user on a phone while the AI works, a service that stops mid-write, and notes that must stay closed. Run: bun run check
+// What only real Apple Notes can prove, by docs/test/testing.md: one note with every kind of content, the user on a phone while the AI works, a service that stops mid-write, and notes that must stay closed. Run: bun run check
 // Three services run on copies of data/, each with its own database: one serves the AI, one writes as a phone would, one is stopped mid-write, with nothing in common but Apple. The copies hold the Apple sign-in, so they go when the run ends.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -65,7 +65,7 @@ async function serve(dir: string, port: number) {
   while (!(await fetch(`http://localhost:${port}/healthz`, { signal: AbortSignal.timeout(1000) }).catch(() => null))?.ok) { if (child.exitCode !== null) throw new Error(said.join("")); await Bun.sleep(30); }
   return { said, stop: async () => { child.kill("SIGKILL"); await child.exited; } };
 }
-const connected = async (port: number) => { const to = new Client({ name: "regression", version }); await to.connect(new StreamableHTTPClientTransport(new URL(`http://localhost:${port}/mcp`), { requestInit: { headers } })); return to; };
+const connected = async (port: number) => { const to = new Client({ name: "check", version }); await to.connect(new StreamableHTTPClientTransport(new URL(`http://localhost:${port}/mcp`), { requestInit: { headers } })); return to; };
 const free = () => { const s = Bun.serve({ port: 0, fetch: () => new Response() }), { port } = s; s.stop(true); return port!; };
 const [aiPort, phonePort, cutPort] = [free(), free(), free()];
 const [service, , first] = await Promise.all([serve(aiData, aiPort), serve(phoneData, phonePort), serve(cutData, cutPort)]);

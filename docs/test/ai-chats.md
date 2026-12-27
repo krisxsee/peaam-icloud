@@ -1,5 +1,5 @@
-# Agent-native test
-Real people's requests, given to a real AI, to see if it gets them right the first time. Judged by [acceptance.md](acceptance.md).
+# AI chats
+Real people's requests, given to a real AI, to see if it gets them right the first time. Judged by [requirements.md](../requirements.md) and by the rules in [testing.md](testing.md).
 ## Run
 1. Move the notes and folders of earlier runs of these chats to Recently Deleted, or message 1 edits an old note. Notes made by hand stay as they were.
 2. Start both chats at once, one agent each. Each knows only its messages, never the repo. Before a deploy, the agents work on the local service. After it, in an incognito chat of the Claude app with the live connector.
@@ -10,7 +10,7 @@ Real people's requests, given to a real AI, to see if it gets them right the fir
 7. Score a message only once all of it is read. The report opens with the count: messages, tool calls and characters read, of how many there are. The run is done when both numbers match and every message has a score.
 8. List the problems, biggest first.
 ## Score
-How natural Peaam is for an AI, counted for each message:
+How natural Peaam is for an AI. A rule passes when 10 of 10 fresh chats land it, on the cheapest model and on the strongest. Counted for each message:
 - **Right first time:** the note holds what was asked, with no second request.
 - **Calls:** how many it took, and how many the request needed.
 - **Wasted calls:** failed, repeated, or made only to check. The goal is 0.
