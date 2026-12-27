@@ -199,12 +199,16 @@ test("many large accounts at once: no call gets stuck", async () => {
 test("damaged, locked and huge files get a clear answer, and the next file opens", async () => {
   const files = join(dir, "files");
   mkdirSync(files);
-  const pdf = (options: string) => {
+  const pdf = (options: string, page = `BT /F 9 Tf 9 280 Td ${"(Garden ticket for the early market) Tj 0 -12 Td ".repeat(20)}ET`) => {
     const doc = new mupdf.PDFDocument();
-    doc.insertPage(-1, doc.addPage([0, 0, 300, 300], 0, doc.addObject({ Font: { F: doc.addSimpleFont(new mupdf.Font("Helvetica")) } }), `BT /F 9 Tf 9 280 Td ${"(Garden ticket for the early market) Tj 0 -12 Td ".repeat(20)}ET`));
+    doc.insertPage(-1, doc.addPage([0, 0, 300, 300], 0, doc.addObject({ Font: { F: doc.addSimpleFont(new mupdf.Font("Helvetica")) } }), page));
     return doc.saveToBuffer(options).asUint8Array().slice();
   };
   const good = pdf("");
+  // Both hold the same 100 words: a map among its slanting streets, a table in its straight cells.
+  const places = Array.from({ length: 100 }, (_, i) => [(i % 10) * 29 + 5, Math.floor(i / 10) * 29 + 9] as const), words = places.map(([x, y], i) => `BT /F 5 Tf ${x} ${y} Td (Harbour${i}) Tj ET`).join(" ");
+  writeFileSync(join(files, "map.pdf"), pdf("", places.flatMap(([x, y]) => [`${x} ${y} m ${x + 25} ${y + 12} l S`, `${x} ${y} m ${x + 9} ${y + 25} l S`]).join(" ") + words));
+  writeFileSync(join(files, "table.pdf"), pdf("", places.flatMap(([x, y]) => [`${x} ${y} 27 27 re S`, `${x} ${y} m ${x + 27} ${y} l S`]).join(" ") + words));
   writeFileSync(join(files, "good.pdf"), good);
   writeFileSync(join(files, "cut.pdf"), good.slice(0, 60));
   writeFileSync(join(files, "locked.pdf"), pdf("encrypt=aes-256,user-password=secret,owner-password=secret"));
@@ -219,6 +223,8 @@ test("damaged, locked and huge files get a clear answer, and the next file opens
   };
   try {
     expect(await open("good.pdf")).toContain("Garden ticket");
+    expect(await open("map.pdf")).toMatch(/Harbour42[^]*image$/);
+    expect(await open("table.pdf")).toMatch(/Harbour42[^]*(?<!image)$/);
     expect(await open("locked.pdf")).toContain("locked with a password");
     for (const name of ["cut.pdf", "noise.pdf", "empty.pdf"]) expect(await open(name)).toContain("could not be opened");
     expect(await open("broken.png")).toContain("could not be decoded");

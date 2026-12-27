@@ -10,7 +10,7 @@ import { isReadable, kindOf } from "./apple/codec/uti";
 import { codeScanner } from "./apple/codec/parseNoteMarkdown";
 import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit";
 import { CANVAS } from "./core/drawing";
-import { BEHIND, DEFAULT_FOLDER, NOT_YET, changed, STILL_READING, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshFolders, refreshIndex, textPending, withRoom, type AccountIndex, type NoteMeta } from "./core/index";
+import { BEHIND, DEFAULT_FOLDER, NOT_YET, changed, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshFolders, refreshIndex, stillReading, textPending, withRoom, type AccountIndex, type NoteMeta } from "./core/index";
 import { findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote, timeOf, titled } from "./core/search";
 import { brief, noteShown, noteVersions, isoTime } from "./core/versions";
 import { Conflict, Gone, type WriteResult, type Tell, NotFound, Partly } from "./core/note";
@@ -19,7 +19,7 @@ import { deleteFolders, moveFolder, moveNotes, renameFolder, resolveOrCreateFold
 import { PICTURE } from "./core/files";
 import { previewImages } from "./core/preview";
 import { allowedFolders, defaultFolder, folderTree, type FolderNode } from "./core/scope";
-import { accounts, calls, kept } from "./store";
+import { accounts, calls, grants, kept } from "./store";
 import { earlier, follow, keep, letGo, news, tellNext, type Call, type Needs } from "./later";
 import { addon, addonUser } from "./addon";
 import { alert, calling, scrub } from "./alert";
@@ -303,7 +303,7 @@ function buildServer(account: string | null, fits = true): McpServer {
     let ctx: Ctx | undefined;
     try {
       const client = await AppleClient.load(accountId);
-      const index = fresh ? await refreshIndex(client, true) : await foldersIndex(client);
+      const index = fresh || !loadIndex(accountId).ready ? await refreshIndex(client, fresh) : foldersIndex(client);
       ctx = { client, index, allowed: allowedFolders(accountId, index) };
       const result = await fn(ctx);
       // The connect page turns green on a working call, not on a handshake.
@@ -322,7 +322,7 @@ function buildServer(account: string | null, fits = true): McpServer {
   const shared = !stored ? "" : [...stored.folders.values()].filter((f) => sharedIds.has(f.id) && !(f.parentId && sharedIds.has(f.parentId))).map((f) => folderPath(stored, f.id)).join(", ");
   const server = new McpServer({ name: "peaam", version }, {
     instructions: [
-      `Search, read, write, draw, move and delete in the user's Apple Notes through iCloud${shared ? `, limited to the shared folders: ${shared}.\nThe user changes sharing, reconnects Apple or signs out at ${BASE_URL}/settings.` : !fits ? "." : ` once they share folders at ${MANAGE}; none are shared yet.`}`,
+      `Search, read, write, draw, move and delete in the user's Apple Notes through iCloud${shared ? `, limited to the shared folders: ${shared}.\nThe user changes sharing, reconnects Apple or signs out at ${BASE_URL}/settings.` : !fits ? "." : stored && grants.list(accountId).length ? ", limited to the folders they shared." : ` once they share folders at ${MANAGE}; none are shared yet.`}`,
       `The notes hold what the user knows about their own life, family and work, in any language.`,
       `The user might actively edit these notes in Apple Notes between messages: read a note again before answering about it.`,
       `A device shows a change once Notes syncs: in seconds while it is open in front, in minutes behind other apps. When the user still sees old or mixed text, ask them to bring Notes to the front, then read and fix the same note. Never make a second copy to get around it.`,
@@ -425,10 +425,9 @@ function buildServer(account: string | null, fits = true): McpServer {
         return { best, read: bring(best) };
       })().catch(() => undefined) : undefined;
       return withAccount(async ({ index, allowed }) => {
-        if (!index.ready && allowed.size === 0) return fail(STILL_READING);
-        if (allowed.size === 0) return fail(notShared(index, allowed));
+        if (allowed.size === 0) return fail(index.ready || !grants.list(accountId).length ? notShared(index, allowed) : stillReading(index));
         const scope = scopeIn(index, allowed);
-        if (!scope) return fail(index.ready ? `No shared folder "${folder}". ${notShared(index, allowed)}` : STILL_READING);
+        if (!scope) return fail(index.ready ? `No shared folder "${folder}". ${notShared(index, allowed)}` : stillReading(index));
         // The sync may end while the best matches load; this list is from before.
         const candidates = among(index, scope), late = index.behind;
         if (related) {
@@ -437,11 +436,11 @@ function buildServer(account: string | null, fits = true): McpServer {
           try { ref = parseRef(related, index, allowed); }
           catch (e) {
             const best = e instanceof NotFound ? (await rank(candidates, index, related)).hits[0] : undefined;
-            if (!best) throw index.ready ? e : new EditRefused(STILL_READING);
+            if (!best) throw index.ready ? e : new EditRefused(stillReading(index));
             ref = { kind: "note", id: best.note.id };
           }
           const target = ref.kind === "note" ? index.notes.get(ref.id) : undefined;
-          if (!target || !allowed.has(target.folderId)) return fail(index.ready ? `No shared note "${related}". Search for it first.` : STILL_READING);
+          if (!target || !allowed.has(target.folderId)) return fail(index.ready ? `No shared note "${related}". Search for it first.` : stillReading(index));
           const found = await relatedNotes(target, candidates.filter((n) => n.text.size || n.snippet), index);
           const lines = found.map(({ note: n, shared }) => `- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${timeOf(n.modified)} · shares: ${shared.join(", ")}`);
           const partial = textPending(index, scope) ? "Some notes are still being fetched; search again in a moment for the rest.\n" : "";
@@ -460,7 +459,7 @@ function buildServer(account: string | null, fits = true): McpServer {
           const err = index.progress?.error;
           lines.push(err
             ? `Index build paused: ${index.blocked ? reasonText(index.blocked) : err} Results below are partial.`
-            : `Still finding the user's folders in Apple (${index.progress?.pages ?? 0} pages so far). Results are partial; search again in a few minutes for the rest.`);
+            : stillReading(index));
         }
         const best = bestOf(page), early = await ahead, brought = early && same(early.best, best) ? early.read : bring(best), read = await brought?.reply;
         const shown = read && !read.isError && brought!.shown.ids.size ? brought!.shown : undefined, others = page.filter((h) => !shown?.ids.has(h.note.id));
@@ -503,7 +502,7 @@ function buildServer(account: string | null, fits = true): McpServer {
   const skimFolder = async ({ client, index }: Ctx, id: string, cursor?: string): Promise<ToolResult> => {
     await refreshIndex(client, true);
     const now = allowedFolders(accountId, index), scope = scopeOf(index, now, id);
-    if (!scope.size) return fail(index.ready ? notShared(index, now) : STILL_READING);
+    if (!scope.size) return fail(index.ready ? notShared(index, now) : stillReading(index));
     const notes = [...index.notes.values()].filter((n) => scope.has(n.folderId)).sort((a, b) => b.created - a.created || (a.id < b.id ? -1 : 1));
     const [at, last = ""] = (cursor ?? "").split(":"), next = notes.findIndex((n) => !cursor || n.created < Number(at) || (n.created === Number(at) && n.id > last));
     const start = next < 0 ? notes.length : next, page = notes.slice(start, start + SKIM_PAGE);
@@ -581,8 +580,8 @@ function buildServer(account: string | null, fits = true): McpServer {
 
         if (history === true) return histories(ctx, refs);
 
-        // The latest edits arrive while the notes load.
-        const synced = refreshIndex(client, true);
+        // The latest edits arrive while the notes load. A first walk isn't waited for: each note is asked for itself.
+        const synced = refreshIndex(client, index.ready);
         const one = refs.length === 1, signal = AbortSignal.timeout(READ_TIME);
         const load = async (r: string) => {
           try {
@@ -650,11 +649,11 @@ function buildServer(account: string | null, fits = true): McpServer {
       return parseRef(reference, index, allowed);
     } catch (e) {
       if (!(e instanceof NotFound)) throw e;
-      await refreshIndex(client);
+      await refreshIndex(client, !index.ready);
       for (const id of allowedFolders(accountId, index)) allowed.add(id);
       try { return parseRef(reference, index, allowed); }
       catch (e) {
-        if (e instanceof NotFound && !index.ready) throw new EditRefused(STILL_READING);
+        if (e instanceof NotFound && !index.ready) throw new EditRefused(stillReading(index));
         if (e instanceof NotFound && index.behind) e.message += ` ${NOT_YET}`;
         throw e;
       }

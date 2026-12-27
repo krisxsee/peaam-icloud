@@ -239,6 +239,31 @@ test("the reply names a line that reads differently, and not a file whose name l
   expect(differing("![Font licensed .ttf](attachment:A)\ntotal = 80", "![Font [ licensed ].ttf](attachment:A)\ntotal = 70")).toEndWith(":\ntotal = 80");
 });
 
+test("an edit finds a file that stayed a link after its download failed, by the way AI wrote it", () => {
+  const note = "# Oslo\n[Metro map](https://ruter.no/map_(1).pdf)\nTickets", sent = '![Metro map](https://ruter.no/map_(1).pdf "large")';
+  expect(replaced(note, [{ old: sent, new: "![Metro map](https://oslo.no/m.pdf)" }])).toBe("# Oslo\n![Metro map](https://oslo.no/m.pdf)\nTickets");
+  expect(replaced(note, [{ old: `# Oslo\n${sent}\nTickets`, new: "# Oslo" }])).toBe("# Oslo");
+  // A photo with no name shows its address.
+  expect(replaced("https://a.no/b.jpg", [{ old: '![](https://a.no/b.jpg "photo")', new: "Gone" }])).toBe("Gone");
+  // Another address stays another file.
+  expect(() => replaced(note, [{ old: "![Metro map](https://ruter.no/other.pdf)", new: "" }])).toThrow("Not found");
+});
+
+test("a line opens around the words of a label it crosses, and what is drawn for the label stays whole", () => {
+  const label = '<text id="cruise" x="300" y="200" font-size="20">fjord cruise</text>', gaps = (line: string) => {
+    const { strokes } = readPaper(newDrawing(`<svg viewBox="0 0 768 400" ink="pen" sway="false">${line}${label}</svg>`, "D").paper.bytes)!.items.reduce((all, i) => ({ strokes: [...all.strokes, ...i.strokes] }), { strokes: [] as { points: number[][] }[] });
+    // The words stand between x 300 and 420, y 186 and 203.
+    return [strokes.length, strokes.flatMap((s) => s.points).filter(([x, y]) => x! > 305 && x! < 400 && y! > 187 && y! < 202).length > 0];
+  };
+  // A route from side to side, and a road down through the words.
+  expect(gaps('<path d="M40 196 L700 196" fill="none" stroke="#222"/>')).toEqual([2, false]);
+  expect(gaps('<path d="M350 40 L350 360" fill="none" stroke="#222"/>')).toEqual([2, false]);
+  // A line past the words, one that strikes them out, and a highlight.
+  expect(gaps('<path d="M40 240 L700 240" fill="none" stroke="#222"/>')).toEqual([1, false]);
+  expect(gaps('<path d="M296 194 L424 194" fill="none" stroke="#222"/>')).toEqual([1, true]);
+  expect(gaps('<path d="M40 194 L700 194" fill="none" stroke="#fd0" ink="marker"/>')).toEqual([1, true]);
+});
+
 test("a drawing reads back as drawn, and a changed shape leaves the others' strokes alone", () => {
   const shapes = ['<path id="rail" d="M60 220 L700 220" fill="none" stroke="#222222"/>', '<circle id="sun" cx="600" cy="90" r="40" fill="none" stroke="#222222"/>', '<text id="label" x="60" y="60" font-size="32">Київ 京都</text>'];
   const svg = (list: string[], id = "") => `<svg${id} viewBox="0 0 768 300" ink="pen">\n${list.join("\n")}\n</svg>`, records = (made: ReturnType<typeof newDrawing>) => new Map(made.kept.parts.map((p) => [p.id, p.records]));
@@ -276,7 +301,9 @@ rule("a random drawing reads back as drawn, a change redraws that shape alone, a
   const turn = r.n(shapes.length), changed = shapes.with(turn, shape(`s${turn}`)), next = redraw(first.paper.bytes, "D", svg(changed, "D"), first.kept, OTHER);
   for (const s of changed) expect(next.svg).toContain(s);
   const [was, is] = [records(first), records(next)];
-  for (const id of was.keys()) if (id !== `s${turn}`) expect([id, is.get(id)]).toEqual([id, was.get(id)]);
+  // A line under a label opens or closes with it, so it is drawn again when the label changes.
+  const label = [shapes, changed].some((list) => list[turn]!.startsWith("<text"));
+  if (!label) for (const id of was.keys()) if (id !== `s${turn}`) expect([id, is.get(id)]).toEqual([id, was.get(id)]);
   // The same strokes as a user's sketch, which the service knows nothing about: a shape over them leaves each one as it was.
   const paper = first.paper.bytes, strokes = (bytes: Uint8Array) => { const p = readPaper(bytes)!; return new Map<string, unknown>([...p.items.map((i) => [i.id, i] as const), ...p.texts.map((t) => [t.id, t] as const)]); };
   const sketch = drawingSvg("D", readPaper(paper)!, null).svg, over = redraw(paper, "D", sketch.replace("</svg>", `<circle id="mine" cx="300" cy="300" r="200" fill="#ffcc00"/></svg>`), null, OTHER), after = strokes(over.paper.bytes);

@@ -2,7 +2,7 @@ import { AppleClient } from "../apple/client";
 import { TRASH_FOLDER_RECORD_NAME } from "../apple/codec/encodeNoteRecord";
 import { grants, type Grant } from "../store";
 import { EditRefused } from "./edit";
-import { allowedFromGrants, DEFAULT_FOLDER, fixedFolder, QUICK_NOTES, STILL_READING, folderPath, loadIndex, refreshIndex, type AccountIndex, type FolderMeta } from "./index";
+import { allowedFromGrants, DEFAULT_FOLDER, fixedFolder, QUICK_NOTES, stillReading, folderPath, loadIndex, missing, refreshIndex, type AccountIndex, type FolderMeta } from "./index";
 
 export function allowedFolders(accountId: string, index: AccountIndex): Set<string> {
   return allowedFromGrants(grants.list(accountId), index);
@@ -14,7 +14,7 @@ export type FolderNode = FolderMeta & { path: string; noteCount: number; childre
 // The default folder for a note or folder: Notes when shared, else the user's first shared folder in tree order.
 export function defaultFolder(index: AccountIndex, allowed: Set<string>): string | null {
   if (allowed.has(DEFAULT_FOLDER)) return DEFAULT_FOLDER;
-  if (!index.ready) throw new EditRefused(STILL_READING);
+  if (!index.ready && missing(index).length) throw new EditRefused(stillReading(index));
   const kids = sortedFolders(index);
   const first = (list: FolderMeta[]): string | null => { for (const f of list) { if (allowed.has(f.id) && !fixedFolder(f.id)) return f.id; const c = first(kids.get(f.id) ?? []); if (c) return c; } return null; };
   return first(kids.get(null) ?? []);

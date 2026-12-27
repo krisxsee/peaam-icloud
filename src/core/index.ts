@@ -627,12 +627,22 @@ function buildInBackground(client: AppleClient, index: AccountIndex) {
 // The index, partial while building. Once built, it syncs changes first, waiting until `WAIT_MS` after the sync began while it goes on; `behind` tells
 // when they didn't come. `text` spends what is left of the wait on notes with no text yet, which search and folder lists need.
 const WAIT_MS = 1_000;
+// How long a call waits for an account's first walk, so a small account is answered whole.
+const FIRST_MS = 10_000;
+/** The shared folders Apple hasn't sent yet. */
+export const missing = (index: AccountIndex) => grants.list(index.accountId).map((g) => g.folder_id).filter((id) => !index.folders.has(id) && !fixedFolder(id));
+/** Waits up to `FIRST_MS` for the first walk to end. An account with nothing shared has nothing to wait for. */
+export async function built(index: AccountIndex): Promise<void> {
+  if (!index.ready && index.inflight && grants.list(index.accountId).length) await Promise.race([index.inflight.catch(() => {}), Bun.sleep(FIRST_MS)]);
+}
 export const BEHIND = "Apple hasn't sent the latest changes yet, so this list may miss a note just added, changed or deleted on a device.";
 export const NOT_YET = "Apple hasn't sent the latest changes yet, so one just made or renamed on a device may be missing. Try again in a moment.";
 export async function refreshIndex(client: AppleClient, text = false): Promise<AccountIndex> {
   const index = loadIndex(client.accountId);
   if (!index.ready) {
     buildInBackground(client, index);
+    if (missing(index).length) await askFolders(client, index).catch((e) => failed(client.accountId, "folders", e));
+    if (text) await built(index);
     return index;
   }
   const began = Date.now(), stale = () => began - index.syncedAt >= FRESH_MS;
@@ -656,10 +666,12 @@ function askFolders(client: AppleClient, index: AccountIndex): Promise<void> {
   const at = Date.now();
   if (index.foldersAsked && at - index.foldersAsked.at < FRESH_MS) return index.foldersAsked.run;
   const run = (async () => {
-    const known = new Map([...allowedFromGrants(grants.list(client.accountId), index)].map((id) => [id, index.folders.get(id)]));
+    const known = new Map([...missing(index), ...allowedFromGrants(grants.list(client.accountId), index)].map((id) => [id, index.folders.get(id)]));
     const records = await client.lookup([...known.keys()], WALK_KEYS);
     // A folder the feed or a write changed meanwhile is newer than this answer.
     db.transaction(() => { for (const r of records) if (r.recordType === "Folder" && !fixedFolder(r.recordName) && r.recordName !== DEFAULT_FOLDER && index.folders.get(r.recordName) === known.get(r.recordName)) apply(client.accountId, index, r); })();
+    // Notes is Apple's own folder, always there.
+    if (known.has(DEFAULT_FOLDER) && !index.folders.has(DEFAULT_FOLDER)) rememberFolder(client.accountId, index, { id: DEFAULT_FOLDER, title: "Notes", parentId: null });
   })();
   index.foldersAsked = { at, run };
   return run;
@@ -672,11 +684,15 @@ export async function refreshFolders(client: AppleClient): Promise<AccountIndex>
   return index;
 }
 
-export const STILL_READING = "Still reading the user's folders from Apple after sign-in, which might take a few minutes. Try again shortly.";
+/** What an AI hears while the first walk goes on: how far it is, and the shared folders it can use already. */
+export function stillReading(index: AccountIndex): string {
+  const open = grants.list(index.accountId).filter((g) => index.folders.has(g.folder_id)).map((g) => folderPath(index, g.folder_id));
+  return `Still reading the user's notes from Apple (${index.progress?.pages ?? 0} pages so far), which takes a few minutes for a large account. ${open.length ? `These shared folders take new notes already: ${open.join(", ")}. Folders inside them and older notes` : "The folders are shared, and they"} come when it is done: tell the user, then try again.`;
+}
 /** The index with every change Apple has, however long it takes, for a write that must see every note, like a folder delete. */
 export async function syncIndex(client: AppleClient): Promise<AccountIndex> {
   const index = loadIndex(client.accountId);
-  if (!index.ready) throw new EditRefused(STILL_READING);
+  if (!index.ready) throw new EditRefused(stillReading(index));
   if (Date.now() - index.syncedAt >= FRESH_MS) await sync(client, index);
   return index;
 }

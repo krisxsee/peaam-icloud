@@ -3,7 +3,7 @@ import type { CloudKitRecord, RecordUpdate } from "../apple/codec/cloudkit";
 import { buildFolderCreateFields, buildFolderMoveFields, buildFolderRenameFields, buildNoteMoveFields, TRASH_FOLDER_RECORD_NAME } from "../apple/codec/encodeNoteRecord";
 import { grants, kept, noteIndex } from "../store";
 import { EditRefused } from "./edit";
-import { QUICK_NOTES, STILL_READING, descendants, fixedFolder, isTrash, titleOf, folderPath, refreshFolders, rememberFolder, rememberPlacement, syncIndex, type AccountIndex } from "./index";
+import { QUICK_NOTES, built, descendants, fixedFolder, isTrash, titleOf, folderPath, refreshFolders, rememberFolder, rememberPlacement, stillReading, syncIndex, type AccountIndex } from "./index";
 import { allowedFolders, defaultFolder } from "./scope";
 import { findFolder } from "./search";
 import { newId } from "./records";
@@ -48,6 +48,7 @@ export function resolveOrCreateFolder(client: AppleClient, index: AccountIndex, 
 
 async function createPath(client: AppleClient, index: AccountIndex, folderInput: string, allowed: Set<string>, under: number): Promise<{ id: string; made: boolean }> {
   // Syncs folders first, so one made on a device is found and one deleted there takes no note. When the feed is late, a known folder is asked for itself, and only an unknown one waits.
+  if (!index.ready && !allowed.has(findFolder(index, allowed, folderInput) ?? "")) await built(index);
   if (index.ready) {
     await syncAllowed(client, index, allowed, refreshFolders);
     const known = index.behind ? findFolder(index, allowed, folderInput) : null;
@@ -57,7 +58,7 @@ async function createPath(client: AppleClient, index: AccountIndex, folderInput:
   const direct = findFolder(index, allowed, folderInput);
   if (direct === QUICK_NOTES) throw new EditRefused(QUICK_NOTES_FIXED);
   if (direct && allowed.has(direct)) return { id: direct, made: false };
-  if (!index.ready) throw new EditRefused(STILL_READING);
+  if (!index.ready) throw new EditRefused(stillReading(index));
   if (/^\s*folder:/.test(folderInput)) throw new Gone("Folder not found.");
   const segments = folderInput.split("/").map((s) => s.trim()).filter(Boolean);
   if (segments.length === 0) throw new EditRefused("Folder path is empty. Pass a folder name, or leave folder out for the default.");
@@ -87,7 +88,7 @@ const QUICK_NOTES_FIXED = "Quick Notes is Apple's own folder: notes enter and le
 function resolveFolder(index: AccountIndex, allowed: Set<string>, ref: string): string {
   const id = ref.trim().replace(/^folder:/, "");
   const found = allowed.has(id) ? id : findFolder(index, allowed, ref);
-  if (!found || !allowed.has(found)) throw index.ready ? new Gone("Folder not found.") : new EditRefused(STILL_READING);
+  if (!found || !allowed.has(found)) throw index.ready ? new Gone("Folder not found.") : new EditRefused(stillReading(index));
   if (fixedFolder(found)) throw new EditRefused(`"${index.folders.get(found)?.title}" is Apple's own folder and stays as it is.`);
   return found;
 }

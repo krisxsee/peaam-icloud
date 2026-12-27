@@ -13,7 +13,7 @@ import { calls, kept } from "../store";
 import { cardDisplay, drawingLine, EditRefused, Fault, fileDisplay, formatEmbedMarker, type Edit } from "./edit";
 import { linkTitle } from "./draft";
 import { INVISIBLE_RE, readLayout, type Layout } from "./layout";
-import { STILL_READING, placement, noteById, refreshFolders, sharedTitle, rememberMaps, rememberOwner, type AccountIndex, type Seen } from "./index";
+import { placement, noteById, refreshFolders, sharedTitle, stillReading, rememberMaps, rememberOwner, type AccountIndex, type Seen } from "./index";
 import { allowedFolders } from "./scope";
 import type { DrawJob, DrawReply, KeptDrawing } from "./drawing";
 import { download, draw } from "./files";
@@ -142,7 +142,7 @@ export function visibleFolder(client: AppleClient, index: AccountIndex, record: 
   const folderId = placement(index, record.recordName, refName(record.fields.Folder));
   const shared = !isGone(record) && allowedFolders(client.accountId, index).has(folderId);
   // Until every folder has arrived, one that is missing may be shared.
-  if (!shared) throw index.ready || isDeleted(record) ? new Gone("Note not found.") : new EditRefused(STILL_READING);
+  if (!shared) throw index.ready || isDeleted(record) ? new Gone("Note not found.") : new EditRefused(stillReading(index));
   return folderId;
 }
 

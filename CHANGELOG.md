@@ -15,6 +15,10 @@
 - Unslopped the copy.
 ### Fixed
 - Photos, PDFs and drawings open again, and photos from the web attach.
+- While a large account loads after sign-in, AI knows your shared folders and writes notes in them.
+- AI sees maps and plans in PDFs as pictures, beside their words.
+- When a file from the web fails to attach, AI's next try goes through.
+- Lines in a drawing open around the words of a label they cross.
 - AI can edit drawings that hold photos and shapes, and keeps them as they are.
 - Dividers are Apple's own, and one you add in Notes reads as a divider instead of a file.
 - Undoing a picture's size no longer gives a false warning.

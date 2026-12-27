@@ -53,7 +53,7 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 - Memory holds each account's list of notes, up to 250 MB for all together, and lets it go after an idle hour. Past that, the ones idle longest leave first, and their next call reloads them from the database. A call waits up to 20 seconds while its account doesn't fit beside those at work.
 - Search tables take up to 150 MB more. Past that, the ones idle longest are saved and closed, and a search waits its turn.
 - Four accounts fetch text at once, a batch each in turn.
-- The index follows Apple's change feed: folders for all, text for shared ones.
+- The index follows Apple's change feed: folders for all, text for shared ones. On the first walk, shared folders are asked for by id, ahead of the feed.
 - Each search and read waits for the sync until 1 s after it began. The sync goes on by itself. When it is late, each call asks Apple where the shared folders are, so one moved out of sharing closes. A read then asks for the note itself, and a write for its notes and folder. Without an answer on folders, no note opens or changes. Only a folder Peaam doesn't know yet, or one to delete, waits for the whole sync.
 - A search table is built, and its words gone through, in steps of 20 ms, so other accounts keep their speed.
 - Text is fetched newest first, 200 notes at a time, up to 50 MB for each account. Older notes keep their title and first line, and get their text back when they change and there is room.

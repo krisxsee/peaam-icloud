@@ -1,0 +1,78 @@
+// The first chat while a large account still loads: Apple, a store in memory, holds back the rest of its change feed. Run: bun test
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
+import { loadIndex } from "../src/core/index";
+import { handleMcp } from "../src/mcp";
+import { accounts, grants } from "../src/store";
+
+type Stored = { recordName: string; recordType: string; recordChangeTag: string; fields: Record<string, any> };
+const zone = new Map<string, Stored>(), real = globalThis.fetch, APPLE = "https://loading.test", asked: string[] = [];
+const put = (r: Pick<Stored, "recordName" | "recordType" | "fields">) => { const now = { ...r, recordChangeTag: String(zone.size + 1) }; zone.set(r.recordName, now); return now; };
+const folder = (name: string, parent?: string) => put({ recordName: name, recordType: "Folder", fields: { TitleEncrypted: { value: Buffer.from(name).toString("base64") }, ...(parent && { ParentFolder: { value: { recordName: parent } } }) } });
+// The feed's first page comes at once and empty, the last one when the test lets it.
+let rest = Promise.withResolvers<void>();
+async function apple(operation: string, body: any): Promise<unknown> {
+  asked.push(operation);
+  if (operation === "records/lookup") return { records: body.records.map(({ recordName }: Stored) => zone.get(recordName) ?? { recordName, serverErrorCode: "NOT_FOUND" }) };
+  if (operation === "records/modify") return { records: body.operations.map(({ record }: { record: Stored }) => put(record)) };
+  if (!body.zones[0].syncToken) return { zones: [{ records: [], syncToken: "1", moreComing: true }] };
+  await rest.promise;
+  return { zones: [{ records: body.zones[0].syncToken === "1" ? [...zone.values()] : [], syncToken: "2", moreComing: false }] };
+}
+const signedIn = (name: string) => accounts.upsert({ apple_id: `${name}@example.test`, dsid: "1", vault: "v", state: { jar: { "X-APPLE-WEBAUTH-TOKEN": "t" }, clientId: "c", ckUrl: APPLE, trustToken: null, sessionToken: null } }).account.id;
+const ask = async (id: string, method: string, params: object) => JSON.stringify(((await (await handleMcp(new Request("http://localhost/mcp", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }), id)).json()) as any).result);
+const call = (id: string, name: string, args: object) => ask(id, "tools/call", { name, arguments: args });
+const hello = (id: string) => ask(id, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+
+// A call's wait for a large account, in a tenth of its time.
+const sleep = Bun.sleep, wait = spyOn(Bun, "sleep").mockImplementation((ms) => sleep(Number(ms) / 10));
+beforeAll(() => {
+  globalThis.fetch = Object.assign(async (...[url, init]: Parameters<typeof fetch>) => (String(url).startsWith(APPLE) ? Response.json(await apple(/private\/([^?]+)/.exec(String(url))![1]!, JSON.parse(String(init!.body)))) : real(url, init)), { preconnect: real.preconnect });
+  for (const [name, parent] of [["Projects"], ["Test", "Projects"], ["Ideas"], ["Secret"]] as [string, string?][]) folder(name, parent);
+});
+afterAll(() => { wait.mockRestore(); rest.resolve(); globalThis.fetch = real; });
+
+test("while a large account loads, AI knows what is shared, writes there, and makes no second copy of a folder", async () => {
+  const id = signedIn("large");
+  grants.replace(id, ["Projects", "Ideas"].map((folder_id) => ({ folder_id, include_children: true })));
+  // Before the first call Peaam knows no folder's name, and says they are shared all the same.
+  expect(await hello(id)).not.toContain("none are shared");
+  const found = await call(id, "search", {});
+  for (const name of ["Projects", "Ideas", "Still reading"]) expect(found).toContain(name);
+  for (const wrong of ["not shared", "No folders shared", "Secret"]) expect(found).not.toContain(wrong);
+  expect(await hello(id)).toContain("Projects");
+  const made = await call(id, "create", { folder: "Projects", markdown: "# Norway\nPack" });
+  expect(made).toContain("Norway");
+  expect(made).not.toContain("isError");
+  // The note just made opens with no wait for the rest.
+  const t0 = performance.now();
+  expect(await call(id, "read", { reference: `note:${/note:([0-9A-F-]{36})/.exec(made)![1]}` })).toContain("Pack");
+  expect(performance.now() - t0).toBeLessThan(500);
+  // Test is in Projects, and Apple hasn't sent it yet.
+  const into = await call(id, "create", { folder: "Projects/Test", markdown: "# Norway\nPack" });
+  for (const said of ["isError", "Still reading", "Projects", "Ideas"]) expect(into).toContain(said);
+  expect([...zone.values()].filter((r) => r.recordType === "Folder").length).toBe(4);
+  // Each folder's name is asked for once.
+  expect(asked.filter((o) => o === "changes/zone").length).toBe(2);
+});
+
+test("an account that loads within a call's wait is answered whole", async () => {
+  rest.resolve();
+  rest = Promise.withResolvers();
+  const id = signedIn("small");
+  grants.replace(id, [{ folder_id: "Projects", include_children: true }]);
+  setTimeout(() => rest.resolve(), 300);
+  const made = await call(id, "create", { folder: "Projects/Test", markdown: "# Norway\nPack" });
+  expect(made).toContain("Norway");
+  expect(made).not.toContain("isError");
+  expect(loadIndex(id).ready).toBe(true);
+  const found = await call(id, "search", { query: "Norway" });
+  expect(found).toContain("Projects/Test");
+  expect(found).not.toContain("Still reading");
+});
+
+test("with nothing shared, AI hears that at once, also while the account loads", async () => {
+  rest = Promise.withResolvers();
+  const id = signedIn("empty"), t0 = performance.now();
+  expect(await call(id, "search", { query: "Norway" })).toContain("No folders shared yet");
+  expect(performance.now() - t0).toBeLessThan(500);
+});

@@ -19,6 +19,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - The next call waits for earlier changes, so it sees them: up to 40 seconds for a note it names by id, 10 for any other. Past that, the reply names the change still on its way.
 - A change that failed after its answer, or went in differently, is told once, in the reply to the next call.
 - A refusal names the fix. Every other reply ends by telling the AI to answer from the notes given in full, and to call again when the user writes next.
+- While an account loads for the first time, a search, or a folder or title not known yet, waits up to 10 seconds for it. Past that, search shows what has come, and shared folders take notes at once. A folder Apple hasn't sent yet is never made anew: the reply says how far the loading is and names the folders open now.
 - Every tool sets a title, `readOnlyHint` and `destructiveHint`. `openWorldHint` is true for create and edit, which fetch web pages and files, and for report_problem. search and read only read. edit and delete are destructive.
 - Server instructions name what the tools do, the shared folders and the settings link, ask to read a note again before answering about it, and to delete only what the user asks.
 ## Limits
@@ -42,7 +43,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 `{reference | references, section?, attachments?, svg?, history?, cursor?}`
 - A note as markdown, files in place with name and id.
 - `section` with a heading, or several, returns those parts alone, in the note's order under their parent headings. One that fits no heading is named.
-- The note's files follow its text, each with its number, name and id: drawings, pictures, scanned pages and pages of few words as pictures, PDFs, Word, Excel, PowerPoint, EPUB and text files as text. A part or section brings its own files.
+- The note's files follow its text, each with its number, name and id: drawings, pictures, scanned pages and pages of few words as pictures, PDFs, Word, Excel, PowerPoint, EPUB and text files as text, a page that draws more shapes than it has words, as a map, as both. A part or section brings its own files.
 - One read brings every file. The more there are, the smaller the photos; drawings keep full quality. Text, pictures and documents share about 40,000 characters, a picture counting as 6,000. Documents take what is left, each at least its first page, and name the page to read on from.
 - A read waits up to 45 seconds for files. A file that comes later is named, and the note still arrives.
 - After the notes come the 3 other shared notes edited last, each with its time and first words.
@@ -63,7 +64,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 ### edit
 `{reference | references, markdown? | edits? | restore?}`
 - `markdown` is the whole note. It is refused until every part of the note was shown.
-- `edits` are `{old, new}` pairs, applied in order to the note as it is now. `all` changes every match, `new` alone appends. One that fits nowhere is named in the reply, and the rest land. When the rest hold half of a move, none land.
+- `edits` are `{old, new}` pairs, applied in order to the note as it is now. `all` changes every match, `new` alone appends. A file whose download failed is found by the way the AI wrote it, too. One that fits nowhere is named in the reply, and the rest land. When the rest hold half of a move, none land.
 - Every reply gives the edit's time and the time that undoes it.
 - `restore` with a time returns the whole note to how it was then, files included. The reply lists the lines taken out and the lines back, up to 20 of each, cut to 100 characters.
 - Going back makes a version too, so the one left can come back.
@@ -112,6 +113,7 @@ The guide in `src/mcp.ts` teaches the AI to draw. This is the contract:
 - `ink`, `weight`, `stroke-width` and `sway` work on the svg or any element. A fill is colored in with the shape's ink.
 - `mode="dark"` means colors as seen on dark.
 - Shapes, gradients as their first color, patterns, clip paths, masks, markers and `<use>` copies draw. Filters, style blocks, images and text in a mask draw nothing, and the reply names them. A shape with no fill and no line color draws a black outline.
+- A line that crosses a label opens around its words. See-through ink and a line drawn for the label itself, as a strike or a ring, stay whole.
 - Over 100,000 points, a drawing lands coarser.
 - Create and edit reply with a picture of each new drawing.
 - It reads as a file, with its picture, as code with `svg`. The AI's own shapes read as written until a device changes them, a person's strokes as paths.

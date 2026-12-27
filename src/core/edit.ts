@@ -153,6 +153,10 @@ function normalized(s: string): { text: string; map: number[] } {
   return { text, map };
 }
 
+// A file by its address, as an AI writes it, and the link it stays when its download fails.
+const BY_ADDRESS = new RegExp(`!\\[([^\\]\\n]*)\\]\\((${WEB_ADDRESS})(?:\\s+"[^"\\n]*")?\\)`, "g");
+const asLinks = (s: string) => s.replace(BY_ADDRESS, (_, name: string, url: string) => (name.trim() ? `[${name.trim()}](${url})` : url));
+
 type Range = { start: number; end: number };
 // Empty lines closing the old text also match past the note's last line, so an end may lie beyond the note.
 function ranges(note: string, needle: string): Range[] {
@@ -169,6 +173,8 @@ function ranges(note: string, needle: string): Range[] {
     for (let k = 0; k < after && haystack[end] === "\n"; k++) end++;
     out.push({ start, end });
   }
+  const linked = out.length ? needle : asLinks(needle);
+  if (linked !== needle) return ranges(note, linked);
   // Two cards of one page are told apart by name.
   const names = (text: string) => [...text.matchAll(/\[([^\]\n]*)\]\(/g)].map((m) => m[1]).join("\n");
   const named = out.length > 1 ? out.filter((r) => names(haystack.slice(r.start, r.end)) === names(needle)) : [];

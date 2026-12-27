@@ -28,15 +28,29 @@ function pageText(page: MuPDF.Page): string {
   return out.replace(/[ \t]+/g, " ").replace(/ ?\n ?/g, "\n").trim();
 }
 
-// A page as text, or as a picture when it holds few words.
-function pageOf(doc: MuPDF.Document, i: number): { text: string } | { jpeg: Uint8Array } {
+// Whether a page draws more shapes than it has words, as a map, plan or diagram does. Straight lines don't count: they rule tables.
+function isDrawn(page: MuPDF.Page, text: string): boolean {
+  let shapes = 0;
+  const count = (path: MuPDF.Path) => {
+    let x = 0, y = 0, bent = false;
+    path.walk({ moveTo: (a, b) => { [x, y] = [a, b]; }, lineTo: (a, b) => { bent ||= Math.abs(a - x) > 1 && Math.abs(b - y) > 1; [x, y] = [a, b]; }, curveTo: () => { bent = true; } });
+    if (bent) shapes++;
+  };
+  const device = new mupdf.Device({ fillPath: count, strokePath: count });
+  try { page.run(device, mupdf.Matrix.identity); device.close(); } finally { device.destroy(); }
+  return shapes > text.split(/\s+/).length;
+}
+
+type Page = { text?: string; jpeg?: Uint8Array };
+// A page as text, as a picture when it holds few words, and as both when it is mostly drawn.
+function pageOf(doc: MuPDF.Document, i: number): Page {
   const page = doc.loadPage(i);
   try {
-    const t = pageText(page);
-    if (t.length >= WORDS) return { text: t };
+    const t = pageText(page), text = t.length >= WORDS ? t : undefined;
+    if (text && !isDrawn(page, text)) return { text };
     const [x0, y0, x1, y1] = page.getBounds(), zoom = Math.min(PAGE_WIDTH / (x1 - x0), PAGE_HEIGHT / (y1 - y0));
     const map = page.toPixmap(mupdf.Matrix.scale(zoom, zoom), mupdf.ColorSpace.DeviceRGB);
-    try { return { jpeg: map.asJPEG(80) }; } finally { map.destroy(); }
+    try { return { text, jpeg: map.asJPEG(80) }; } finally { map.destroy(); }
   } finally {
     // MuPDF frees nothing by itself, and keeps every picture it decoded.
     page.destroy();
@@ -76,14 +90,14 @@ async function content({ bytes, type, name, id, side, room, from }: Opening): Pr
   } catch (e) { console.error("[file]", type, e instanceof Error ? e.message : e); return [text(`${name}: the file could not be opened.`)]; }
   const parts: Block[] = [text(`${name}, ${total} page${total > 1 ? "s" : ""}${plain?.includes("\ufffd") ? ", some characters unreadable" : ""}`)];
   for (let i = from - 1; i < total; i++) {
-    let page: ReturnType<typeof pageOf>;
+    let page: Page;
     try { page = cuts ? { text: cuts[i]! } : pageOf(doc!, i); }
     catch (e) { console.error("[page]", type, e instanceof Error ? e.message : e); page = { text: "This page could not be read." }; }
-    room -= "text" in page ? page.text.length : PICTURE;
+    room -= (page.text?.length ?? 0) + (page.jpeg ? PICTURE : 0);
     // The first page always shows.
     if (room < 0 && i >= from) { parts.push(text(`The rest, from page ${i + 1} of ${total}, is not shown yet: read the note with attachments ["${id}"] and cursor "${i + 1}".`)); break; }
-    if ("text" in page) parts.push(text(`Page ${i + 1}\n${page.text}`));
-    else parts.push(text(`Page ${i + 1}, a picture:`), { type: "image", data: Buffer.from(page.jpeg).toString("base64"), mimeType: "image/jpeg" });
+    if (page.text !== undefined) parts.push(text(`Page ${i + 1}\n${page.text}`));
+    if (page.jpeg) parts.push(text(`Page ${i + 1}, a picture:`), { type: "image", data: Buffer.from(page.jpeg).toString("base64"), mimeType: "image/jpeg" });
   }
   doc?.destroy();
   return parts;
