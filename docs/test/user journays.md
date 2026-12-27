@@ -1,14 +1,18 @@
 # User Journays
 Real people's requests, given to a real AI, to see if it gets them right the first time. Judged by [requirements.md](../requirements.md) and by the rules in [testing.md](testing.md).
 ## Run
-1. Move the notes and folders of earlier runs of these chats to Recently Deleted, or message 1 edits an old note.
-2. A runner agent leads the test. Chat 1 and Chat 2 each get their own agent, which knows only its messages, never the repo. Before a deploy, the agents work on the local service. After it, in an incognito chat of the Claude app with the live connector.
-3. The runner sends the messages in order, each once the reply ends, and does the steps marked By hand in Notes itself: it types in the Notes app on the Mac with computer use, never through Peaam or a chat agent, before the message goes out or while the AI works, as the step says. A message marked Sent together goes out at the same moment as its pair. Go on to the last message through any failure.
-4. While each AI thinks, the runner reads every tool call as it comes and writes down anything slow, failed, repeated, unnecessary, misunderstood or unexpected, with the call and its cause.
-5. Reread both chats whole, from the first message to the last: every thought, every tool call with all it sent, every full reply. Print them in parts small enough to show uncut, long edits and replies to their last line. Logs and the agent's own summary only add to this, never replace it.
-6. Read each note once and look at it in Notes: only the parts asked for changed.
-7. Score a message only once all of it is read. The report opens with the count: messages, tool calls and characters read, of how many there are. The run is done when both numbers match and every message has a score.
-8. List the problems, biggest first.
+The journey agent in `.claude/agents/journey.md` runs these steps alone, never asks the user mid-run, and stops before the last message only when Apple's load is over its limit or Peaam can't be reached. It never changes code, docs or a message to make a run pass.
+1. Move the notes and folders of earlier runs of these chats to Recently Deleted, or message 1 edits an old note. Start only when at most 1,700 requests went to Apple in the last hour.
+2. A runner agent leads the test. Chat 1 and Chat 2 each get their own agent, which knows only its messages, never the repo and never a hint about tools, search or formatting. Tool text reaches an agent only when its chat starts, so a change to it needs fresh chats. Both chats run side by side within around 15 minutes. 
+3. The agents chat in claude.ai: on the local service through a tunnel, or on the live connector. Chats run in the user's own Chrome through Claude in Chrome, never the built-in browser, one incognito chat per tab, with only Peaam turned on. Every tool call, request and response is opened while the AI works.
+4. The runner sends the messages in order, each once the reply ends, and does the steps marked By hand in Notes itself: it types in the Notes app on the Mac with computer use, never through Peaam or a chat agent, before the message goes out or while the AI works, as the step says. A message marked Sent together goes out at the same moment as its pair. Go on to the last message through any failure: a failed step is tried once more another way, then marked not checked.
+5. Words in brackets: files and addresses are real ones that behave as named, each proven before the message goes out. A dropped photo is attached in the chat. Stop it halfway stops the turn once the first change lands. In a new chat starts a fresh agent.
+6. While each AI thinks, the runner reads every tool call as it comes and writes down anything slow, failed, repeated, unnecessary, misunderstood or unexpected, with the call and its cause, the moment it sees it, in `data/journey-live.md`.
+7. Reread both chats whole, from the first message to the last: every thought, every tool call with all it sent, every full reply. Print them in parts small enough to show uncut, long edits and replies to their last line. Logs and the agent's own summary only add to this, never replace it.
+8. Read each note once and look at it in Notes: only the parts asked for changed, and it looks as if made by hand on the device. Markdown signs showing in a note are a bug.
+9. A problem seen in a headless chat is sent once more in claude.ai before the report, and marked confirmed, headless only or unconfirmed.
+10. Score a message only once all of it is read, and each Proves line on its own: pass, fail or not checked. The report opens with the count: messages, tool calls and characters read, of how many there are. The run is done when both numbers match and every message has a score.
+11. List the problems, biggest first, then the choices the runner made and what it could not check.
 ## Score
 How natural Peaam is for an AI. A rule passes when 10 of 10 fresh chats land it, on the cheapest model and on the strongest. Counted for each message:
 - **Right first time:** the note holds what was asked, with no second request.
@@ -58,7 +62,7 @@ One huge note with everything Apple Notes supports. Every other message stress t
 ## Journay 2 (Chat 2)
 What Chat 1 can't show. One message holds several tests, and each is checked on its own. Words in brackets are filled in or done by the runner. After a change, the messages it touches; before a deploy, all.
 ### Preparation
-The runner makes sure these notes are in place, as listed, with the messages that use them in brackets. It makes or puts back any that differ by hand in Notes. Only a person can make the ones from an iPhone or iPad, so if one of those is missing, the runner asks the user before it starts.
+The runner makes sure these notes are in place, as listed, with the messages that use them in brackets. It makes or puts back any that differ by hand in Notes. Only a person can make the ones from an iPhone or iPad, so if one of those is missing, the runner uses the note that fits best, or drops that part of the message, and names it in the report.
 - From an iPhone or iPad: a sketch (8, 10), a handwritten page (9), a messy typed note (14), a locked note (12), and a private note alone in a folder of Test that isn't shared (12, 16).
 - A shopping list with a few items (3, 9).
 - Two notes on one topic, one with a detail more (13).
