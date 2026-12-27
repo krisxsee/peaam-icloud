@@ -7,33 +7,31 @@ import { reconcileNoteFormat } from "../src/apple/codec/formatReconcile";
 import { findMarkdownTableBlocks } from "../src/apple/codec/markdownTable";
 import { applyTextEdit, buildInitialNoteDocument, encodeNoteDocument, parseNoteDocument, putStyles, type NoteDocument } from "../src/apple/codec/noteDocument";
 import { compressNoteDocument, decompressNoteDocument } from "../src/apple/codec/noteText";
+import { readPaper } from "../src/apple/codec/paperBundle";
 import { applyTableEdit } from "../src/apple/codec/tableEdit";
 import { buildTableDocument } from "../src/apple/codec/tableSeed";
 import { draft, standing, type DraftContext } from "../src/core/draft";
-import { newDrawing, redraw } from "../src/core/drawing";
+import { drawingSvg, newDrawing, redraw } from "../src/core/drawing";
 import { applyEdits, fromMarkdown, normalize } from "../src/core/edit";
 import { loadIndex } from "../src/core/index";
-import { layoutNote, type Line } from "../src/core/layout";
+import { layoutNote, merge, type Line } from "../src/core/layout";
 import { changedLines } from "../src/core/notes";
 import { rank, relatedNotes } from "../src/core/search";
 import { packText } from "../src/core/text";
 import { accounts, noteIndex } from "../src/store";
+import { rule, type Random } from "./random";
 
-// The same seed gives the same notes.
-let state = 11;
-const random = (n: number) => { state = (state * 1103515245 + 12345) & 0x7fffffff; return (state >> 8) % n; };
-const pick = <T>(list: readonly T[]) => list[random(list.length)]!;
-const times = <T>(n: number, make: (i: number) => T) => Array.from({ length: n }, (_, i) => make(i));
 const [PEAAM, OTHER] = [new Uint8Array(16).fill(3), new Uint8Array(16).fill(4)];
-
-const WORDS = "temple garden river market lantern вулиця храм сніданок 温泉 神社 marché Straße mañana 👨‍👩‍👧 🍜".split(" ");
+const WORDS = "temple garden river market lantern вулиця храм сніданок 温泉 神社 marché Straße mañana 👨‍👩‍👧 🍜 🇺🇦 שלום مرحبا नमस्ते cafe\u0301 100% C++ a_b 5€ (soon) half/half".split(" ");
 const STYLES = ["**#**", "*#*", "~~#~~", "<u>#</u>", "==#==", "`#`", '<mark color="purple">#</mark>', '<mark color="blue">#</mark>', "[#](https://peaam.com/?a=1)"];
-const words = (n: number) => times(n, () => (random(5) ? pick(WORDS) : pick(STYLES).replace("#", pick(WORDS)))).join(" ");
-const line = () => `${pick(["", "", "> ", "- ", "  - ", "+ ", "- [ ] ", "- [x] ", "### "])}Line ${random(1e6)} ${words(5)}`;
-const note = () => ["# Trip", ...times(8, (i) => [`## Day ${i}`, ...times(4, line), ...times(random(4), (n) => `${n + 1}. Step ${words(2)}`), "### Code", "```ts", `const day = ${i}; # not a title`, "```"]).flat()].join("\n");
+const words = (r: Random, n: number) => r.times(n, () => (r.n(5) ? r.pick(WORDS) : r.pick(STYLES).replace("#", r.pick(WORDS)))).join(" ");
+const line = (r: Random) => `${r.pick(["", "", "> ", "- ", "  - ", "+ ", "- [ ] ", "- [x] ", "### "])}Line ${r.n(1e9)} ${words(r, 1 + r.n(6))}`;
+const note = (r: Random, size: number) => ["# Trip", ...r.times(size, (i) => [`## Day ${i}`, ...r.times(r.n(6), () => line(r)), ...r.times(r.n(4), (n) => `${n + 1}. Step ${words(r, 2)}`), ...(r.n(3) ? [] : ["### Code", "```ts", `const day = ${i}; # not a title`, "", "```"]), ...(r.n(4) ? [] : ["", "Next"])]).flat()].join("\n");
+// Marks that open nothing, close nothing or cross each other, as an AI or a page may send them.
+const MESS = ["**", "*", "_", "~~", "==", "`", "```", "<u>", "</u>", "<mark>", "</mark>", "[", "](", ")", "[[", "]]", "|", "| - |", "\\", "#", "# ", "- ", "> ", "1. ", "- [ ] ", "    ", "\t", "\n", "\n\n", "&amp;", "<", ">", "---", "![", "<svg", "\u200b", "\u00a0", "=", "$", "0.", "a", "word", "слово", "温泉", "🍜"];
 
 const context = (over: Partial<DraftContext> = {}): DraftContext => ({ paragraphs: [], slotsOf: () => [], cardsByUrl: new Map(), claimed: new Set(), link: async () => null, unlinked: new Set(), results: new Map(), answers: { live: [], plain: [], old: [] }, tagsReady: false, ...over });
-const drafted = async (markdown: string, old: readonly Line[] = [], ctx = context()) => standing(await draft(old, normalize(markdown).split("\n"), ctx));
+const drafted = async (markdown: string, old: readonly Line[] = [], ctx = context()) => standing(await draft(old, normalize(markdown, new Set(old.map((l) => l.text))).split("\n"), ctx));
 const textOf = (paragraphs: { text: string }[]) => paragraphs.map((p) => p.text).join("\n");
 const pack = (doc: NoteDocument) => compressNoteDocument(encodeNoteDocument(doc));
 const unpack = (bytes: Buffer) => parseNoteDocument(new Uint8Array(decompressNoteDocument(bytes)));
@@ -45,71 +43,129 @@ function open(bytes: Buffer) {
 }
 // A note ends with an empty line, as devices keep it.
 const read = (bytes: Buffer) => open(bytes).markdown.trimEnd();
-const write = async (markdown: string) => { const p = await drafted(fromMarkdown(markdown)); return styled(buildInitialNoteDocument(textOf(p), PEAAM), p, PEAAM); };
-async function edit(bytes: Buffer, edits: { old: string; new: string }[], by = PEAAM) {
-  const { markdown, format } = open(bytes), { lines } = layoutNote(format, markdown, []), { text, unfit } = applyEdits(markdown, edits);
-  if (unfit.length) throw unfit[0]!.why;
-  const p = await drafted(fromMarkdown(text, markdown), lines, context({ paragraphs: format })), doc = unpack(bytes), was = doc.text;
+const write = async (markdown: string, ctx = context()) => { const p = await drafted(fromMarkdown(markdown), [], ctx); return styled(buildInitialNoteDocument(textOf(p), PEAAM), p, PEAAM); };
+const replaced = (markdown: string, edits: { old: string; new: string }[]) => { const { text, unfit } = applyEdits(markdown, edits); if (unfit.length) throw unfit[0]!.why; return text; };
+/** The note after a writer who knew it as `base` made it `text`, joined with what others changed since, as an edit does it. */
+async function save(bytes: Buffer, base: string, text: string, by = PEAAM) {
+  const { markdown, format } = open(bytes), { lines } = layoutNote(format, markdown, []), merged = merge(base.split("\n"), lines.map((l) => l.text), fromMarkdown(text, base).split("\n"), []);
+  const p = await drafted(merged.markdown, lines, context({ paragraphs: format })), doc = unpack(bytes), was = doc.text;
   applyTextEdit(doc, textOf(p), { replicaId: by });
-  return styled(doc, p, by, changedLines({ old: was, new: doc.text }, p));
+  return { bytes: styled(doc, p, by, changedLines({ old: was, new: doc.text }, p)), kept: merged.kept };
 }
+const edit = async (bytes: Buffer, edits: { old: string; new: string }[], by = PEAAM) => { const { markdown } = open(bytes); return (await save(bytes, markdown, replaced(markdown, edits), by)).bytes; };
+const back = (bytes: Buffer, version: Buffer) => { const doc = unpack(bytes), then = unpack(version); applyTextEdit(doc, then.text, { replicaId: PEAAM, whole: true }); putStyles(doc, then.attributeRuns, PEAAM); return pack(doc); };
+const own = (text: string) => text.split("\n").filter((l) => l.includes("Line "));
 
 describe("notes", () => {
-  test("40 notes read back as written, and after edits by two writers only what was asked differs", async () => {
-    for (let n = 0; n < 40; n++) {
-      let want = note(), bytes = await write(want);
+  rule("a note reads back as written, and after each edit by either writer only what was asked differs", 300, async (r, size) => {
+    let want = note(r, size), bytes = await write(want);
+    expect(read(bytes)).toBe(want);
+    for (let i = 0; i < 4 && own(want).length; i++) {
+      const old = r.pick(own(want)), fresh = r.pick([line(r), `${old} more`, `${old}\n${line(r)}`, `${line(r)}\n${old}`]);
+      want = want.replace(old, () => fresh);
+      bytes = await edit(bytes, [{ old, new: fresh }], r.pick([PEAAM, OTHER]));
       expect(read(bytes)).toBe(want);
-      for (let i = 0; i < 4; i++) {
-        const old = pick(want.split("\n").filter((l) => l.includes("Line "))), fresh = pick([line(), `${old} more`, `${old}\n${line()}`]);
-        want = want.replace(old, () => fresh);
-        bytes = await edit(bytes, [{ old, new: fresh }], i % 2 ? OTHER : PEAAM);
-        expect(read(bytes)).toBe(want);
+    }
+  });
+  rule("any earlier version comes back exactly, styles too, and so does the one it replaced", 150, async (r, size) => {
+    let bytes = await write(note(r, size));
+    const versions = [bytes];
+    for (let i = 0; i < 1 + r.n(5); i++) {
+      const old = r.pick([...own(read(bytes)), "# Trip"]);
+      bytes = r.n(4) ? await edit(bytes, [old === "# Trip" || r.n(2) ? { old, new: `${old}\n${line(r)}` } : { old: `${old}\n`, new: "" }].filter((e) => read(bytes).includes(e.old)), r.pick([PEAAM, OTHER])) : back(bytes, r.pick(versions));
+      versions.push(bytes);
+    }
+    for (let i = 0; i < 3; i++) {
+      const to = r.pick(versions), left = bytes;
+      bytes = back(bytes, to);
+      expect(open(bytes)).toEqual(open(to));
+      expect(open(back(bytes, left))).toEqual(open(left));
+    }
+  });
+  rule("the user and the AI change one note at once: the user's lines all stay, and the AI's are in or named", 300, async (r, size) => {
+    const first = await write(note(r, size)), base = open(first).markdown;
+    const change = (text: string, by: string) => {
+      const lines = text.split("\n"), wrote: string[] = [];
+      for (let i = 0; i < 1 + r.n(size); i++) {
+        const fresh = `${by} Line ${r.n(1e9)} ${words(r, 3)}`, places = lines.flatMap((l, k) => (l.includes("Line ") ? [k] : [])), at = places.length ? r.pick(places) : 0;
+        if (!at || r.n(2)) { lines.splice(at + 1, 0, fresh); wrote.push(fresh); }
+        else if (r.n(2)) { lines[at] = fresh; wrote.push(fresh); }
+        else lines.splice(at, 1);
       }
-    }
+      return { text: lines.join("\n"), wrote: wrote.filter((l) => lines.includes(l)) };
+    };
+    const user = change(base, "User"), ai = change(base, "AI"), now = (await save(first, base, user.text, OTHER)).bytes;
+    expect(open(now).markdown).toBe(user.text);
+    const { bytes, kept } = await save(now, base, ai.text), got = open(bytes).markdown.split("\n");
+    for (const l of user.wrote) expect([l, got.filter((g) => g === l).length]).toEqual([l, 1]);
+    for (const l of ai.wrote) if (!kept.some((k) => k.ai.includes(l))) expect([l, got.filter((g) => g === l).length]).toEqual([l, 1]);
+    for (const l of own(base)) if (user.text.includes(l) && ai.text.includes(l)) expect(got).toContain(l);
+    // Going back to what the user had returns it exactly.
+    expect(open(back(bytes, now))).toEqual(open(now));
   });
-  test("a removed line leaves alone, and going back to a version returns it exactly", async () => {
-    for (let n = 0; n < 20; n++) {
-      const first = await write(note()), was = open(first), gone = pick(was.markdown.split("\n").filter((l) => l.includes("Line ")));
-      const less = await edit(first, [{ old: `${gone}\n`, new: "" }]);
-      expect(open(less).markdown).toBe(was.markdown.replace(`${gone}\n`, ""));
-      const doc = unpack(less), then = unpack(first);
-      applyTextEdit(doc, then.text, { replicaId: PEAAM, whole: true });
-      putStyles(doc, then.attributeRuns, PEAAM);
-      expect(open(pack(doc))).toEqual(was);
-    }
+  rule("broken markdown loses no word, and an edit beside it leaves it as it was", 1500, async (r, size) => {
+    const mess = r.times(size * 3, (i) => (r.n(4) ? r.pick(MESS) : `kept${i}x `)).join(r.pick(["", "", " "]));
+    // A [[link|name]] to no note stays as its title, and the reply names the link whole.
+    const named: string[] = [], bytes = await write(`Title\nLine 1\n${mess}`, context({ link: async (raw) => (named.push(raw), null) })), seen = open(bytes).markdown, all = (text: string) => [...text.matchAll(/kept\d+x/g)].map((m) => m[0]);
+    for (const word of all(mess)) if (!all(seen).includes(word) && !named.some((n) => n.includes(word))) throw new Error(`${word} is lost:\n${mess}\nreads\n${seen}`);
+    expect([mess, open(await edit(bytes, [{ old: "Line 1", new: "Line 1\nLine 2" }], OTHER)).markdown]).toEqual([mess, seen.replace("Line 1", "Line 1\nLine 2")]);
   });
-  test("a changed number changes its live totals, in the money they were written in", async () => {
-    const SLOT = "\uFFFC", sums = "Sums\nfence = 1200€\nsoil = 300€\ntotal = fence + soil\ntotal = 1500€\nhalf = total / 4\nhalf = 375€";
-    const first = await draft([], sums.split("\n"), context()), results = new Map<number, string>(), slots = first.map((d) => d.uses.map((u) => { if (u.kind !== "result") throw new Error(u.kind); return results.set(results.size, u.value).size - 1; }));
-    expect([...results.values()]).toEqual(["1500€", "375€"]);
-    const paragraphs = first.map((d) => d.para), { lines, markdown } = layoutNote(paragraphs, textOf(paragraphs), [...results.values()].map((v) => ` = ${v}`));
-    expect([markdown, textOf(paragraphs).split(SLOT).length]).toEqual([sums, 3]);
-    const next = await draft(lines, sums.replace("1200", "1350").split("\n"), context({ paragraphs, results, slotsOf: (p) => slots[p] ?? [] }));
-    expect(next.flatMap((d) => d.uses).map((u) => u.kind === "result" && u.value)).toEqual(["1650€", "412.50€"]);
+  test("``` typed as text stays text when another line changes, [[|name]] keeps its words, and a link with no words shows its address", async () => {
+    const bytes = await write("Trip\nHotel\n[[|see you]]\n[](https://peaam.com/a)\n\u200b```\nFood"), was = open(bytes).markdown;
+    expect(was).toContain("see you");
+    expect(was).toContain("https://peaam.com/a");
+    expect(open(await edit(bytes, [{ old: "Hotel", new: "Hotel, 2 nights" }])).markdown).toBe(was.replace("Hotel", "Hotel, 2 nights"));
+  });
+  rule("a changed number changes every total that hangs on it, checked by math of its own", 400, async (r, size) => {
+    // Each name with its value worked out here, apart from Peaam.
+    const names: { name: string; value: () => number; text: string; sum: boolean; number: number }[] = [], money = r.pick(["", "€"]);
+    const input = () => 1 + r.n(5000);
+    for (let i = 0; i < 2; i++) { const it = { name: `in${"abcdefgh"[i]}`, number: input(), text: "", sum: false, value: () => it.number }; names.push(it); }
+    for (let i = 0; i < size; i++) {
+      const [a, b] = [r.pick(names), r.pick(names)], n = 2 + r.n(9);
+      const [text, value] = r.pick<[string, () => number]>([
+        [`${a.name} + ${b.name}`, () => a.value() + b.value()], [`${a.name} - ${b.name}`, () => a.value() - b.value()], [`${a.name} * ${n}`, () => a.value() * n], [`${a.name} / ${n}`, () => a.value() / n],
+        [`(${a.name} + ${b.name}) / ${n}`, () => (a.value() + b.value()) / n], [`${a.name} + ${b.name} * ${n}`, () => a.value() + b.value() * n], [`${a.name} * ${n}%`, () => (a.value() * n) / 100], [`${a.name} - ${b.name} - ${a.name}`, () => a.value() - b.value() - a.value()],
+      ]);
+      names.push({ name: `sum${"abcdefgh"[i]}`, text, value, sum: true, number: 0 });
+    }
+    const shown = (n: number) => `${Number(n.toFixed(2))}${money}`;
+    const text = () => ["Sums", ...names.flatMap((n) => (n.sum ? [`${n.name} = ${n.text}`, `${n.name} = ${shown(n.value())}`] : [`${n.name} = ${n.number}${money}`]))];
+    const first = await draft([], text(), context()), results = new Map<number, string>(), slots = first.map((d) => d.uses.map((u) => { if (u.kind !== "result") throw new Error(u.kind); return results.set(results.size, u.value).size - 1; }));
+    expect(results.size).toBe(size);
+    const paragraphs = first.map((d) => d.para), { lines, markdown } = layoutNote(paragraphs, textOf(paragraphs), [...results.values()].map((v) => ` = ${v}`)), was = markdown.split("\n");
+    names[r.n(2)]!.number = input();
+    // The AI changes the number alone and leaves the old totals under it.
+    const next = await draft(lines, text().map((l, i) => (names.some((n) => !n.sum && l.startsWith(`${n.name} = `)) ? l : was[i]!)), context({ paragraphs, results, slotsOf: (p) => slots[p] ?? [] }));
+    const totals = next.flatMap((d) => d.uses).map((u) => (u.kind === "old" ? results.get(u.slot)! : u.kind === "result" ? u.value : u.kind));
+    names.filter((n) => n.sum).forEach((n, i) => { const places = /\.(\d+)/.exec(totals[i]!)?.[1]!.length ?? 0; if (!(Math.abs(Number(totals[i]!.replace("€", "")) - n.value()) <= 0.5 / 10 ** places + 1e-6) || totals[i]!.endsWith("€") !== !!money) throw new Error(`${n.name} = ${n.text} shows ${totals[i]} for ${n.value()} in\n${text().join("\n")}`); });
   });
 });
 
-test("tables keep every cell and style while rows and columns come, go and change", () => {
-  const cell = () => (random(6) ? words(1 + random(3)) : ""), show = (grid: string[][]) => [grid[0]!, grid[0]!.map(() => "-"), ...grid.slice(1)].map((r) => `| ${r.join(" | ")} |`).join("\n");
+rule("a table keeps every cell and style while rows and columns come, go and change", 300, (r, size) => {
+  const cell = () => (r.n(6) ? words(r, 1 + r.n(3)) : ""), show = (grid: string[][]) => [grid[0]!, grid[0]!.map(() => "-"), ...grid.slice(1)].map((c) => `| ${c.join(" | ")} |`).join("\n");
   const cells = (grid: string[][]) => findMarkdownTableBlocks(show(grid))[0]!.grid;
   // The table as its cells read, since an empty cell has more than one spelling.
   const shown = (bytes: Buffer) => findMarkdownTableBlocks(decodeTableMarkdown(bytes))[0]!.grid;
-  for (let n = 0; n < 60; n++) {
-    let grid = times(2 + random(6), () => times(2 + random(4), () => "")).map((_, __, all) => all[0]!.map(cell)), bytes = buildTableDocument(cells(grid), PEAAM);
-    expect(shown(bytes)).toEqual(cells(grid));
-    for (let i = 0; i < 5; i++) {
-      grid = grid.map((r) => [...r]);
-      const row = random(grid.length), column = random(grid[0]!.length), how = random(5);
+  const width = 2 + r.n(4);
+  let grid = r.times(1 + size, () => r.times(width, cell)), bytes = buildTableDocument(cells(grid), PEAAM);
+  expect(shown(bytes)).toEqual(cells(grid));
+  for (let i = 0; i < 5; i++) {
+    grid = grid.map((c) => [...c]);
+    // Several changes in one edit.
+    for (let k = 0; k <= r.n(3); k++) {
+      const row = r.n(grid.length), column = r.n(grid[0]!.length), how = r.n(6);
       if (how === 0) grid.splice(row, 0, grid[0]!.map(cell));
       else if (how === 1 && grid.length > 2) grid.splice(row, 1);
-      else if (how === 2) grid.forEach((r) => r.splice(column, 0, cell()));
-      else if (how === 3 && grid[0]!.length > 2) grid.forEach((r) => r.splice(column, 1));
+      else if (how === 2) grid.forEach((c) => c.splice(column, 0, cell()));
+      else if (how === 3 && grid[0]!.length > 2) grid.forEach((c) => c.splice(column, 1));
+      else if (how === 4) grid.splice(r.n(grid.length), 0, grid.splice(row, 1)[0]!);
       else grid[row]![column] = cell();
-      const doc = parseTableDocument(bytes);
-      applyTableEdit(doc, cells(grid), i % 2 ? OTHER : PEAAM);
-      bytes = encodeTableDocument(doc);
-      expect(shown(bytes)).toEqual(cells(grid));
     }
+    const doc = parseTableDocument(bytes);
+    applyTableEdit(doc, cells(grid), r.pick([PEAAM, OTHER]));
+    bytes = encodeTableDocument(doc);
+    expect(shown(bytes)).toEqual(cells(grid));
   }
 });
 
@@ -126,6 +182,33 @@ test("a drawing reads back as drawn, and a changed shape leaves the others' stro
   expect(redraw(next.paper.bytes, "D", svg([moved[0]!], ' id="D"'), next.kept, OTHER).kept.parts.map((p) => p.id)).toEqual(["rail"]);
 });
 
+rule("a random drawing reads back as drawn, a change redraws that shape alone, and the user's own strokes stay", 60, (r, size) => {
+  const at = () => 40 + r.n(640), color = () => r.pick(["#222222", "#e4007c", "#1f7a4d", "#3355ff"]), pen = () => `fill="none" stroke="${color()}" ink="${r.pick(["pencil", "pen", "fountain", "marker", "monoline", "crayon", "watercolor"])}" stroke-width="${2 + r.n(9)}"`;
+  const shape = (id: string) => r.pick([
+    () => `<path id="${id}" d="M${at()} ${at()} L${at()} ${at()} L${at()} ${at()}" ${pen()}/>`, () => `<path id="${id}" d="M${at()} ${at()} C${at()} ${at()} ${at()} ${at()} ${at()} ${at()}" ${pen()}/>`,
+    () => `<circle id="${id}" cx="${100 + r.n(500)}" cy="${100 + r.n(500)}" r="${10 + r.n(60)}" ${pen()}/>`, () => `<rect id="${id}" x="${at()}" y="${at()}" width="${20 + r.n(60)}" height="${20 + r.n(60)}" ${pen()}/>`,
+    () => `<line id="${id}" x1="${at()}" y1="${at()}" x2="${at() + 3}" y2="${at() + 3}" ${pen()}/>`, () => `<text id="${id}" x="${40 + r.n(200)}" y="${at()}" font-size="${14 + r.n(40)}" fill="${color()}">${r.pick(["Київ", "京都", "Hall 2"])}</text>`,
+  ])();
+  const svg = (list: string[], id = "") => `<svg${id && ` id="${id}"`} viewBox="0 0 768 768">\n${list.join("\n")}\n</svg>`, records = (made: ReturnType<typeof newDrawing>) => new Map(made.kept.parts.map((p) => [p.id, p.records]));
+  const shapes = r.times(size + 1, (i) => shape(`s${i}`)), first = newDrawing(svg(shapes), "D");
+  for (const s of shapes) expect(first.svg).toContain(s);
+  const turn = r.n(shapes.length), changed = shapes.with(turn, shape(`s${turn}`)), next = redraw(first.paper.bytes, "D", svg(changed, "D"), first.kept, OTHER);
+  for (const s of changed) expect(next.svg).toContain(s);
+  const [was, is] = [records(first), records(next)];
+  for (const id of was.keys()) if (id !== `s${turn}`) expect([id, is.get(id)]).toEqual([id, was.get(id)]);
+  // The same strokes as a user's sketch, which the service knows nothing about: a shape over them leaves each one as it was.
+  const paper = first.paper.bytes, strokes = (bytes: Uint8Array) => { const p = readPaper(bytes)!; return new Map<string, unknown>([...p.items.map((i) => [i.id, i] as const), ...p.texts.map((t) => [t.id, t] as const)]); };
+  const sketch = drawingSvg("D", readPaper(paper)!, null).svg, over = redraw(paper, "D", sketch.replace("</svg>", `<circle id="mine" cx="300" cy="300" r="200" fill="#ffcc00"/></svg>`), null, OTHER), after = strokes(over.paper.bytes);
+  for (const [id, s] of strokes(paper)) expect(after.get(id)).toEqual(s);
+});
+
+rule("a damaged note is refused or read, never a crash without a reason", 400, async (r, size) => {
+  const raw = Buffer.from(encodeNoteDocument(unpack(await write(note(r, size)))));
+  for (let i = 0; i <= r.n(4); i++) raw[r.n(raw.length)] = r.n(256);
+  const bytes = compressNoteDocument(r.n(4) ? raw : raw.subarray(0, r.n(raw.length)));
+  expect(typeof classifyNoteText(bytes).status).toBe("string");
+});
+
 describe("search", () => {
   const { id } = accounts.upsert({ apple_id: "search@example.test", dsid: "1", vault: "v", state: { jar: {}, clientId: "", ckUrl: "", trustToken: null, sessionToken: null } }).account;
   noteIndex.upsertFolder(id, { id: "F", title: "Travel", parentId: null });
@@ -139,6 +222,18 @@ describe("search", () => {
   const first = async (query: string) => { const index = loadIndex(id); return (await rank([...index.notes.values()], index, query)).hits[0]?.note.id; };
   test("finds a note by a word, a typo, a tag, a word in a file, and in any language", async () => {
     for (const [query, want] of [["zefirka", "japan"], ["zefrika", "japan"], ["#family", "japan"], ["reservations", "japan"], ["springs", "onsen"], ["храм", "kyiv"], ["温泉", "kyoto"], ["nothinglikeit", undefined]] as const) expect([query, await first(query)]).toEqual([query, want]);
+  });
+  rule("every word finds its note, also with one letter wrong", 10, async (r, size) => {
+    const letters = "abdefghiklmnoprstuvz", rare = () => r.times(10, () => r.pick([...letters])).join(""), who = accounts.upsert({ apple_id: `${rare()}@example.test`, dsid: rare(), vault: "v", state: { jar: {}, clientId: "", ckUrl: "", trustToken: null, sessionToken: null } }).account.id;
+    noteIndex.upsertFolder(who, { id: "F", title: "Travel", parentId: null });
+    const words = r.times(size * 40, rare);
+    words.forEach((word, i) => noteIndex.upsertNote(who, { id: `n${i}`, title: `Note ${i}`, snippet: "", ...packText(`Note ${i}\n${note(r, 1)}\n${word}`, []), folderId: "F", modified: 1, created: 1, tag: "1", textTag: "1" }));
+    noteIndex.saveSyncToken(who, "s", true);
+    const index = loadIndex(who), find = async (query: string) => (await rank([...index.notes.values()], index, query)).hits[0]?.note.id;
+    for (let k = 0; k < 10; k++) {
+      const i = r.n(words.length), word = words[i]!, at = 1 + r.n(8), wrong = word.slice(0, at) + r.pick([...letters].filter((l) => l !== word[at])) + word.slice(at + 1);
+      expect([word, await find(word), await find(wrong)]).toEqual([word, `n${i}`, `n${i}`]);
+    }
   });
   test("a related note shares telling words, and others stay out", () => {
     const index = loadIndex(id);

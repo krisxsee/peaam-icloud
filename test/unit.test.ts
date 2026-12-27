@@ -9,35 +9,74 @@ import { merge } from "../src/core/layout";
 import { landed } from "../src/core/notes";
 import { folderTree, grantsFromSelection } from "../src/core/scope";
 import { accounts, calls, db, grants, kept, oauth, signinFails, webSessions } from "../src/store";
+import { rule, type Random } from "./random";
 
 const DAY = 24 * 60 * 60 * 1000;
 const account = (apple_id: string) => accounts.upsert({ apple_id, dsid: "1", vault: "v", state: { jar: {}, clientId: "", ckUrl: "", trustToken: null, sessionToken: null } }).account.id;
 
 describe("merge", () => {
-  // The same seed gives the same notes.
-  let state = 7;
-  const random = (n: number) => { state = (state * 1103515245 + 12345) & 0x7fffffff; return (state >> 8) % n; };
-  // One side adds, changes and removes lines. Every line it writes is its own.
-  function change(note: string[], by: string) {
-    const out = [...note], wrote: string[] = [], touched = new Set<string>();
-    for (let i = 0; i <= random(4); i++) {
-      const at = random(out.length), line = `${by} ${i} ${random(1e6)}`, how = random(3);
-      if (how) touched.add(out[at]!);
-      out.splice(at, how ? 1 : 0, ...(how === 2 ? [] : [line]));
-      if (how !== 2) wrote.push(line);
+  // Lines and tables, some reading the same. Every line a side writes is its own, and a row moves within its table or to another.
+  const note = (r: Random, size: number) => r.times(2 + r.n(size * 3), (i) => r.pick([
+    () => [`line ${i}`], () => [`line ${i}`], () => [`- [ ] line ${i} call the bank`], () => [r.pick(["", "- [ ] Gym", "---"])],
+    () => ["| Item | Count |", "| - | - |", ...r.times(1 + r.n(4), (k) => `| line ${i} row ${k} | ${k} |`), ""],
+  ])()).flat();
+  function change(r: Random, base: string[], by: string, most: number) {
+    const out = [...base], wrote: string[] = [], touched = new Set<string>();
+    let moves = false;
+    const row = (l?: string) => !!l?.includes(" row ");
+    for (let i = 0; i <= r.n(most); i++) {
+      const spots = out.flatMap((l, k) => (l.includes("line ") ? [k] : []));
+      if (!spots.length) break;
+      const at = r.pick(spots), text = `${by} ${i} ${r.n(1e9)}`, fresh = row(out[at]) ? `| ${text} row | ${i} |` : text, how = r.n(4);
+      if (how === 0) { out.splice(at + 1, 0, fresh); wrote.push(fresh); continue; }
+      touched.add(out[at]!);
+      if (how === 1) { out[at] = fresh; wrote.push(fresh); }
+      else {
+        const [moved] = out.splice(at, 1), to = spots.filter((k) => k < at && row(out[k]) === row(moved));
+        if (how === 3 && to.length) { out.splice(r.pick(to), 0, moved!); moves = true; }
+      }
     }
-    return { out, wrote: wrote.filter((l) => out.includes(l)), touched };
+    return { out, wrote: wrote.filter((l) => out.includes(l)), touched, moves };
   }
-  test("a user's line is never lost, and lines nobody touched stay once and in order", () => {
-    for (let round = 0; round < 3000; round++) {
-      const base = Array.from({ length: 3 + random(12) }, (_, i) => `line ${i}`), user = change(base, "user"), ai = change(base, "ai");
-      const { markdown, kept } = merge(base, user.out, ai.out, []), got = markdown.split("\n"), why = JSON.stringify({ base, user: user.out, ai: ai.out, got });
-      for (const l of user.wrote) if (got.filter((g) => g === l).length !== 1) throw new Error(`"${l}" isn't there once: ${why}`);
-      const calm = base.filter((l) => !user.touched.has(l) && !ai.touched.has(l));
-      if (got.filter((g) => calm.includes(g)).join() !== calm.join()) throw new Error(`Untouched lines changed: ${why}`);
-      // What the AI wrote is in the note or named as left out.
-      for (const l of ai.wrote) if (!got.includes(l) && !kept.some((k) => k.ai.includes(l))) throw new Error(`"${l}" left silently: ${why}`);
+  rule("a user's line is never lost, and lines nobody removed stay once and in order", 30000, (r, size) => {
+    const base = note(r, size), user = change(r, base, "user", size), ai = change(r, base, "ai", size);
+    const { markdown, kept, user: report } = merge(base, user.out, ai.out, []), got = markdown.split("\n"), fail = (what: string) => { throw new Error(`${what}\n${JSON.stringify({ base, user: user.out, ai: ai.out, got, kept }, null, 1)}`); };
+    const count = (l: string) => got.filter((g) => g === l).length;
+    for (const l of user.wrote) if (count(l) !== 1) fail(`The user's "${l}" is there ${count(l)} times.`);
+    const lines = base.filter((l) => l.includes("line ")), calm = lines.filter((l) => !user.touched.has(l) && !ai.touched.has(l));
+    // Which of two swapped lines moved is anyone's guess, so order counts where nobody moved any.
+    if (!user.moves && !ai.moves && got.filter((g) => calm.includes(g)).join() !== calm.join()) fail("Untouched lines changed.");
+    for (const l of lines) {
+      if (user.out.includes(l) && ai.out.includes(l) && count(l) !== 1) fail(`"${l}", which nobody removed, is there ${count(l)} times.`);
+      if (!user.out.includes(l) && count(l)) fail(`"${l}", which the user removed, is back.`);
     }
+    for (const l of lines) if (!ai.out.includes(l) && !user.touched.has(l) && count(l) && !kept.length && !report.some((u) => u.added.includes(l))) fail(`"${l}", which the AI removed, stayed silently.`);
+    // What the AI wrote is in the note once or named as left out.
+    for (const l of ai.wrote) if (count(l) !== 1 && !kept.some((k) => k.ai.includes(l))) fail(`The AI's "${l}" left silently.`);
+    if (merge(base, base, ai.out, []).markdown !== ai.out.join("\n")) fail("With no change by the user, the AI's note isn't what it wrote.");
+    if (merge(base, user.out, base, []).markdown !== user.out.join("\n")) fail("With no change by the AI, the user's note changed.");
+  });
+  test("a line both moved, or one moved where the user deleted, stays once", () => {
+    for (const [base, user, ai, got] of [
+      ["A B C D", "B A C D", "C B D", "A C B D"], ["A B C", "A X B", "B A", "A X B"], ["A B C", "B C", "C", "C"],
+    ] as const) expect([base, user, ai, merge(base.split(" "), user.split(" "), ai.split(" "), []).markdown.split("\n").join(" ")]).toEqual([base, user, ai, got]);
+  });
+  test("a table the user changed while the AI changed and moved it stays one table with both changes", () => {
+    const head = ["| Item | Count |", "| - | - |"], [milk, eggs, tea] = ["| Milk | 1 |", "| Eggs | 6 |", "| Tea | 3 |"] as const;
+    const { markdown } = merge(["Trip", ...head, milk, eggs, "", "Hotel", "Food"], ["Trip", ...head, milk, eggs, tea, "", "Hotel", "Food"], ["Trip", "Hotel", "Food", ...head, "| Milk | 2 |", eggs, ""], []), lines = markdown.split("\n");
+    expect(lines.filter((l) => l === head[0]).length).toBe(1);
+    for (const l of ["Trip", "Hotel", "Food", "| Milk | 2 |", eggs, tea]) expect([l, lines.filter((g) => g === l).length]).toEqual([l, 1]);
+  });
+  test("a row the user edits while the AI moves it to another table stays as the user has it and is named, and joined tables keep the edit", () => {
+    const head = ["| Item | Count |", "| - | - |"], [milk, eggs, soap, rope] = ["| Milk | 1 |", "| Eggs | 6 |", "| Soap | 2 |", "| Rope | 4 |"] as const;
+    const base = [...head, milk, eggs, "", ...head, soap, rope], user = [...head, "| Milk | 3 |", eggs, "", ...head, soap, rope];
+    const moved = merge(base, user, [...head, eggs, "", ...head, soap, rope, milk], []);
+    expect(moved.markdown.split("\n")).toEqual(user);
+    expect(moved.kept).toEqual([{ user: ["| Milk | 3 |"], ai: [milk] }]);
+    // Joined into one table, the row comes along as the user has it.
+    expect(merge(base, user, ["", ...head, soap, rope, milk, eggs], []).markdown.split("\n")).toEqual(["", ...head, soap, rope, "| Milk | 3 |", eggs]);
+    // With the row left alone by the user, the move lands.
+    expect(merge(base, [...user.with(2, milk), "Note"], [...head, eggs, "", ...head, soap, rope, milk], []).markdown.split("\n")).toEqual([...head, eggs, "", ...head, soap, rope, milk, "Note"]);
   });
   test("a user's line the AI also wrote stands once", () => {
     const { markdown } = merge(["Trip", "Hotel", "Food"], ["Trip", "Hotel", "Food", "Call bank"], ["Trip", "Hotel", "Snacks", "Call bank"], []);

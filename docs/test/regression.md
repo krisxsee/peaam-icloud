@@ -16,10 +16,15 @@ Two parts prove that [requirements.md](../requirements.md) still holds: Peaam's 
 - The notes stay in one folder until the next run, to open in Notes on Mac, iPhone and iPad.
 - A check counts once it catches a planted bug.
 ## Without Apple
-`bun test`, in about 8 seconds, with made-up accounts on data of its own. Each push runs it, and a failure stops the deploy.
-- Rules: merging, a request sent again, shared folders, every time limit, and what a fault report leaves out.
-- Notes: random ones with every text style, list and language, edited by two writers, taken back to a version, and totals that follow a number.
-- Tables, drawings, search with typos, and the browser's proof of the Apple password.
+`bun test`, in about 25 seconds, with made-up accounts on data of its own and no call to Apple. Each push runs it, and a failure stops the deploy.
+- Random content is new on every run. A failure shows the smallest case it finds and the command that runs it again. `DEEP=20 bun test` tries 20 times as many cases.
+- Rules: a request sent again, shared folders, every time limit, and what a fault report leaves out.
+- Merging: 30,000 random notes and tables that the user and the AI change at once. No line of the user's is lost or doubled, and what the AI wrote is in or named.
+- Notes: random ones in every text style, list and language, edited by two writers, edited by the user and the AI at once, and taken back to any version, styles included.
+- Broken markdown and damaged notes: no word is lost, the lines beside an edit stay, and nothing crashes.
+- Totals: random calculations, each checked by math of the test's own after a number changes.
+- Tables whose rows and columns come, go and move, and drawings where one shape changes and the user's strokes stay.
+- Search: every word finds its note, with one letter wrong too. The browser's proof of the Apple password.
 - Pages clicked in a browser: picking folders, Allow and Deny, Copy, disconnecting a device, signing out all devices.
 - A database from an older release opens with sign-ins, apps and folder choices kept.
 - The running server: connecting, disconnecting, erasing, two accounts, a rush of large accounts, broken and locked files, and the names and inputs of the tools.
