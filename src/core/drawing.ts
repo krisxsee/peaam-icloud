@@ -481,6 +481,174 @@ function fitted(written: string): Drawn & { coarse: number } {
   }
 }
 
+/** An svg being read: what it defines, and what it has drawn so far. */
+type Reading = {
+  ids: Map<string, Node>; svg: string; dark: boolean; capped: boolean;
+  marks: Mark[]; labels: Label[]; parts: Part[]; tiles: number;
+  clips: Map<string, Clip>; masks: Map<string, { erasers: Eraser[]; clip?: Clip }>;
+};
+const BASE: Style = { fill: "", stroke: "", strokeWidth: widthOf(DEFAULT.ink, DEFAULT.weight), opacity: 1, fillOpacity: 1, strokeOpacity: 1, ink: DEFAULT.ink, weight: DEFAULT.weight, sway: true, dash: [], matrix: IDENTITY, fontSize: 16, anchor: "start", baseline: "", odd: false, tips: ["", ""], mask: [], clip: [] };
+const rgbaOf = (text: string, opacity: number): Color | null => {
+  const value = text.trim();
+  const rgba = value === "none" || value === "transparent" ? null : Bun.color(value === "currentColor" ? "black" : value, "{rgba}");
+  return rgba && rgba.a * opacity > 0 ? [rgba.r / 255, rgba.g / 255, rgba.b / 255, rgba.a * opacity] : null;
+};
+const colorOf = (r: Reading, text: string, opacity: number): Color | null => { const color = rgbaOf(text, opacity); return color && r.dark ? flip(color) : color; };
+const paint = (r: Reading, s: Style, kind: "fill" | "stroke") => colorOf(r, s[kind], s.opacity * s[`${kind}Opacity` as const]);
+
+// Inside a definition, shapes start from svg's own defaults.
+const BARE = { fill: "", stroke: "none", strokeWidth: 1, weight: null, fillOpacity: 1, strokeOpacity: 1, dash: [], tips: ["", ""] as [string, string] };
+// An element's own ink, weight or stroke-width wins over its parent's; children inherit.
+function styleOf(r: Reading, a: Record<string, string>, up: Style): Style {
+  const number = (name: string, inherited: number) => attr(a, name) ?? inherited;
+  const tool = inkOf(a.ink ?? a["data-ink"]) ?? up.ink;
+  const weight = weightOf(a.weight) ?? (attr(a, "stroke-width") === undefined ? up.weight : null);
+  const rule = a["fill-rule"] ?? a["clip-rule"];
+  const style: Style = {
+    fill: a.fill ?? up.fill, stroke: a.stroke ?? up.stroke, strokeWidth: number("stroke-width", weight ? widthOf(tool, weight) : up.strokeWidth),
+    opacity: up.opacity * number("opacity", 1), fillOpacity: number("fill-opacity", up.fillOpacity), strokeOpacity: number("stroke-opacity", up.strokeOpacity),
+    ink: tool, weight, sway: a.sway === undefined ? up.sway : !/^(false|0|no|off)$/i.test(a.sway), dash: a["stroke-dasharray"] === undefined ? up.dash : numbers(a["stroke-dasharray"]), matrix: a.transform ? multiply(up.matrix, transformOf(a.transform)) : up.matrix,
+    fontSize: attr(a, "font-size", up.fontSize, up.fontSize) ?? up.fontSize, anchor: a["text-anchor"] ?? up.anchor, baseline: a["dominant-baseline"] ?? up.baseline, odd: rule === undefined ? up.odd : rule === "evenodd",
+    tips: [a["marker-start"] ?? a.marker ?? up.tips[0], a["marker-end"] ?? a.marker ?? up.tips[1]], mask: up.mask, clip: up.clip,
+  };
+  const placed = (shapes: Shape[]) => shapes.map((s) => ({ ...s, points: s.points.map((p) => apply(style.matrix, p)) }));
+  const mask = maskOf(r, idOfUrl(a.mask)), clip = clipOf(r, idOfUrl(a["clip-path"]));
+  if (mask) style.mask = [...up.mask, ...mask.erasers.map((e) => ({ points: e.points.map((p) => apply(style.matrix, p)), reach: e.reach * scaleOf(style.matrix) }))];
+  for (const c of [mask?.clip, clip]) if (c?.areas.length) style.clip = [...style.clip, { ...c, areas: c.areas.map((area) => ({ ...area, shapes: placed(area.shapes) })) }];
+  return style;
+}
+// Every shape some elements hold, with the style it draws in.
+function each(r: Reading, nodes: Node[], up: Style, visit: (n: Node, s: Style) => void) {
+  for (const n of nodes) {
+    if (HIDDEN.has(n.tag) || n.tag === "text" || n.a.display === "none") continue;
+    const style = styleOf(r, n.a, up);
+    if (SHAPES.has(n.tag)) visit(n, style); else each(r, nodesIn(n), style, visit);
+  }
+}
+const placedShapes = (n: Node, s: Style) => shapesOf(n.tag, n.a).map((shape) => ({ ...shape, points: shape.points.map((p) => apply(s.matrix, p)) }));
+// A clip path keeps what lies inside its filled shapes.
+function clipOf(r: Reading, id: string): Clip | undefined {
+  const node = r.ids.get(id);
+  if (node?.tag !== "clippath" || r.clips.has(id)) return r.clips.get(id);
+  const clip: Clip = { areas: [], slack: 0 };
+  r.clips.set(id, clip);
+  each(r, nodesIn(node), BASE, (n, s) => { const shapes = placedShapes(n, s).filter((shape) => shape.points.length > 2); if (shapes.length) clip.areas.push({ shapes, odd: s.odd }); });
+  return clip;
+}
+// A mask's dark parts erase: an area where it fills, a band where it strokes. Its light areas keep only what they cover.
+function maskOf(r: Reading, id: string) {
+  const node = r.ids.get(id);
+  if (node?.tag !== "mask" || r.masks.has(id)) return r.masks.get(id);
+  const mask: { erasers: Eraser[]; clip?: Clip } = { erasers: [] }, light: Area[] = [];
+  let lines = false;
+  r.masks.set(id, mask);
+  const shade = (text: string, opacity: number) => { const c = rgbaOf(text, opacity); return c && ((0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) * c[3] < 0.5 ? "dark" : "light"); };
+  each(r, nodesIn(node), { ...BASE, ...BARE }, (n, s) => {
+    const shapes = placedShapes(n, s), width = s.strokeWidth * scaleOf(s.matrix);
+    const fill = n.tag === "line" ? null : shade(s.fill || "black", s.opacity * s.fillOpacity), stroke = width > 0 ? shade(s.stroke, s.opacity * s.strokeOpacity) : null;
+    // A light area shows again what was dark under it.
+    if (fill === "light") { if (!light.length) mask.erasers = []; light.push({ shapes, odd: s.odd }); }
+    if (fill === "dark") for (const { points } of shapes) if (points.length > 2) mask.erasers.push({ points, reach: 0 });
+    if (stroke === "light") lines = true;
+    if (stroke === "dark") for (const shape of shapes) for (const [p, q] of shape.closed ? edgesOf([shape]) : shape.points.slice(1).map((q, i): [Point, Point] => [shape.points[i]!, q])) mask.erasers.push({ points: [p, q], reach: width / 2 });
+  });
+  if (light.length && !lines) mask.clip = { areas: light, slack: 1 };
+  return mask;
+}
+
+// Each element is a part with the groups open around it, so a kept one reads back as written.
+function begin(r: Reading, n: Node, groups: Node[]) {
+  const around = groups.map((g) => g.raw), worn = new Set<string>();
+  const wear = (text: string) => { for (const [, id] of text.matchAll(URL_ID)) { const d = r.ids.get(id!), source = d && WORN.has(d.tag) ? r.svg.slice(d.from, d.to) : ""; if (source && !worn.has(source)) { worn.add(source); wear(source); } } };
+  for (const raw of [...around, n.raw]) wear(raw);
+  const fragment = [...around, ...worn, r.svg.slice(n.from, n.to), ...groups.toReversed().map((g) => `</${g.tag}>`)].join("");
+  // An element with no id is known by its own text.
+  r.parts.push({ id: n.a.id ?? groups.findLast((g) => g.a.id)?.a.id ?? String(Bun.hash(normal(fragment)).toString(16)).slice(0, 8), fragment });
+  return r.parts.length - 1;
+}
+// A label is a native text box at its baseline, in the text's fill color. `pen` is where its next words go.
+type Pen = { at: Point; fresh: boolean; part: number; /** The labels of a centered or right-aligned line so far, and their width. */ line?: Label[]; wide?: number };
+function print(r: Reading, raw: string, style: Style, pen: Pen) {
+  const words = decodeEntities(raw).replace(/\s+/g, " ");
+  const given = paint(r, style, "fill") ?? paint(r, style, "stroke") ?? colorOf(r, "black", style.opacity);
+  if (!words.trim() || !given) return;
+  // Space between runs of one line stays; space around a whole label goes.
+  const run = pen.fresh ? words.trimStart() : words, text = style.anchor !== "start" ? run.trim() : run;
+  if (pen.fresh) Object.assign(pen, { fresh: false, line: [], wide: 0 });
+  const size = style.fontSize * scaleOf(style.matrix), long = run.length * style.fontSize * 0.55;
+  // Runs of one centered or right-aligned line stand side by side: each new one moves those before it aside.
+  const share = style.anchor === "middle" ? 0.5 : style.anchor === "end" ? 1 : 0;
+  if (share) for (const l of pen.line!) l.at = [l.at[0] - style.matrix[0] * long * share, l.at[1] - style.matrix[1] * long * share];
+  const down = /^(middle|central)$/.test(style.baseline) ? 0.35 : /^(hanging|text-before-edge|text-top)$/.test(style.baseline) ? 0.8 : 0;
+  // Notes aligns a label at its anchor.
+  const label: Label = { text, at: apply(style.matrix, [pen.at[0] + (share ? pen.wide! * (1 - share) : 0), pen.at[1] + down * style.fontSize]), size, anchor: style.anchor === "middle" || style.anchor === "end" ? style.anchor : "start", color: given, part: pen.part };
+  r.labels.push(label);
+  if (share) { pen.line!.push(label); pen.wide! += long; } else pen.at = [pen.at[0] + long, pen.at[1]];
+}
+function write(r: Reading, n: Node, style: Style, pen: Pen) {
+  const at = (name: string) => attr(n.a, name, 1, style.fontSize), x = at("x");
+  if (x !== undefined) pen.fresh = true;
+  pen.at = [(x ?? pen.at[0]) + (at("dx") ?? 0), (at("y") ?? pen.at[1]) + (at("dy") ?? 0)];
+  for (const kid of n.kids) if (typeof kid === "string") print(r, kid, style, pen); else if (!HIDDEN.has(kid.tag)) write(r, kid, styleOf(r, kid.a, style), pen);
+}
+
+// A shape's marks: its pattern tiles, its fill, its outline, then the markers at its ends.
+function draw(r: Reading, node: Node, style: Style, part: number, depth = 0) {
+  const { tag, a } = node, own = shapesOf(tag, a), shapes = placedShapes(node, style);
+  if (!shapes.length) return;
+  if (r.capped && r.marks.length > MOST) throw TOO_HEAVY;
+  const pattern = tag === "line" || depth > 2 ? undefined : r.ids.get(idOfUrl(style.fill));
+  if (pattern?.tag === "pattern") tile(r, pattern, own, shapes, style, part, depth);
+  const fill = tag === "line" ? null : paint(r, style, "fill");
+  // A shape is an outline unless it names a fill. One naming neither draws in black, and so does a line with an ink and no color; fill="none" alone draws nothing.
+  const stroke = style.strokeWidth > 0 ? paint(r, style, "stroke") ?? (!style.fill || (style.fill === "none" && !style.stroke) ? colorOf(r, "black", style.opacity * style.strokeOpacity) : null) : null;
+  // Every ink draws by hand unless sway="false" straightens it.
+  const { ink, sway, odd, mask: cut, clip } = style, scale = scaleOf(style.matrix);
+  // A fill is colored in with the shape's own tool.
+  if (fill) r.marks.push({ shapes, odd, color: fill, sway, ink, part, cut, clip });
+  if (stroke) for (const s of shapes) r.marks.push({ points: s.closed ? [...s.points, s.points[0]!] : s.points, ink, color: stroke, width: style.strokeWidth * scale, sway, dash: style.dash.map((d) => d * scale), part, cut, clip });
+  if (depth > 2 || tag === "rect" || tag === "circle" || tag === "ellipse") return;
+  for (const { points } of own) style.tips.forEach((value, end) => {
+    const marker = r.ids.get(idOfUrl(value)), at = points.at(-end)!, near = (end ? points.toReversed() : points).find((p) => p[0] !== at[0] || p[1] !== at[1]);
+    if (marker?.tag === "marker" && near) tip(r, marker, at, end ? [at[0] - near[0], at[1] - near[1]] : [near[0] - at[0], near[1] - at[1]], !end, style, part, depth);
+  });
+}
+// A marker, as an arrowhead, turned along the line it ends and sized by the line's width.
+function tip(r: Reading, { a, ...marker }: Node, [x, y]: Point, [dx, dy]: Point, start: boolean, style: Style, part: number, depth: number) {
+  const orient = a.orient ?? "0", turn = orient.startsWith("auto") ? Math.atan2(dy, dx) + (start && orient !== "auto" ? Math.PI : 0) : ((numbers(orient)[0] ?? 0) * Math.PI) / 180;
+  const [, , vw = 0, vh = 0] = numbers(a.viewbox ?? ""), size = (a.markerunits === "userSpaceOnUse" ? 1 : style.strokeWidth) * (vw > 0 && vh > 0 ? Math.min((attr(a, "markerwidth") ?? 3) / vw, (attr(a, "markerheight") ?? 3) / vh) : 1);
+  const [cos, sin] = [Math.cos(turn) * size, Math.sin(turn) * size];
+  const matrix = multiply(style.matrix, multiply([cos, sin, -sin, cos, x, y], [1, 0, 0, 1, -(attr(a, "refx") ?? 0), -(attr(a, "refy") ?? 0)]));
+  const line = (value: string) => (value === "context-stroke" ? style.stroke : value === "context-fill" ? style.fill : value);
+  each(r, nodesIn({ a, ...marker }), { ...style, ...BARE, matrix }, (n, s) => draw(r, n, { ...s, fill: line(s.fill), stroke: line(s.stroke) }, part, depth + 1));
+}
+// Pattern tiles cover the shape's box and are cut to the shape, so lines on a tile's edge meet the next tile.
+function tile(r: Reading, p: Node, own: Shape[], shapes: Shape[], style: Style, part: number, depth: number) {
+  const n = (name: string) => attr(p.a, name) ?? 0, box = boundsOf(own.map((s) => s.points)), byBox = p.a.patternunits !== "userSpaceOnUse";
+  const [bw, bh] = byBox ? [box.maxX - box.minX, box.maxY - box.minY] : [1, 1], [ox, oy] = byBox ? [box.minX, box.minY] : [0, 0];
+  const x = ox + n("x") * bw, y = oy + n("y") * bh, w = n("width") * bw, h = n("height") * bh;
+  const area = shapes.filter((s) => s.points.length > 2);
+  if (!(w > 0 && h > 0) || !area.length) return;
+  const place = transformOf(p.a.patterntransform ?? ""), back = invert(place);
+  const span = boundsOf([([[box.minX, box.minY], [box.maxX, box.minY], [box.maxX, box.maxY], [box.minX, box.maxY]] as Point[]).map((c) => apply(back, c))]);
+  const [i0, i1, j0, j1] = [Math.floor((span.minX - x) / w), Math.ceil((span.maxX - x) / w), Math.floor((span.minY - y) / h), Math.ceil((span.maxY - y) / h)];
+  if ((r.tiles += (i1 - i0) * (j1 - j0)) > TILES && r.capped) throw new EditRefused(`The drawing's patterns repeat more than ${TILES} times. Use larger tiles.`);
+  const clip: Clip[] = [...style.clip, { areas: [{ shapes: area, odd: style.odd }], slack: 0, tile: true }];
+  for (let i = i0; i < i1; i++) for (let j = j0; j < j1; j++) {
+    const matrix = multiply(style.matrix, multiply(place, [1, 0, 0, 1, x + i * w, y + j * h]));
+    each(r, nodesIn(p), { ...style, ...BARE, strokeWidth: style.strokeWidth, weight: style.weight, matrix, clip }, (k, s) => draw(r, k, s, part, depth + 1));
+  }
+}
+function walk(r: Reading, nodes: Node[], up: Style, groups: Node[]) {
+  for (const n of nodes) {
+    if (HIDDEN.has(n.tag) || n.a.display === "none") continue;
+    const style = styleOf(r, n.a, up);
+    if (SHAPES.has(n.tag)) draw(r, n, style, begin(r, n, groups));
+    else if (n.tag === "text") write(r, n, style, { at: [0, 0], fresh: true, part: begin(r, n, groups) });
+    else walk(r, nodesIn(n), style, n.tag === "g" || n.tag === "a" ? [...groups, n] : groups);
+  }
+}
+
 /** An svg's shapes and labels, back to front, each with the element it came from. `capped` stops one that repeats too much. */
 function readSvg(written: string, capped = true): Read {
   const { root, ids, svg, left, tall } = plain(written);
@@ -489,175 +657,11 @@ function readSvg(written: string, capped = true): Read {
   // The svg's ink, weight, sway and <desc> read back on it, so later edits draw the same way.
   const brief = /<desc\b[^>]*>[\s\S]*?<\/desc\s*>/i.exec(svg)?.[0];
   const look = root?.raw.match(/\s(?:ink|weight|sway)\s*=\s*(?:"[^"]*"|'[^']*')/gi)?.join("");
-  const rgbaOf = (text: string, opacity: number): Color | null => {
-    const value = text.trim();
-    const rgba = value === "none" || value === "transparent" ? null : Bun.color(value === "currentColor" ? "black" : value, "{rgba}");
-    return rgba && rgba.a * opacity > 0 ? [rgba.r / 255, rgba.g / 255, rgba.b / 255, rgba.a * opacity] : null;
-  };
-  const colorOf = (text: string, opacity: number): Color | null => { const color = rgbaOf(text, opacity); return color && dark ? flip(color) : color; };
-  const paint = (s: Style, kind: "fill" | "stroke") => colorOf(s[kind], s.opacity * s[`${kind}Opacity` as const]);
-
-  const marks: Mark[] = [], labels: Label[] = [], parts: Part[] = [];
-  const base: Style = { fill: "", stroke: "", strokeWidth: widthOf(DEFAULT.ink, DEFAULT.weight), opacity: 1, fillOpacity: 1, strokeOpacity: 1, ink: DEFAULT.ink, weight: DEFAULT.weight, sway: true, dash: [], matrix: IDENTITY, fontSize: 16, anchor: "start", baseline: "", odd: false, tips: ["", ""], mask: [], clip: [] };
-  // Inside a definition, shapes start from svg's own defaults.
-  const bare = { fill: "", stroke: "none", strokeWidth: 1, weight: null, fillOpacity: 1, strokeOpacity: 1, dash: [], tips: ["", ""] as [string, string] };
-  // An element's own ink, weight or stroke-width wins over its parent's; children inherit.
-  const styleOf = (a: Record<string, string>, up: Style): Style => {
-    const number = (name: string, inherited: number) => attr(a, name) ?? inherited;
-    const tool = inkOf(a.ink ?? a["data-ink"]) ?? up.ink;
-    const weight = weightOf(a.weight) ?? (attr(a, "stroke-width") === undefined ? up.weight : null);
-    const rule = a["fill-rule"] ?? a["clip-rule"];
-    const style: Style = {
-      fill: a.fill ?? up.fill, stroke: a.stroke ?? up.stroke, strokeWidth: number("stroke-width", weight ? widthOf(tool, weight) : up.strokeWidth),
-      opacity: up.opacity * number("opacity", 1), fillOpacity: number("fill-opacity", up.fillOpacity), strokeOpacity: number("stroke-opacity", up.strokeOpacity),
-      ink: tool, weight, sway: a.sway === undefined ? up.sway : !/^(false|0|no|off)$/i.test(a.sway), dash: a["stroke-dasharray"] === undefined ? up.dash : numbers(a["stroke-dasharray"]), matrix: a.transform ? multiply(up.matrix, transformOf(a.transform)) : up.matrix,
-      fontSize: attr(a, "font-size", up.fontSize, up.fontSize) ?? up.fontSize, anchor: a["text-anchor"] ?? up.anchor, baseline: a["dominant-baseline"] ?? up.baseline, odd: rule === undefined ? up.odd : rule === "evenodd",
-      tips: [a["marker-start"] ?? a.marker ?? up.tips[0], a["marker-end"] ?? a.marker ?? up.tips[1]], mask: up.mask, clip: up.clip,
-    };
-    const placed = (shapes: Shape[]) => shapes.map((s) => ({ ...s, points: s.points.map((p) => apply(style.matrix, p)) }));
-    const mask = maskOf(idOfUrl(a.mask)), clip = clipOf(idOfUrl(a["clip-path"]));
-    if (mask) style.mask = [...up.mask, ...mask.erasers.map((e) => ({ points: e.points.map((p) => apply(style.matrix, p)), reach: e.reach * scaleOf(style.matrix) }))];
-    for (const c of [mask?.clip, clip]) if (c?.areas.length) style.clip = [...style.clip, { ...c, areas: c.areas.map((area) => ({ ...area, shapes: placed(area.shapes) })) }];
-    return style;
-  };
-  // Every shape some elements hold, with the style it draws in.
-  const each = (nodes: Node[], up: Style, visit: (n: Node, s: Style) => void) => {
-    for (const n of nodes) {
-      if (HIDDEN.has(n.tag) || n.tag === "text" || n.a.display === "none") continue;
-      const style = styleOf(n.a, up);
-      if (SHAPES.has(n.tag)) visit(n, style); else each(nodesIn(n), style, visit);
-    }
-  };
-  const placedShapes = (n: Node, s: Style) => shapesOf(n.tag, n.a).map((shape) => ({ ...shape, points: shape.points.map((p) => apply(s.matrix, p)) }));
-  // A clip path keeps what lies inside its filled shapes.
-  const clips = new Map<string, Clip>();
-  const clipOf = (id: string): Clip | undefined => {
-    const node = ids.get(id);
-    if (node?.tag !== "clippath" || clips.has(id)) return clips.get(id);
-    const clip: Clip = { areas: [], slack: 0 };
-    clips.set(id, clip);
-    each(nodesIn(node), base, (n, s) => { const shapes = placedShapes(n, s).filter((shape) => shape.points.length > 2); if (shapes.length) clip.areas.push({ shapes, odd: s.odd }); });
-    return clip;
-  };
-  // A mask's dark parts erase: an area where it fills, a band where it strokes. Its light areas keep only what they cover.
-  const masks = new Map<string, { erasers: Eraser[]; clip?: Clip }>();
-  const maskOf = (id: string) => {
-    const node = ids.get(id);
-    if (node?.tag !== "mask" || masks.has(id)) return masks.get(id);
-    const mask: { erasers: Eraser[]; clip?: Clip } = { erasers: [] }, light: Area[] = [];
-    let lines = false;
-    masks.set(id, mask);
-    const shade = (text: string, opacity: number) => { const c = rgbaOf(text, opacity); return c && ((0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) * c[3] < 0.5 ? "dark" : "light"); };
-    each(nodesIn(node), { ...base, ...bare }, (n, s) => {
-      const shapes = placedShapes(n, s), width = s.strokeWidth * scaleOf(s.matrix);
-      const fill = n.tag === "line" ? null : shade(s.fill || "black", s.opacity * s.fillOpacity), stroke = width > 0 ? shade(s.stroke, s.opacity * s.strokeOpacity) : null;
-      // A light area shows again what was dark under it.
-      if (fill === "light") { if (!light.length) mask.erasers = []; light.push({ shapes, odd: s.odd }); }
-      if (fill === "dark") for (const { points } of shapes) if (points.length > 2) mask.erasers.push({ points, reach: 0 });
-      if (stroke === "light") lines = true;
-      if (stroke === "dark") for (const shape of shapes) for (const [p, q] of shape.closed ? edgesOf([shape]) : shape.points.slice(1).map((q, i): [Point, Point] => [shape.points[i]!, q])) mask.erasers.push({ points: [p, q], reach: width / 2 });
-    });
-    if (light.length && !lines) mask.clip = { areas: light, slack: 1 };
-    return mask;
-  };
-
-  // Each element is a part with the groups open around it, so a kept one reads back as written.
-  const begin = (n: Node, groups: Node[]) => {
-    const around = groups.map((g) => g.raw), worn = new Set<string>();
-    const wear = (text: string) => { for (const [, id] of text.matchAll(URL_ID)) { const d = ids.get(id!), source = d && WORN.has(d.tag) ? svg.slice(d.from, d.to) : ""; if (source && !worn.has(source)) { worn.add(source); wear(source); } } };
-    for (const raw of [...around, n.raw]) wear(raw);
-    const fragment = [...around, ...worn, svg.slice(n.from, n.to), ...groups.toReversed().map((g) => `</${g.tag}>`)].join("");
-    // An element with no id is known by its own text.
-    parts.push({ id: n.a.id ?? groups.findLast((g) => g.a.id)?.a.id ?? String(Bun.hash(normal(fragment)).toString(16)).slice(0, 8), fragment });
-    return parts.length - 1;
-  };
-  // A label is a native text box at its baseline, in the text's fill color. `pen` is where its next words go.
-  type Pen = { at: Point; fresh: boolean; part: number; /** The labels of a centered or right-aligned line so far, and their width. */ line?: Label[]; wide?: number };
-  const print = (raw: string, style: Style, pen: Pen) => {
-    const words = decodeEntities(raw).replace(/\s+/g, " ");
-    const given = paint(style, "fill") ?? paint(style, "stroke") ?? colorOf("black", style.opacity);
-    if (!words.trim() || !given) return;
-    // Space between runs of one line stays; space around a whole label goes.
-    const run = pen.fresh ? words.trimStart() : words, text = style.anchor !== "start" ? run.trim() : run;
-    if (pen.fresh) Object.assign(pen, { fresh: false, line: [], wide: 0 });
-    const size = style.fontSize * scaleOf(style.matrix), long = run.length * style.fontSize * 0.55;
-    // Runs of one centered or right-aligned line stand side by side: each new one moves those before it aside.
-    const share = style.anchor === "middle" ? 0.5 : style.anchor === "end" ? 1 : 0;
-    if (share) for (const l of pen.line!) l.at = [l.at[0] - style.matrix[0] * long * share, l.at[1] - style.matrix[1] * long * share];
-    const down = /^(middle|central)$/.test(style.baseline) ? 0.35 : /^(hanging|text-before-edge|text-top)$/.test(style.baseline) ? 0.8 : 0;
-    // Notes aligns a label at its anchor.
-    const label: Label = { text, at: apply(style.matrix, [pen.at[0] + (share ? pen.wide! * (1 - share) : 0), pen.at[1] + down * style.fontSize]), size, anchor: style.anchor === "middle" || style.anchor === "end" ? style.anchor : "start", color: given, part: pen.part };
-    labels.push(label);
-    if (share) { pen.line!.push(label); pen.wide! += long; } else pen.at = [pen.at[0] + long, pen.at[1]];
-  };
-  const write = (n: Node, style: Style, pen: Pen) => {
-    const at = (name: string) => attr(n.a, name, 1, style.fontSize), x = at("x");
-    if (x !== undefined) pen.fresh = true;
-    pen.at = [(x ?? pen.at[0]) + (at("dx") ?? 0), (at("y") ?? pen.at[1]) + (at("dy") ?? 0)];
-    for (const kid of n.kids) if (typeof kid === "string") print(kid, style, pen); else if (!HIDDEN.has(kid.tag)) write(kid, styleOf(kid.a, style), pen);
-  };
-
-  // A shape's marks: its pattern tiles, its fill, its outline, then the markers at its ends.
-  const draw = (node: Node, style: Style, part: number, depth = 0) => {
-    const { tag, a } = node, own = shapesOf(tag, a), shapes = placedShapes(node, style);
-    if (!shapes.length) return;
-    if (capped && marks.length > MOST) throw TOO_HEAVY;
-    const pattern = tag === "line" || depth > 2 ? undefined : ids.get(idOfUrl(style.fill));
-    if (pattern?.tag === "pattern") tile(pattern, own, shapes, style, part, depth);
-    const fill = tag === "line" ? null : paint(style, "fill");
-    // A shape is an outline unless it names a fill. One naming neither draws in black, and so does a line with an ink and no color; fill="none" alone draws nothing.
-    const stroke = style.strokeWidth > 0 ? paint(style, "stroke") ?? (!style.fill || (style.fill === "none" && !style.stroke) ? colorOf("black", style.opacity * style.strokeOpacity) : null) : null;
-    // Every ink draws by hand unless sway="false" straightens it.
-    const { ink, sway, odd, mask: cut, clip } = style, scale = scaleOf(style.matrix);
-    // A fill is colored in with the shape's own tool.
-    if (fill) marks.push({ shapes, odd, color: fill, sway, ink, part, cut, clip });
-    if (stroke) for (const s of shapes) marks.push({ points: s.closed ? [...s.points, s.points[0]!] : s.points, ink, color: stroke, width: style.strokeWidth * scale, sway, dash: style.dash.map((d) => d * scale), part, cut, clip });
-    if (depth > 2 || tag === "rect" || tag === "circle" || tag === "ellipse") return;
-    for (const { points } of own) style.tips.forEach((value, end) => {
-      const marker = ids.get(idOfUrl(value)), at = points.at(-end)!, near = (end ? points.toReversed() : points).find((p) => p[0] !== at[0] || p[1] !== at[1]);
-      if (marker?.tag === "marker" && near) tip(marker, at, end ? [at[0] - near[0], at[1] - near[1]] : [near[0] - at[0], near[1] - at[1]], !end, style, part, depth);
-    });
-  };
-  // A marker, as an arrowhead, turned along the line it ends and sized by the line's width.
-  const tip = ({ a, ...marker }: Node, [x, y]: Point, [dx, dy]: Point, start: boolean, style: Style, part: number, depth: number) => {
-    const orient = a.orient ?? "0", turn = orient.startsWith("auto") ? Math.atan2(dy, dx) + (start && orient !== "auto" ? Math.PI : 0) : ((numbers(orient)[0] ?? 0) * Math.PI) / 180;
-    const [, , vw = 0, vh = 0] = numbers(a.viewbox ?? ""), size = (a.markerunits === "userSpaceOnUse" ? 1 : style.strokeWidth) * (vw > 0 && vh > 0 ? Math.min((attr(a, "markerwidth") ?? 3) / vw, (attr(a, "markerheight") ?? 3) / vh) : 1);
-    const [cos, sin] = [Math.cos(turn) * size, Math.sin(turn) * size];
-    const matrix = multiply(style.matrix, multiply([cos, sin, -sin, cos, x, y], [1, 0, 0, 1, -(attr(a, "refx") ?? 0), -(attr(a, "refy") ?? 0)]));
-    const line = (value: string) => (value === "context-stroke" ? style.stroke : value === "context-fill" ? style.fill : value);
-    each(nodesIn({ a, ...marker }), { ...style, ...bare, matrix }, (n, s) => draw(n, { ...s, fill: line(s.fill), stroke: line(s.stroke) }, part, depth + 1));
-  };
-  // Pattern tiles cover the shape's box and are cut to the shape, so lines on a tile's edge meet the next tile.
-  let tiles = 0;
-  const tile = (p: Node, own: Shape[], shapes: Shape[], style: Style, part: number, depth: number) => {
-    const n = (name: string) => attr(p.a, name) ?? 0, box = boundsOf(own.map((s) => s.points)), byBox = p.a.patternunits !== "userSpaceOnUse";
-    const [bw, bh] = byBox ? [box.maxX - box.minX, box.maxY - box.minY] : [1, 1], [ox, oy] = byBox ? [box.minX, box.minY] : [0, 0];
-    const x = ox + n("x") * bw, y = oy + n("y") * bh, w = n("width") * bw, h = n("height") * bh;
-    const area = shapes.filter((s) => s.points.length > 2);
-    if (!(w > 0 && h > 0) || !area.length) return;
-    const place = transformOf(p.a.patterntransform ?? ""), back = invert(place);
-    const span = boundsOf([([[box.minX, box.minY], [box.maxX, box.minY], [box.maxX, box.maxY], [box.minX, box.maxY]] as Point[]).map((c) => apply(back, c))]);
-    const [i0, i1, j0, j1] = [Math.floor((span.minX - x) / w), Math.ceil((span.maxX - x) / w), Math.floor((span.minY - y) / h), Math.ceil((span.maxY - y) / h)];
-    if ((tiles += (i1 - i0) * (j1 - j0)) > TILES && capped) throw new EditRefused(`The drawing's patterns repeat more than ${TILES} times. Use larger tiles.`);
-    const clip: Clip[] = [...style.clip, { areas: [{ shapes: area, odd: style.odd }], slack: 0, tile: true }];
-    for (let i = i0; i < i1; i++) for (let j = j0; j < j1; j++) {
-      const matrix = multiply(style.matrix, multiply(place, [1, 0, 0, 1, x + i * w, y + j * h]));
-      each(nodesIn(p), { ...style, ...bare, strokeWidth: style.strokeWidth, weight: style.weight, matrix, clip }, (k, s) => draw(k, s, part, depth + 1));
-    }
-  };
-  const walk = (nodes: Node[], up: Style, groups: Node[]) => {
-    for (const n of nodes) {
-      if (HIDDEN.has(n.tag) || n.a.display === "none") continue;
-      const style = styleOf(n.a, up);
-      if (SHAPES.has(n.tag)) draw(n, style, begin(n, groups));
-      else if (n.tag === "text") write(n, style, { at: [0, 0], fresh: true, part: begin(n, groups) });
-      else walk(nodesIn(n), style, n.tag === "g" || n.tag === "a" ? [...groups, n] : groups);
-    }
-  };
+  const r: Reading = { ids, svg, dark, capped, marks: [], labels: [], parts: [], tiles: 0, clips: new Map(), masks: new Map() };
   // The root's paint already sits on a group inside it.
-  if (root) walk(nodesIn(root), styleOf(Object.fromEntries(["ink", "data-ink", "weight", "sway"].flatMap((k) => (root.a[k] === undefined ? [] : [[k, root.a[k]!]]))), base), []);
-  if (!marks.length && !labels.length) throw new EditRefused("The svg draws nothing: it needs path, line, polyline, polygon, rect, circle, ellipse or text elements.");
-  return { marks, labels, parts, dark, left, ...(tall && { tall }), ...(look && { look }), ...(brief && { brief }) };
+  if (root) walk(r, nodesIn(root), styleOf(r, Object.fromEntries(["ink", "data-ink", "weight", "sway"].flatMap((k) => (root.a[k] === undefined ? [] : [[k, root.a[k]!]]))), BASE), []);
+  if (!r.marks.length && !r.labels.length) throw new EditRefused("The svg draws nothing: it needs path, line, polyline, polygon, rect, circle, ellipse or text elements.");
+  return { marks: r.marks, labels: r.labels, parts: r.parts, dark, left, ...(tall && { tall }), ...(look && { look }), ...(brief && { brief }) };
 }
 
 /**

@@ -164,19 +164,6 @@ function changes(from: string[], to: string[]): Change[] {
   });
 }
 
-/** How far one text is from another, in lines: a changed line counts by how much of it changed, a moved one as half. */
-export function distance(from: string, to: string): number {
-  let far = 0;
-  const gone: string[] = [], added: string[] = [];
-  const lines = from.split("\n");
-  for (const { start, end, to: news } of changes(lines, to.split("\n"))) {
-    if (end - start === 1 && news.length === 1) far += 1 - likeness(lines[start]!, news[0]!);
-    else { gone.push(...lines.slice(start, end)); added.push(...news); }
-  }
-  const moved = gone.filter((l) => { const i = added.indexOf(l); if (i >= 0) added.splice(i, 1); return i >= 0; }).length;
-  return far + gone.length + added.length - moved / 2;
-}
-
 const flat = (list: string[]) => list.flatMap((b) => b.split("\n"));
 const same = (a: string[], b: string[]) => JSON.stringify(a) === JSON.stringify(b);
 

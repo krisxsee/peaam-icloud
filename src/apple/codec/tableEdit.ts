@@ -236,6 +236,9 @@ function shiftIdentityUuidIndexes(doc: TableDocument, insertedAt: number): void 
 
 // --- applying a plan --------------------------------------------------
 
+/** How far a replica's writes in the table reach: every save of its own raises it, and nothing else does. 0 before its first. */
+export const tableWrittenTo = (doc: TableDocument, replicaUuid: Uint8Array): number => Number(doc.version.element.find((_, i) => bytesEqual(doc.uuidTable[i]!, replicaUuid))?.clock ?? 0);
+
 /** Edits `doc` in place toward `desiredGrid` under `replicaUuid`; false when already equal. On a throw `doc` may be half-mutated, so callers re-parse. */
 export function applyTableEdit(doc: TableDocument, desiredGrid: readonly FormattedCell[][], replicaUuid: Uint8Array): boolean {
   const desiredCols = desiredGrid[0]?.length ?? 0;

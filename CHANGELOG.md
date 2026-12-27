@@ -5,6 +5,7 @@
 - AI sees the time a note last changed.
 - AI checks your recent edits before it answers from your notes. The README has a line to paste into Claude's instructions.
 - Long notes open and change faster.
+- Related notes and searches for misspelled words answer faster with thousands of notes.
 - Search and read answer in about a second after a break, however much changed.
 - AI finds and reads a note in one step: search brings the best matches whole.
 - Creating, moving and deleting notes no longer wait for everything that changed during a break.
@@ -18,6 +19,8 @@
 - Undoing a picture's size no longer gives a false warning.
 - Deleting or moving many notes, and making folders, finishes by itself when Apple is busy.
 - A line you type while AI works stays when AI rewrites the note or sends the same undo twice, also when another chat read the note in between.
+- A line AI adds while you type is no longer lost.
+- Search finds Korean words of any length, and phrases in Chinese and Japanese that a note holds in parts.
 - When AI sends a change twice, a line you ticked, edited or moved in between isn't added again.
 - When you and AI move the same lines or change the same table or numbered list at once, nothing is lost or doubled.
 - The device limit message says how to free a place.

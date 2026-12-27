@@ -12,7 +12,10 @@ import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit"
 import { CANVAS } from "./core/drawing";
 import { BEHIND, DEFAULT_FOLDER, NOT_YET, changed, STILL_READING, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshFolders, refreshIndex, textPending, withRoom, type AccountIndex, type NoteMeta } from "./core/index";
 import { findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote, timeOf, titled } from "./core/search";
-import { brief, Conflict, createNote, reserveNotes, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersions, type Tell, isoTime, renameFolder, resolveOrCreateFolder, syncAllowed, trashNotes, NotFound, Partly, readFiles, readNote } from "./core/notes";
+import { brief, noteShown, noteVersions, isoTime } from "./core/versions";
+import { Conflict, Gone, type WriteResult, type Tell, NotFound, Partly } from "./core/note";
+import { createNote, reserveNotes, editNote, readFiles, readNote } from "./core/notes";
+import { deleteFolders, moveFolder, moveNotes, renameFolder, resolveOrCreateFolder, syncAllowed, trashNotes } from "./core/folders";
 import { PICTURE } from "./core/files";
 import { previewImages } from "./core/preview";
 import { allowedFolders, defaultFolder, folderTree, type FolderNode } from "./core/scope";
@@ -439,7 +442,7 @@ function buildServer(account: string | null, fits = true): McpServer {
           }
           const target = ref.kind === "note" ? index.notes.get(ref.id) : undefined;
           if (!target || !allowed.has(target.folderId)) return fail(`No shared note "${related}". Search for it first.`);
-          const found = relatedNotes(target, candidates.filter((n) => n.text.size || n.snippet), index);
+          const found = await relatedNotes(target, candidates.filter((n) => n.text.size || n.snippet), index);
           const lines = found.map(({ note: n, shared }) => `- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${timeOf(n.modified)} · shares: ${shared.join(", ")}`);
           const partial = textPending(index, scope) ? "Some notes are still being fetched; search again in a moment for the rest.\n" : "";
           return { content: [{ type: "text", text: `${partial}${found.length ? `${found.length} note(s) related to "${target.title}":\n${lines.join("\n")}` : `No shared note shares telling words with "${target.title}".`}${late ? `\n${BEHIND}` : ""}` }] };
@@ -450,7 +453,7 @@ function buildServer(account: string | null, fits = true): McpServer {
         const next = end < count ? String(end) : undefined;
         const lines: string[] = [];
         if (overview) {
-          const tags = sharedTags(index, allowed);
+          const tags = await sharedTags(index, allowed);
           lines.push("Folders:", ...renderTree(folderTree(index, allowed)), ...(tags.length ? [`Tags in use: ${tags.join(" ")}`] : []), "");
         }
         if (!index.ready) {
@@ -494,6 +497,75 @@ function buildServer(account: string | null, fits = true): McpServer {
     },
     (input) => openNotes(input),
   );
+  type Holding = { note: Awaited<ReturnType<typeof readNote>>; files: string[]; block: any[] };
+  // A skim: every note in two lines, synced first so device changes show. The order by creation holds while notes change
+  // or leave between pages, so none is skipped.
+  const skimFolder = async ({ client, index }: Ctx, id: string, cursor?: string): Promise<ToolResult> => {
+    await refreshIndex(client, true);
+    const now = allowedFolders(accountId, index), scope = scopeOf(index, now, id);
+    if (!scope.size) return fail(notShared(index, now));
+    const notes = [...index.notes.values()].filter((n) => scope.has(n.folderId)).sort((a, b) => b.created - a.created || (a.id < b.id ? -1 : 1));
+    const [at, last = ""] = (cursor ?? "").split(":"), next = notes.findIndex((n) => !cursor || n.created < Number(at) || (n.created === Number(at) && n.id > last));
+    const start = next < 0 ? notes.length : next, page = notes.slice(start, start + SKIM_PAGE);
+    const lines = [`${notes.length} note(s) in ${folderPath(index, id)}${start ? `, from ${start + 1}` : ""}:`];
+    if (index.behind) lines.push(BEHIND);
+    if (textPending(index, scope)) lines.push("Some notes are still being fetched; their lines may be short. Read the folder again in a moment.");
+    for (const n of page) lines.push(skimNote(n, index));
+    if (start + SKIM_PAGE < notes.length) lines.push(`${notes.length - start - SKIM_PAGE} more note(s): read the folder with cursor "${page.at(-1)!.created}:${page.at(-1)!.id}".`);
+    return { content: [{ type: "text", text: lines.join("\n") }] };
+  };
+  const histories = async (ctx: Ctx, refs: string[]): Promise<ToolResult> => {
+    const parts = await Promise.all(refs.map(async (r) => {
+      try {
+        const ref = await resolve(ctx, r);
+        if (ref.kind !== "note") throw new EditRefused(`"${r}" is a folder; only notes have a history.`);
+        return historyText(noteRef(ref.id), await noteVersions(ctx.client, ctx.index, ref.id));
+      } catch (e) {
+        if (refs.length === 1) throw e;
+        return `${r}: ${describeError(e)}`;
+      }
+    }));
+    return { content: [{ type: "text", text: parts.join("\n\n---\n\n") }] };
+  };
+  // The text of a note a read shows. A long note comes in parts cut at a line break; the cursor reads on.
+  const notePart = (note: Holding["note"], { section, attachments, svg, history, start }: { section?: string[]; attachments?: false | string[]; svg?: boolean; history?: true | string; start: number }) => {
+    const head: string[] = [], picture = attachments === false ? 0 : PICTURE;
+    const drawn = svg ? drawingsOf(note.markdown).filter((s) => !attachments || attachments.includes(svgId(s)!)) : [];
+    const part = sectionsOf(note.markdown, section ?? []);
+    if (part.unfit.length && !svg) head.push(`section: no heading fits ${part.unfit.map((s) => `"${s}"`).join(", ")}${part.text === note.markdown ? ", so this is the whole note" : ""}.`);
+    const body = svg ? drawn.join("\n\n") || "No drawing here reads as svg. Pass its id in attachments to see its picture." : part.text;
+    // The files shown are those in the text shown, so a part or section brings its own.
+    const filesIn = (text: string) => (svg ? [] : note.attachments.filter((a) => isReadable(a.type) && text.includes(`attachment:${a.id}`) && !note.still?.has(a.id)).map((a) => a.id));
+    const still = note.attachments.filter((a) => note.still?.has(a.id) && body.includes(`attachment:${a.id}`));
+    if (still.length && !svg) head.push(`files still in the note now, not repeated here: ${still.map((a) => `${a.name} (attachment:${a.id})`).join(", ")}`);
+    const { shown, next } = partOf(body, start), files = filesIn(shown);
+    const same = [...(history ? [`history "${history}"`] : []), ...(section?.length ? [`section ${JSON.stringify(section)}`] : []), ...(svg ? ["svg true"] : []), ...(attachments === undefined ? [] : [`attachments ${JSON.stringify(attachments)}`])];
+    const more = next === undefined ? "" : `\n\nMore: read ${noteRef(note.id)} with ${[...same, `cursor "${next}"`].join(", ")}.`;
+    if (files.length && attachments === false) head.push(`files: ${files.length}, contents left out.`);
+    return {
+      head, files, text: `${start ? `\nfrom character ${start}` : ""}\n\n${shown}${more}`, cut: !!start || next !== undefined,
+      need: body.length + filesIn(body).length * picture, size: shown.length + files.length * picture,
+      seen: !svg && !history && body === note.markdown ? () => noteShown(accountId, note, start, next ?? body.length) : undefined,
+    };
+  };
+  // Every file comes with its note: the more there are, the smaller the pictures and the shorter each document's first part. Documents share what the text and pictures leave.
+  const fillFiles = async (client: AppleClient, holding: Holding[], signal: AbortSignal, room: number, page: number) => {
+    const kinds = holding.flatMap(({ note, files }) => note.attachments.filter((a) => files.includes(a.id)).map((a) => kindOf(a.type)));
+    const pictures = kinds.filter((k) => k === "image").length, documents = kinds.filter((k) => k !== "image" && k !== "drawing").length;
+    const side = Math.floor(Math.sqrt(PIXELS / (pictures || 1))), share = (room + documents * PICTURE) / (documents || 1);
+    await Promise.all(holding.map(async ({ note, files, block }) => {
+      const from = files.length === 1 ? page : 1;
+      // Every drawing is named Drawing, so a file is told apart by its number and id. A drawing keeps its full size.
+      block.push(...(await readFiles(client, note, files, signal, (id, type) => ({
+        at: `File ${note.attachments.findIndex((a) => a.id === id) + 1} of ${note.attachments.length}`, side: kindOf(type) === "drawing" ? undefined : side, room: share, from,
+      }))).flat());
+    }));
+  };
+  const newestEdits = (index: AccountIndex, open: ReadonlySet<string>): any[] => {
+    const shared = allowedFolders(accountId, index);
+    const newest = [...index.notes.values()].filter((n) => shared.has(n.folderId) && !open.has(n.id)).sort((a, b) => b.modified - a.modified).slice(0, NEWEST);
+    return newest.length ? [{ type: "text", text: `\n\n---\n\nNewest edits in other notes:\n${newest.map((n) => listed(index, n, n.snippet.slice(0, 100))).join("\n")}` }] : [];
+  };
   const openNotes = ({ reference, references, section, attachments: chosen, svg, history, cursor }: ReadInput, shownIn?: Shown): ToolResult | Promise<ToolResult> => {
       // The note's text names a file attachment:<id>.
       const attachments = Array.isArray(chosen) ? (chosen.length ? chosen.map((id) => id.replace(/^attachment:/, "")) : undefined) : chosen;
@@ -504,37 +576,10 @@ function buildServer(account: string | null, fits = true): McpServer {
 
         if (refs.length === 1) {
           const ref = await resolve(ctx, refs[0]!);
-          if (ref.kind === "folder") {
-            // A skim: every note in two lines, synced first so device changes show. The order by creation holds while notes change
-            // or leave between pages, so none is skipped.
-            await refreshIndex(client, true);
-            const now = allowedFolders(accountId, index), scope = scopeOf(index, now, ref.id);
-            if (!scope.size) return fail(notShared(index, now));
-            const notes = [...index.notes.values()].filter((n) => scope.has(n.folderId)).sort((a, b) => b.created - a.created || (a.id < b.id ? -1 : 1));
-            const [at, last = ""] = (cursor ?? "").split(":"), next = notes.findIndex((n) => !cursor || n.created < Number(at) || (n.created === Number(at) && n.id > last));
-            const start = next < 0 ? notes.length : next, page = notes.slice(start, start + SKIM_PAGE);
-            const lines = [`${notes.length} note(s) in ${folderPath(index, ref.id)}${start ? `, from ${start + 1}` : ""}:`];
-            if (index.behind) lines.push(BEHIND);
-            if (textPending(index, scope)) lines.push("Some notes are still being fetched; their lines may be short. Read the folder again in a moment.");
-            for (const n of page) lines.push(skimNote(n, index));
-            if (start + SKIM_PAGE < notes.length) lines.push(`${notes.length - start - SKIM_PAGE} more note(s): read the folder with cursor "${page.at(-1)!.created}:${page.at(-1)!.id}".`);
-            return { content: [{ type: "text", text: lines.join("\n") }] };
-          }
+          if (ref.kind === "folder") return skimFolder(ctx, ref.id, cursor);
         }
 
-        if (history === true) {
-          const parts = await Promise.all(refs.map(async (r) => {
-            try {
-              const ref = await resolve(ctx, r);
-              if (ref.kind !== "note") throw new EditRefused(`"${r}" is a folder; only notes have a history.`);
-              return historyText(noteRef(ref.id), await noteVersions(client, index, ref.id));
-            } catch (e) {
-              if (refs.length === 1) throw e;
-              return `${r}: ${describeError(e)}`;
-            }
-          }));
-          return { content: [{ type: "text", text: parts.join("\n\n---\n\n") }] };
-        }
+        if (history === true) return histories(ctx, refs);
 
         // The latest edits arrive while the notes load.
         const synced = refreshIndex(client, true);
@@ -553,7 +598,7 @@ function buildServer(account: string | null, fits = true): McpServer {
         // A search reads ahead, and what it leaves out was never seen.
         const count = (seen: () => void) => (shownIn ? void shownIn.count.push(seen) : seen());
         let room = NOTE_PART, whole = true;
-        const holding: { note: Awaited<ReturnType<typeof readNote>>; files: string[]; block: any[] }[] = [];
+        const holding: Holding[] = [];
         // Notes load a few at a time until the reply is full; the rest are named to read next. A search picked notes that fit, so they load together.
         const step = shownIn ? refs.length : BATCH;
         for (let i = 0; i < refs.length; i += step) for (const got of left.length ? refs.slice(i, i + step).map((r) => ({ r, later: true as const })) : await Promise.all(refs.slice(i, i + step).map(load))) {
@@ -576,51 +621,25 @@ function buildServer(account: string | null, fits = true): McpServer {
             room -= files.length * PICTURE;
             holding.push({ note, files, block });
           } else {
-            // A long note comes in parts cut at a line break; the cursor reads on.
-            const drawn = svg ? drawingsOf(note.markdown).filter((s) => !attachments || attachments.includes(svgId(s)!)) : [];
-            const part = sectionsOf(note.markdown, section ?? []);
-            if (part.unfit.length && !svg) head.push(`section: no heading fits ${part.unfit.map((s) => `"${s}"`).join(", ")}${part.text === note.markdown ? ", so this is the whole note" : ""}.`);
-            const body = svg ? drawn.join("\n\n") || "No drawing here reads as svg. Pass its id in attachments to see its picture." : part.text, start = one && cursor ? Number(cursor) || 0 : 0;
-            // The files shown are those in the text shown, so a part or section brings its own.
-            const filesIn = (text: string) => (svg ? [] : note.attachments.filter((a) => isReadable(a.type) && text.includes(`attachment:${a.id}`) && !note.still?.has(a.id)).map((a) => a.id));
-            const still = note.attachments.filter((a) => note.still?.has(a.id) && body.includes(`attachment:${a.id}`));
-            if (still.length && !svg) head.push(`files still in the note now, not repeated here: ${still.map((a) => `${a.name} (attachment:${a.id})`).join(", ")}`);
+            const part = notePart(note, { section, attachments, svg, history, start: one && cursor ? Number(cursor) || 0 : 0 });
             // The first note is cut to fit; a later one that doesn't fit whole with its files waits for the next read.
-            const need = body.length + (attachments === false ? 0 : filesIn(body).length * PICTURE);
-            if (blocks.length && need > room) { left.push(`${note.title} (${noteRef(note.id)})`); continue; }
-            const { shown, next } = partOf(body, start);
-            const same = [...(history ? [`history "${history}"`] : []), ...(section?.length ? [`section ${JSON.stringify(section)}`] : []), ...(svg ? ["svg true"] : []), ...(attachments === undefined ? [] : [`attachments ${JSON.stringify(attachments)}`])];
-            const more = next === undefined ? "" : `\n\nMore: read ${noteRef(note.id)} with ${[...same, `cursor "${next}"`].join(", ")}.`;
-            if (!svg && !history && body === note.markdown) count(() => noteShown(client.accountId, note, start, next ?? body.length));
-            if (start || next !== undefined) whole = false;
-            const files = filesIn(shown);
-            room -= shown.length + (attachments === false ? 0 : files.length * PICTURE);
-            if (files.length && attachments === false) head.push(`files: ${files.length}, contents left out.`);
-            block.push({ type: "text", text: `${head.join("\n")}${start ? `\nfrom character ${start}` : ""}\n\n${shown}${more}` });
-            if (attachments !== false) holding.push({ note, files, block });
+            if (blocks.length && part.need > room) { left.push(`${note.title} (${noteRef(note.id)})`); continue; }
+            if (part.seen) count(part.seen);
+            if (part.cut) whole = false;
+            room -= part.size;
+            block.push({ type: "text", text: `${[...head, ...part.head].join("\n")}${part.text}` });
+            if (attachments !== false) holding.push({ note, files: part.files, block });
           }
           blocks.push(block);
           open.add(note.id);
         }
-        // Every file comes with its note: the more there are, the smaller the pictures and the shorter each document's first part. Documents share what the text and pictures leave.
-        const kinds = holding.flatMap(({ note, files }) => note.attachments.filter((a) => files.includes(a.id)).map((a) => kindOf(a.type)));
-        const pictures = kinds.filter((k) => k === "image").length, documents = kinds.filter((k) => k !== "image" && k !== "drawing").length;
-        const side = Math.floor(Math.sqrt(PIXELS / (pictures || 1))), share = (room + documents * PICTURE) / (documents || 1);
-        await Promise.all(holding.map(async ({ note, files, block }) => {
-          const from = attachments && files.length === 1 ? Number(cursor) || 1 : 1;
-          // Every drawing is named Drawing, so a file is told apart by its number and id. A drawing keeps its full size.
-          block.push(...(await readFiles(client, note, files, signal, (id, type) => ({
-            at: `File ${note.attachments.findIndex((a) => a.id === id) + 1} of ${note.attachments.length}`, side: kindOf(type) === "drawing" ? undefined : side, room: share, from,
-          }))).flat());
-        }));
+        await fillFiles(client, holding, signal, room, attachments ? Number(cursor) || 1 : 1);
         const content = blocks.flat();
         if (left.length) content.push({ type: "text", text: `\n\n---\n\nThis reply is full. Not shown, read next: ${left.join(", ")}.` });
         await synced;
         // A search lists its other matches instead of the newest edits.
         if (shownIn) { Object.assign(shownIn, { ids: open, whole }); return { content }; }
-        const shared = allowedFolders(accountId, index);
-        const newest = [...index.notes.values()].filter((n) => shared.has(n.folderId) && !open.has(n.id)).sort((a, b) => b.modified - a.modified).slice(0, NEWEST);
-        if (newest.length) content.push({ type: "text", text: `\n\n---\n\nNewest edits in other notes:\n${newest.map((n) => listed(index, n, n.snippet.slice(0, 100))).join("\n")}` });
+        content.push(...newestEdits(index, open));
         return { content };
       })();
   };

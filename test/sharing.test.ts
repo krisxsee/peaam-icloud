@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { allowedFromGrants, loadIndex, type AccountIndex, type FolderMeta } from "../src/core/index";
 import { folderTree, grantsFromSelection } from "../src/core/scope";
-import { noteVersions } from "../src/core/notes";
+import { noteVersions } from "../src/core/versions";
 import { accounts, grants, kept } from "../src/store";
 
 describe("shared folders", () => {

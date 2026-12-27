@@ -2,7 +2,7 @@ import { drawingSvg, newDrawing, redraw, type DrawJob, type DrawReply } from "./
 import { EditRefused } from "./edit";
 import { readPaper } from "../apple/codec/paperBundle";
 
-// Runs as a worker of notes.ts, which ends it when a drawing takes too long.
+// Runs as a worker of note.ts, which ends it when a drawing takes too long.
 declare const self: Worker;
 self.onmessage = ({ data: job }: MessageEvent<DrawJob>) => {
   let reply: DrawReply;

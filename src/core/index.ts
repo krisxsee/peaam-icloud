@@ -382,13 +382,15 @@ function hydrate(client: AppleClient, index: AccountIndex): Promise<void> {
   const run = calling.run(supportCode(client.accountId), async () => {
     const allowed = allowedFromGrants(grants.list(client.accountId), index);
     const purge: NoteMeta[] = [];
+    // A note never shared is in no search table.
+    let searched = false;
     const want: NoteMeta[] = [];
     for (const n of index.notes.values()) {
       if (!allowed.has(n.folderId)) { if (n.textTag !== undefined || n.title || n.text.size || n.snippet) purge.push(n); }
       else if (n.textTag === undefined || n.textTag !== n.tag) want.push(n);
     }
-    for (const n of purge) { n.title = ""; n.snippet = ""; n.text = NO_TEXT; n.textTag = undefined; n.embeds = undefined; }
-    if (purge.length) db.transaction(() => { closeTable(index, false); for (const n of purge) noteIndex.upsertNote(client.accountId, n); })();
+    for (const n of purge) { searched ||= n.textTag !== undefined; n.title = ""; n.snippet = ""; n.text = NO_TEXT; n.textTag = undefined; n.embeds = undefined; }
+    if (purge.length) db.transaction(() => { if (searched) closeTable(index, false); for (const n of purge) noteIndex.upsertNote(client.accountId, n); })();
     // Newest first. Once the account is full, notes older than what it keeps come with their title alone.
     want.sort((a, b) => b.modified - a.modified);
     let cut = trim(client.accountId, index);

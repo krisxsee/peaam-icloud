@@ -16,7 +16,8 @@ import { drawingSvg, newDrawing, redraw } from "../src/core/drawing";
 import { applyEdits, fromMarkdown, normalize } from "../src/core/edit";
 import { loadIndex } from "../src/core/index";
 import { layoutNote, merge, readLayout, type Line } from "../src/core/layout";
-import { cellWithEmbeds, changedLines, differing, storedCells } from "../src/core/notes";
+import { cellWithEmbeds, storedCells } from "../src/core/note";
+import { changedLines, differing } from "../src/core/notes";
 import { cardPicture } from "../src/core/preview";
 import { cardFields, resultShown } from "../src/core/records";
 import type { FormatParagraph } from "../src/apple/codec/noteFormat";
@@ -280,13 +281,24 @@ describe("search", () => {
   const add = (name: string, title: string, body: string, files: string[] = []) => noteIndex.upsertNote(id, { id: name, title, snippet: "", ...packText(`${title}\n${body}`, files.map((text, i) => ({ id: `${name}${i}`, uti: "com.adobe.pdf", text }))), folderId: "F", modified: 1, created: 1, tag: "1", textTag: "1" });
   add("japan", "Japan", "Breakfast at Zefirka, then the onsen in Hakone. #family", ["Guide.pdf\nseat reservations"]);
   add("onsen", "Hot springs", "Hakone has an onsen with a garden view.");
+  add("train", "Timetable", "The Hakone line leaves at nine.");
   add("kyiv", "Київ", "Снідали в кав'ярні біля храму.");
   add("kyoto", "旅行", "京都の温泉と神社");
+  add("seoul", "서울 여행", "엄마가 회의를 마치고 서울에서 만났다.");
+  add("beijing", "工作", "今天开会讨论了项目预算和旅行安排。", ["发票.pdf\n合计金额"]);
+  add("bangkok", "เที่ยว", "เราไปกินข้าวที่ตลาดน้ำ");
+  add("delhi", "दिल्ली", "वहाँ किताब खरीदी।");
+  add("angkor", "អង្គរ", "យើងញ៉ាំបាយនៅផ្សារ");
+  add("yoga", "Йога", "Заняття йогою щосереди.".normalize("NFD"));
   for (let i = 0; i < 20; i++) add(`other${i}`, `Bill ${i}`, `Electricity invoice number ${i}, paid by card.`);
   noteIndex.saveSyncToken(id, "s", true);
   const first = async (query: string) => { const index = loadIndex(id); return (await rank([...index.notes.values()], index, query)).hits[0]?.note.id; };
   test("finds a note by a word, a typo, a tag, a word in a file, and in any language", async () => {
-    for (const [query, want] of [["zefirka", "japan"], ["zefrika", "japan"], ["#family", "japan"], ["reservations", "japan"], ["springs", "onsen"], ["храм", "kyiv"], ["温泉", "kyoto"], ["nothinglikeit", undefined]] as const) expect([query, await first(query)]).toEqual([query, want]);
+    for (const [query, want] of [["zefirka", "japan"], ["zefrika", "japan"], ["#family", "japan"], ["reservations", "japan"], ["springs", "onsen"], ["храм", "kyiv"], ["温泉", "kyoto"], ["회의", "seoul"], ["엄마", "seoul"], ["预算", "beijing"], ["金额", "beijing"], ["项目预算表", "beijing"], ["ข้าว", "bangkok"], ["किताब", "delhi"], ["किताम", "delhi"], ["បាយ", "angkor"], ["йогою", "yoga"], ["nothinglikeit", undefined]] as const) expect([query, await first(query)]).toEqual([query, want]);
+  });
+  test("an excerpt shows the note's own text around a word found inside a run of letters", async () => {
+    const index = loadIndex(id), [hit] = (await rank([...index.notes.values()], index, "金额")).hits;
+    expect([hit!.excerpt, hit!.files]).toEqual(["工作 今天开会讨论了项目预算和旅行安排。", ["pdf 发票.pdf: …合计金额…"]]);
   });
   rule("every word finds its note, also with one letter wrong", 10, async (r, size) => {
     const letters = "abdefghiklmnoprstuvz", rare = () => r.times(10, () => r.pick([...letters])).join(""), who = accounts.upsert({ apple_id: `${rare()}@example.test`, dsid: rare(), vault: "v", state: { jar: {}, clientId: "", ckUrl: "", trustToken: null, sessionToken: null } }).account.id;
@@ -300,9 +312,9 @@ describe("search", () => {
       expect([word, await find(word), await find(wrong)]).toEqual([word, `n${i}`, `n${i}`]);
     }
   });
-  test("a related note shares telling words, and others stay out", () => {
+  test("a related note shares telling words, and others stay out", async () => {
     const index = loadIndex(id);
-    expect(relatedNotes(index.notes.get("japan")!, [...index.notes.values()], index).map((r) => r.note.id)).toEqual(["onsen"]);
+    expect((await relatedNotes(index.notes.get("japan")!, [...index.notes.values()], index)).map((r) => r.note.id)).toEqual(["onsen"]);
   });
 });
 

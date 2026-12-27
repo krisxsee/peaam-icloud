@@ -1,7 +1,11 @@
 // The user's changes and the AI's joined in one note, and an edit sent twice. Run: bun test
 import { describe, expect, test } from "bun:test";
 import { merge, readBy } from "../src/core/layout";
-import { landed } from "../src/core/notes";
+import { parseTableDocument } from "../src/apple/codec/decodeTableRecord";
+import { applyTextEdit, buildInitialNoteDocument, encodeNoteDocument, parseNoteDocument, writtenTo, type NoteDocument } from "../src/apple/codec/noteDocument";
+import { applyTableEdit, tableWrittenTo } from "../src/apple/codec/tableEdit";
+import { buildTableDocument } from "../src/apple/codec/tableSeed";
+import { takenBack } from "../src/core/notes";
 import { rule, type Random } from "./random";
 
 describe("merge", () => {
@@ -124,14 +128,9 @@ describe("numbered lists", () => {
   });
   test("a resent edit and an older read are known by the text of a list, not its numbers", () => {
     const was = list(["Pack", "Call"]).join("\n"), is = list(["Pack", "Call", "Book"]).join("\n");
-    expect(landed({ was, is }, list(["Visa", "Pack", "Call", "Book"]).join("\n"))).toBe(true);
+    expect(takenBack({ was, is }, list(["Visa", "Pack", "Call", "Book"]).join("\n"))).toBe(false);
+    expect(takenBack({ was, is }, list(["Call", "Book"]).join("\n"))).toBe(false);
     expect(readBy([list(["Visa", "Pack", "Call"]).join("\n"), was], list(["Pack", "Call", "Book"]).join("\n"))).toBe(1);
-    expect(landed({ was, is }, list(["Call", "Book"]).join("\n"))).toBe(true);
-    const top = { was: list(["Pack bags", "Buy tickets", "Call Anna"]).join("\n"), is: list(["Lock door", "Pack bags", "Buy tickets", "Call Anna"]).join("\n") };
-    expect(landed(top, list(["Pack bags", "Quilt x", "Buy tickets", "Call Anna"]).join("\n"))).toBe(false);
-    // An edit of the numbers alone is known by them.
-    const count = { was, is: list(["Pack", "Call"], 5).join("\n") };
-    expect([landed(count, count.is), landed(count, was)]).toEqual([true, false]);
   });
   rule("items nobody removed stay once and in order, removed ones stay gone, and numbers count up", 20000, (r, size) => {
     const items = r.times(1 + r.n(size * 2), (i) => `item ${i} ${r.n(1e9)}`), from = r.pick([1, 1, 1, 5]);
@@ -178,40 +177,38 @@ describe("two chats on one note", () => {
 
 describe("the same edit sent again", () => {
   const was = "# Trip\n- [ ] Passports", is = `${was}\n- [ ] Call Ann`;
-  test("is known as already in, also after the user adds a line", () => {
-    expect(landed({ was, is }, is)).toBe(true);
-    expect(landed({ was, is }, `${is}\nCall bank`)).toBe(true);
-    expect(landed({ was, is }, "# Trip\n- [ ] Call Ann\n- [ ] Passports")).toBe(true);
+  test("stays in after the user adds, ticks, rewrites, moves or removes some of what it added", () => {
+    for (const now of [is, `${is}\nCall bank`, "# Trip\n- [ ] Call Ann\n- [ ] Passports", is.replace("[ ] Call Ann", "[x] Call Ann"), is.replace("Call Ann", "Call Ann at 5")]) expect([now, takenBack({ was, is }, now)]).toEqual([now, false]);
+    expect(takenBack({ was, is: `${was}\n- [ ] Tickets\n- [ ] Hotel\n- [ ] Visa` }, "# Trip\n- [ ] Visa\n- [ ] Passports\n- [ ] Tickets")).toBe(false);
   });
-  test("runs when it never landed", () => {
-    expect(landed({ was, is }, was)).toBe(false);
-    expect(landed(null, is)).toBe(false);
-  });
-  test("is known as already in after the user ticks, rewrites, moves or removes some of what it added", () => {
-    expect(landed({ was, is }, is.replace("[ ] Call Ann", "[x] Call Ann"))).toBe(true);
-    expect(landed({ was, is }, is.replace("Call Ann", "Call Ann at 5"))).toBe(true);
-    const list = `${was}\n- [ ] Tickets\n- [ ] Hotel\n- [ ] Visa`;
-    expect(landed({ was, is: list }, "# Trip\n- [ ] Visa\n- [ ] Passports\n- [ ] Tickets")).toBe(true);
-  });
-  test("runs again when the user took it back, or moved the tick to a line that reads the same", () => {
-    const gym = "# Week\n- [ ] Gym\nRest\n- [ ] Gym", ticked = "# Week\n- [x] Gym\nRest\n- [ ] Gym";
-    expect(landed({ was: gym, is: ticked }, "# Week\n- [ ] Gym\nRest\n- [x] Gym")).toBe(false);
+  test("runs again when the user took it back", () => {
+    expect(takenBack({ was, is }, was)).toBe(true);
     const all = "# Trip\n- [x] Passports\n- [x] Tickets\n- [x] Visa";
-    expect(landed({ was: all.replaceAll("[x]", "[ ]"), is: all }, all.replace("[x] Visa", "[ ] Visa"))).toBe(false);
+    expect(takenBack({ was: all.replaceAll("[x]", "[ ]"), is: all }, all.replace("[x] Visa", "[ ] Visa"))).toBe(true);
   });
-  test("is told apart from one that never landed, whatever the user does to the other lines", () => {
-    for (let n = 0; n < 300; n++) {
-      const base = Array.from({ length: 12 }, (_, i) => `- [ ] ${["Milk", "Call the bank", "Book a hotel"][i % 3]} ${i}`), at = n % 6;
-      // The AI works on the first half, the user on the second.
-      const ai = base.with(at, [`${base[at]}, today`, base[at]!.replace("[ ]", "[x]"), `${base[at]}\n- [ ] Buy bread`][n % 3]!), user = (lines: string[]) => {
-        const out = [...lines], spot = 6 + (n * 7) % 6;
-        if (n % 4 === 0) out.splice(spot, 1);
-        else if (n % 4 === 1) out.splice(spot, 0, "- [ ] Water the plants");
-        else if (n % 4 === 2) out.push(out.splice(spot, 1)[0]!);
-        else out[spot] = out[spot]!.replace("[ ]", "[x]");
-        return out.join("\n");
-      }, intent = { was: base.join("\n"), is: ai.join("\n") };
-      expect([n, landed(intent, user(ai)), landed(intent, user(base))]).toEqual([n, true, false]);
-    }
+  const PEAAM = new Uint8Array(16).fill(3), PHONE = new Uint8Array(16).fill(4);
+  rule("a write is known by Peaam's own clock: one Apple refused is never taken for in, whatever the user typed since", 1000, (r, size) => {
+    const doc = buildInitialNoteDocument(["# Trip", ...r.times(size, (i) => `Item ${i}`)].join("\n"), r.pick([PEAAM, PHONE]));
+    const copy = (d: NoteDocument) => parseNoteDocument(encodeNoteDocument(d));
+    const type = (d: NoteDocument, by: Uint8Array) => {
+      const lines = d.text.split("\n"), at = 1 + r.n(lines.length);
+      lines.splice(at, at < lines.length && lines.length > 2 ? r.n(2) : 0, ...(r.n(3) || at >= lines.length || lines.length < 3 ? [`Line ${r.n(1e9)}`] : []));
+      if (!applyTextEdit(d, lines.join("\n"), { replicaId: by })) applyTextEdit(d, `${d.text}\nMore`, { replicaId: by });
+    };
+    for (let i = r.n(4); i > 0; i--) type(doc, r.pick([PEAAM, PHONE]));
+    const refused = copy(doc);
+    type(refused, PEAAM);
+    const clock = writtenTo(refused, PEAAM);
+    const [without, after] = [copy(doc), copy(refused)];
+    for (let i = r.n(4); i > 0; i--) { type(without, PHONE); type(after, PHONE); }
+    if (writtenTo(without, PEAAM) >= clock) throw new Error("A write that never got in counts as in.");
+    if (writtenTo(after, PEAAM) < clock) throw new Error("A write that is in counts as missing.");
+  });
+  test("a change inside a table is known by the table's clock", () => {
+    const grid = (text: string) => [[{ text: "Day", spans: [] }], [{ text, spans: [] }]], doc = parseTableDocument(buildTableDocument(grid("Mon"), PEAAM)), before = tableWrittenTo(doc, PEAAM);
+    applyTableEdit(doc, grid("Tue"), PHONE);
+    expect(tableWrittenTo(doc, PEAAM)).toBe(before);
+    applyTableEdit(doc, grid("Wed"), PEAAM);
+    expect(tableWrittenTo(doc, PEAAM)).toBeGreaterThan(before);
   });
 });

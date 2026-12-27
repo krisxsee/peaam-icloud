@@ -46,7 +46,7 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 2. Target: the AI's markdown, or the base with edits applied.
 3. Merge base, target and the note now. A table counts as one block, or merges by rows when both changed it.
 4. Parse the merged note whole. Unchanged blocks keep what Apple stored.
-5. Verify the round trip, keep the version before and what the request is about to do, commit one atomic batch, update the index. The same request sent again within 10 minutes finds its change already in.
+5. Verify the round trip, keep the version before and what the request is about to do, commit one atomic batch, update the index. The same request sent again within 10 minutes finds its change already in, known by how far Peaam's own replica clock reaches in the note, or in the table when only cells change. It runs again when the user took the change back.
 6. The answer goes out just before the commit. Until the change is in, the call that made it stays on disk, sealed.
 7. Read the note back from Apple's answer to the save. A difference from what was meant goes to the AI to fix, and to the host as a fault.
 ## Search
@@ -55,10 +55,12 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 - Four accounts fetch text at once, a batch each in turn.
 - The index follows Apple's change feed: folders for all, text for shared ones.
 - Each search and read waits for the sync until 1 s after it began. The sync goes on by itself. When it is late, each call asks Apple where the shared folders are, so one moved out of sharing closes. A read then asks for the note itself, and a write for its notes and folder. Without an answer on folders, no note opens or changes. Only a folder Peaam doesn't know yet, or one to delete, waits for the whole sync.
-- A search table is built in steps of 20 ms, so other accounts keep their speed.
+- A search table is built, and its words gone through, in steps of 20 ms, so other accounts keep their speed.
 - Text is fetched newest first, 200 notes at a time, up to 50 MB for each account. Older notes keep their title and first line, and get their text back when they change and there is room.
 - File names and text in files have their own column, so a reply names the file that matched. A file changed on a device is read again.
 - SQLite full-text search ranks by BM25. Its table holds the words, open in memory while used and saved sealed. The notes' text stays in the database, and is opened for the page of results shown. A word found nowhere falls back to the closest words in the notes: one letter off from 4 letters, two from 8.
+- Chinese, Japanese, Thai, Lao, Khmer and Burmese are written without spaces: the table holds each letter as a word, so a word is found anywhere inside a line.
+- Related notes share the target's 20 most telling words: frequent in it, in at most a quarter of the others. Two shared words or one shared tag make a match, and tags count double.
 ## Drawing
 - `core/drawing.ts` turns svg into strokes and text boxes, in a worker ended after 10 seconds, one at a time for each account and two in all. A drawing file with anything but plain tables is refused.
 - `core/preview.ts` renders the pictures, `apple/codec/paperBundle.ts` writes Apple's format.

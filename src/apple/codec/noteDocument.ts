@@ -626,6 +626,9 @@ function styleClockSeed(doc: NoteDocument, replicaIndex: number): number {
   return Math.max(seed, doc.replicas[replicaIndex - 1]?.counters[1] ?? 0);
 }
 
+/** How far a replica's writes in the note reach: every write of its own raises it, and nothing else does. 0 before its first. */
+export const writtenTo = (doc: NoteDocument, replicaId: Uint8Array): number => (doc.replicas.find((r) => bytesEqual(r.id, replicaId))?.counters ?? []).reduce((a, b) => a + b, 0);
+
 /** Byte order of two UUIDs, Apple's tie-break for equal clocks and its replica table order. */
 export const compareBytes = (a: Uint8Array, b: Uint8Array): number => Buffer.compare(a, b);
 
