@@ -21,7 +21,7 @@ export const newId = () => crypto.randomUUID().toUpperCase();
 
 
 const ATTACHMENT_BASE = {
-  MinimumSupportedNotesVersion: { value: 0 }, Deleted: { value: 0 }, Orientation: { value: 0 }, ImageFilterType: { value: 0 },
+  MinimumSupportedNotesVersion: { value: 14 }, Deleted: { value: 0 }, Orientation: { value: 0 }, ImageFilterType: { value: 0 },
   HandwritingSummaryVersion: { value: 0 }, ImageClassificationSummaryVersion: { value: 0 }, OcrSummaryVersion: { value: 0 },
   CroppingQuadBottomLeftX: { value: 0 }, CroppingQuadBottomLeftY: { value: 0 }, CroppingQuadBottomRightX: { value: 1 }, CroppingQuadBottomRightY: { value: 0 },
   CroppingQuadTopLeftX: { value: 0 }, CroppingQuadTopLeftY: { value: 1 }, CroppingQuadTopRightX: { value: 1 }, CroppingQuadTopRightY: { value: 1 },
@@ -42,8 +42,7 @@ function attachment(id: string, noteId: string, uti: string, now: number, extra:
 // `summary` is the cell text one per line, the form Apple's devices index for on-device search.
 export function tableRecord(id: string, noteId: string, mergeableDataBase64: string, now: number, summary: string, versionMap: VersionMap): RecordCreate {
   return attachment(id, noteId, TABLE_UTI, now, {
-    // A device recomputes this from content and rewrites the record when it differs: a table needs 2.
-    MinimumSupportedNotesVersion: { value: 2 },
+    MinimumSupportedNotesVersion: { value: 14 },
     SummaryEncrypted: { value: b64(summary) },
     FallbackTitle: { value: "Table" },
     FallbackSubtitleMac: { value: "Upgrade macOS to view this table." },
@@ -52,8 +51,8 @@ export function tableRecord(id: string, noteId: string, mergeableDataBase64: str
   }, versionMap);
 }
 
-// An inline embed's record: what it shows and what it points at.
-function inlineRecord(id: string, noteId: string, uti: string, altText: string, token: string, now: number): RecordCreate {
+// An inline embed's record: what it shows and what it points at. One in a table cell names the table as `parent`.
+function inlineRecord(id: string, noteId: string, uti: string, altText: string, token: string, now: number, parent?: string): RecordCreate {
   return {
     recordName: id,
     recordType: "InlineAttachment",
@@ -64,21 +63,22 @@ function inlineRecord(id: string, noteId: string, uti: string, altText: string, 
       AltTextEncrypted: { value: b64(altText) },
       TokenContentIdentifierEncrypted: { value: b64(token) },
       Note: { value: recordRef(noteId) },
+      ...(parent ? { ParentAttachment: { value: recordRef(parent) } } : {}),
     },
   };
 }
 
 // A native note link names the target note in its token and shows its title.
 const NOTE_TOKEN = "applenotes:note/";
-export const linkRecord = (id: string, noteId: string, target: LinkTarget, now: number) =>
-  inlineRecord(id, noteId, LINK_UTI, target.title, `${NOTE_TOKEN}${target.id.toLowerCase()}?ownerIdentifier=${target.owner}`, now);
+export const linkRecord = (id: string, noteId: string, target: LinkTarget, now: number, parent?: string) =>
+  inlineRecord(id, noteId, LINK_UTI, target.title, `${NOTE_TOKEN}${target.id.toLowerCase()}?ownerIdentifier=${target.owner}`, now, parent);
 /** The note a link's token names. */
 export const linkTargetId = (token: string) => new RegExp(`${NOTE_TOKEN}([0-9a-f-]+)`, "i").exec(token)?.[1];
 
 // A tag's identity as Apple stores it: upper case without accents, so #café and #cafe are one tag.
 export const standardTag = (tag: string) => tag.normalize("NFD").replace(/\p{M}/gu, "").toUpperCase();
 
-export const hashtagRecord = (id: string, noteId: string, tag: string, now: number) => inlineRecord(id, noteId, HASHTAG_UTI, `#${tag}`, standardTag(tag), now);
+export const hashtagRecord = (id: string, noteId: string, tag: string, now: number, parent?: string) => inlineRecord(id, noteId, HASHTAG_UTI, `#${tag}`, standardTag(tag), now, parent);
 
 export const dividerRecord = (id: string, noteId: string, now: number) => inlineRecord(id, noteId, DIVIDER_UTI, DIVIDER, DIVIDER_UTI, now);
 

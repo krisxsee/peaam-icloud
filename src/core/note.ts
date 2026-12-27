@@ -221,7 +221,8 @@ export function updatedTable(att: CloudKitRecord, grid: FormattedCell[][], repli
   return encoded.toString("base64");
 }
 
-export const tableSummary = (grid: FormattedCell[][]) => grid.flat().map((c) => c.text).join("\n") + "\n";
+// A note link reads as its title, as a device shows it.
+export const tableSummary = (grid: FormattedCell[][]) => grid.flat().map((c) => c.text.replace(/\[\[([^\]|\n]+)(?:\|[^\]\n]*)?\]\]/g, (_, title: string) => title.trim())).join("\n") + "\n";
 export const tableFields = (data: string, grid: FormattedCell[][]) => ({ MergeableDataEncrypted: { value: data }, SummaryEncrypted: { value: b64(tableSummary(grid)) } });
 
 // What a cell reads as to the AI: no invisible characters, no padding.

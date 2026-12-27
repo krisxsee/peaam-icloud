@@ -50,7 +50,8 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - An embed is its placeholder character. Another record needs a new one.
 ## Attachments
 - Named by the note's `attachmentIdentifier`. `Deleted` 1 removes, 0 restores.
-- Tables carry `MergeableDataEncrypted`. Files point at a `Media` record holding the asset.
+- Tables carry `MergeableDataEncrypted`, and `SummaryEncrypted` lists the cells one per line, a note link as its title. Files point at a `Media` record holding the asset.
+- A device writes `MinimumSupportedNotesVersion` 14 on a note, a table and a file.
 - A copied file reuses the stored asset through `assets/rereference`, with a `listIndex` per item of a list field. Apple deletes an asset once its last reference goes.
 - Image: `Width` and `Height` in pixels, else devices frame the wrong shape.
 - Card size: `Attachment_UserSpecific` when set, else large, which a device leaves unset.
@@ -59,7 +60,7 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - Tag: an `InlineAttachment` (`AltTextEncrypted` `#tag`, `TokenContentIdentifierEncrypted` upper case without accents) plus one account-wide `Hashtag` record (`StandardizedContentEncrypted` same, `DisplayTextEncrypted` without #, no parent). Without it the tag stays grey.
 - Note link: an `InlineAttachment` with `TokenContentIdentifierEncrypted` `applenotes:note/<lowercase id>?ownerIdentifier=<zone owner>` and `AltTextEncrypted`.
 - Math result: an `InlineAttachment` that stands for ` = 5`, stored as U+200E, U+2009, `=`, U+2009, `5`. It comes with `MinimumSupportedNotesVersion` 15 and the token `ICInlineAttachmentCalculateStateValidLTR`. One with no answer, like `10 / 0`, shows ` = ` and has the token `…InvalidLTR`. Seen on Mac.
-- Tags and links in table cells point to `InlineAttachment` records outside the note's list.
+- Tags and links in table cells point to `InlineAttachment` records outside the note's list, each naming its table in `ParentAttachment`.
 - New table: one author in `version` and `ttTimestamp`, no tombstones, fresh row and column ids. Each cell run carries a paragraph `uuid`, `writingDirection` 1 and a `timestamp`.
 ## Merging
 - Replica version map: `ReplicaIDToNotesVersionDataEncrypted` on every note and attachment a device writes, beside `ReplicaIDToUserIDEncrypted` on notes.
@@ -68,6 +69,7 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - Devices omit a zero replica clock: keep it optional so records re-encode byte for byte.
 ## Drawings
 - `MinimumSupportedNotesVersion` follows the newest ink in `MetadataData`: 9 enhanced canvas only, 10 `hasNewInksKey`, 13 `hasNewInks2023Key`, 14 `hasNewInksSpring2024Key`, 15 `hasMathKey`. Fountain, monoline, crayon and watercolor are the 2023 inks.
+- A text box names its font as `Helvetica`.
 - Canvas: its record id is 0x02 plus the attachment's id. With another id, a device starts an empty canvas and keeps only the text boxes.
 - Root: the record `ff` names the drawing record in field 3, `default` or an id of its own.
 - Photos and shapes sit in the drawing's `subelements` list beside text boxes, each with a `frame`. A photo's file is not in the database: `PaperAssets` on the attachment lists it.

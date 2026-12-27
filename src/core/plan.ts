@@ -264,18 +264,18 @@ function tagging(index: AccountIndex, noteId: string, ctx: DraftContext, now: nu
   const cellLinks = new Map<string, LinkTarget | null>();
   /** What each tag and note link made in a table cell reads as. */
   const cellReads = new Map<string, string>();
-  const newLink = (raw: string): string | null => {
+  const newLink = (raw: string, table: string): string | null => {
     const target = cellLinks.get(raw);
     if (!target) return null;
     const id = newId();
-    ops.push(linkRecord(id, noteId, target, now));
+    ops.push(linkRecord(id, noteId, target, now, table));
     cellReads.set(id, wikilink(target.title, target.id));
     return id;
   };
   // A new tag's record, plus the account-wide entry the first time the account sees that tag.
-  const newTag = (tag: string): string => {
+  const newTag = (tag: string, table?: string): string => {
     const id = newId();
-    ops.push(hashtagRecord(id, noteId, tag, now));
+    ops.push(hashtagRecord(id, noteId, tag, now, table));
     const name = standardTag(tag);
     if (!index.tags.has(tagKey(name)) && !newTags.some(([n]) => n === name)) {
       const listId = newId();
@@ -285,15 +285,15 @@ function tagging(index: AccountIndex, noteId: string, ctx: DraftContext, now: nu
     return id;
   };
   // A new or changed cell gets its #tags and note links made real.
-  const cellTag = (tag: string) => { const id = newTag(tag); cellReads.set(id, `#${tag}`); return id; };
-  const cellFor = async (cell: FormattedCell) => {
+  const cellTag = (tag: string, table: string) => { const id = newTag(tag, table); cellReads.set(id, `#${tag}`); return id; };
+  const cellFor = async (cell: FormattedCell, table: string) => {
     for (const m of cell.text.matchAll(/\[\[([^\]\n]+)\]\]/g)) if (!cellLinks.has(m[1]!)) cellLinks.set(m[1]!, await ctx.link(m[1]!));
-    return cellWithEmbeds(cell, index.ready ? cellTag : null, newLink);
+    return cellWithEmbeds(cell, index.ready ? (tag) => cellTag(tag, table) : null, (raw) => newLink(raw, table));
   };
   // Cells kept as stored stay; a link in any other is looked up, one after another, so a sync serves them all.
-  const cellsFor = async (grid: FormattedCell[][], stored: (FormattedCell | undefined)[][] = []) => {
+  const cellsFor = async (table: string, grid: FormattedCell[][], stored: (FormattedCell | undefined)[][] = []) => {
     const out: FormattedCell[][] = [];
-    for (const [r, row] of grid.entries()) { const cells: FormattedCell[] = []; for (const [c, cell] of row.entries()) cells.push(stored[r]?.[c] ?? (await cellFor(cell))); out.push(cells); }
+    for (const [r, row] of grid.entries()) { const cells: FormattedCell[] = []; for (const [c, cell] of row.entries()) cells.push(stored[r]?.[c] ?? (await cellFor(cell, table))); out.push(cells); }
     return out;
   };
   return { newTag, cellReads, cellsFor };
@@ -308,7 +308,7 @@ async function placeTable(w: Writing, u: Use & { kind: "table" }): Promise<void>
     const att = s.kind === "attachment" ? old!.attachmentRecords.get(s.ref.attachmentIdentifier) : undefined;
     if (!att || att.deleted || !att.recordChangeTag) throw new Conflict("A table in this note is missing or unreadable. Read the note again.");
     const current = currentGrid(att);
-    grid = await cellsFor(u.grid, storedCells(u.grid, current, (id) => old!.cellText.get(id)));
+    grid = await cellsFor(att.recordName, u.grid, storedCells(u.grid, current, (id) => old!.cellText.get(id)));
     if (grid.some((row, r) => row.some((cell, c) => cell !== current[r]?.[c])) || grid.length !== current.length || grid[0]?.length !== current[0]?.length) {
       const table = updatedTable(att, grid, replica);
       if (table) {
@@ -318,7 +318,7 @@ async function placeTable(w: Writing, u: Use & { kind: "table" }): Promise<void>
     slots.push(s);
   } else {
     const id = newId();
-    grid = await cellsFor(u.grid);
+    grid = await cellsFor(id, u.grid);
     ops.push(tableRecord(id, noteId, buildTableDocument(grid, replica).toString("base64"), now, tableSummary(u.grid), versionMap));
     slots.push(attachmentSlot(id, TABLE_UTI));
   }

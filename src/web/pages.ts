@@ -449,6 +449,7 @@ export function settingsPage(input: SettingsInput): string {
     // Devices stay listed while Apple needs the user.
     ...(needs ? devices : []),
     ...(access ? [row({ ...access, state: access.bad ? "bad" : "ok", action: accessAction(access) })] : []),
+    row({ icon: ICONS.folder, state: needs || input.building ? undefined : revoked ? "bad" : "ok", title: "Shared folders", sub: folders, dim: !!needs, action: needs ? "" : `<a class="link" href="/folders">${bold("Edit")}</a>` }),
     apps.length && !needs && !paused
       ? group({ ...ai, state: lastCall ? "ok" : undefined, sub: lastCall ? `Last used ${ago(lastCall)}` : "Connected. Try: “Find my notes about travel.”" }, [
         ...apps.map((a) => row({ icon: ICONS.spark, title: a.name, sub: a.name === a.host ? "" : a.host, action: post("/disconnect", "client", a.id, "Disconnect") })),
@@ -456,7 +457,6 @@ export function settingsPage(input: SettingsInput): string {
       ], input.open === "ai")
       : row({ ...ai, dim: !!needs, sub: needs ? "Waiting for your Apple account" : paused || "Not connected yet", action: needs || paused ? "" : `<a class="button small primary" href="/connect">Connect</a>` }),
     ...(apps.length && (needs || paused) ? apps.map((a) => row({ icon: ICONS.spark, title: a.name, sub: a.name === a.host ? "" : a.host, action: post("/disconnect", "client", a.id, "Disconnect") })) : []),
-    row({ icon: ICONS.folder, state: needs || input.building ? undefined : revoked ? "bad" : "ok", title: "Shared folders", sub: folders, dim: !!needs, action: needs ? "" : `<a class="link" href="/folders">${bold("Edit")}</a>` }),
   ];
 
   // The title changes only when something is broken; each row tells its own state.

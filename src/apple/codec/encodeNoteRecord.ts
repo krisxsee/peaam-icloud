@@ -97,7 +97,7 @@ export function buildNoteCreateFields(
     // Devices merge folder membership by this date; without it a stale local copy can win.
     FoldersModificationDate: { value: nowMs },
     // The fields a device writes on a new note, sent up front so it has nothing to add.
-    MinimumSupportedNotesVersion: { value: 0 },
+    MinimumSupportedNotesVersion: { value: 14 },
     AttachmentViewType: { value: 0 },
     PaperStyleType: { value: 0 },
     ...(maps.notesVersion && maps.userId ? { ReplicaIDToNotesVersionDataEncrypted: { value: maps.notesVersion }, ReplicaIDToUserIDEncrypted: { value: maps.userId } } : {}),

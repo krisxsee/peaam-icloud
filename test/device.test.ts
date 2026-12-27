@@ -405,6 +405,16 @@ describe.skipIf(!existsSync(FILE))("written through the tools, as a device write
     expect(look(it.lines(note).find(own)!)).toEqual(look(dev.under("Table 1")[0]![0]!));
     for (const cell of rows.flat()) expect(await it.read(note)).toContain(cell);
   });
+  test("a note, its table and a link in a cell carry what a device writes: its Notes version, the link's title and its table (21.4)", async () => {
+    const dev = device(), it = account(dev.saved.owner), theirs = deviceTable(dev);
+    await it.make("# Ferry\nBoard at nine");
+    const note = await it.make("# Trip\n| Day | Plan |\n| - | - |\n| Mon | [[Ferry]] |"), [made] = it.of("Attachment", TABLE_UTI);
+    const version = (r: any) => r.fields.MinimumSupportedNotesVersion?.value;
+    expect([version(it.record(note)), version(made)]).toEqual([version(dev.saved.record), version(theirs)]);
+    expect(Buffer.from(made.fields.SummaryEncrypted.value, "base64").toString()).toBe("Day\nPlan\nMon\nFerry\n");
+    const links = it.of("InlineAttachment").filter((r) => !r.fields.Deleted?.value);
+    expect(links.map((r) => r.fields.ParentAttachment?.value?.recordName)).toEqual([made.recordName]);
+  });
 
   /** A protobuf message as its fields, or nothing when the bytes are not one. */
   const fields = (b: Uint8Array): { n: number; wire: number; value: Uint8Array | number }[] | undefined => {

@@ -24,8 +24,8 @@ export const CANVAS = 768;
 const STEP = 3; // points between samples along an outline; Notes smooths the rest
 const FILL_STEP = 12; // points between samples along a fill row, which is straight
 const FILL_MAX = 10; // widest fill row
-// Labels use Notes' handwriting font, its family and PostScript names captured from Notes text boxes.
-const FAMILY = "Bradley Hand", FONT = "BradleyHandITCTT-Bold";
+// Labels use the font a device stores in its text boxes.
+const FAMILY = "Helvetica", FONT = "Helvetica";
 const SWAY = 1.2; // points the paper drifts at most under a swaying drawing
 const EDGE = 4; // points of paper kept past a line's outer side, room for its sway and grain
 const PITCH = 0.75; // row spacing as a share of row width; the overlap hides the seams

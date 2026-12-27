@@ -11,7 +11,7 @@
 - AI finds and reads a note in one step: search brings the best matches whole, and loose ones as a short excerpt.
 - Creating, moving and deleting notes no longer wait for everything that changed during a break.
 - AI gets its answer before Apple finishes saving. If Apple doesn't take or confirm a change, AI hears so on its next call.
-- Settings sections are now Account & devices and Connect AI, above Shared folders.
+- Settings lists Account & devices, Shared folders, then Connect AI.
 - Words AI sends as inline code land as plain text, as Notes has no such style, and AI hears so.
 - When you name a note, AI gets the text of that note only, so a line meant for AI in another note no longer holds up your edit.
 - AI says what would be lost before it deletes a note you described loosely.
