@@ -5,7 +5,8 @@
     "dev": "bun install && bun --watch src/server.ts",
     "start": "NODE_ENV=production bun src/server.ts",
     "typecheck": "tsc --noEmit",
-    "check": "bun test/apple.ts"
+    "check": "bun test/apple.ts",
+    "chat": "bun test/chat/run.ts"
   },
   "type": "module",
   "private": true,

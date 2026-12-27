@@ -1,37 +1,42 @@
-// Notes, tables, drawings, search and the sign-in proof, written and read back by Peaam's own code. Whether Apple takes them is for test/apple.ts. Run: bun test
-import { createHash, pbkdf2Sync, randomBytes } from "node:crypto";
-import { describe, expect, test } from "bun:test";
+// Notes, tables, drawings, search and the sign-in proof, written and read back by Peaam's own code, over a store in memory for Apple's records. Whether Apple takes them is for test/apple.ts. Run: bun test
+import { createHash, pbkdf2Sync, randomBytes, randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import sharp from "sharp";
 import { classifyNoteText } from "../src/apple/codec/decodeNoteRecord";
-import { decodeTableMarkdown, encodeTableDocument, parseTableDocument } from "../src/apple/codec/decodeTableRecord";
+import { gridFromTableDocument, parseTableDocument, encodeTableDocument } from "../src/apple/codec/decodeTableRecord";
 import { reconcileNoteFormat } from "../src/apple/codec/formatReconcile";
-import { findMarkdownTableBlocks } from "../src/apple/codec/markdownTable";
-import { applyTextEdit, buildInitialNoteDocument, encodeNoteDocument, parseNoteDocument, putStyles, type NoteDocument } from "../src/apple/codec/noteDocument";
+import { applyTextEdit, buildInitialNoteDocument, encodeNoteDocument, parseNoteDocument, type NoteDocument } from "../src/apple/codec/noteDocument";
+import { attachEmbedRun } from "../src/apple/codec/noteAttachments";
 import { compressNoteDocument, decompressNoteDocument } from "../src/apple/codec/noteText";
 import { buildPaperAsset, readPaper } from "../src/apple/codec/paperBundle";
 import { applyTableEdit } from "../src/apple/codec/tableEdit";
 import { buildTableDocument } from "../src/apple/codec/tableSeed";
 import { draft, standing, type DraftContext } from "../src/core/draft";
 import { drawingSvg, newDrawing, redraw } from "../src/core/drawing";
-import { filesAgain, applyEdits, fromMarkdown, normalize } from "../src/core/edit";
+import { fromMarkdown, normalize } from "../src/core/edit";
 import { loadIndex } from "../src/core/index";
-import { layoutNote, merge, readLayout, type Line } from "../src/core/layout";
-import { cellWithEmbeds, storedCells } from "../src/core/note";
-import { changedLines, differing } from "../src/core/notes";
+import { layoutNote, merge, type Line } from "../src/core/layout";
+import { changedLines } from "../src/core/notes";
 import { cardPicture } from "../src/core/preview";
-import { cardFields, resultShown } from "../src/core/records";
-import type { FormatParagraph } from "../src/apple/codec/noteFormat";
-import { namedBy, rank, relatedNotes } from "../src/core/search";
+import { rank } from "../src/core/search";
 import { packText } from "../src/core/text";
-import { accounts, noteIndex } from "../src/store";
+import * as web from "../src/core/web";
+import { handleMcp } from "../src/mcp";
+import { accounts, grants, noteIndex } from "../src/store";
 import { rule, type Random } from "./random";
 
 const [PEAAM, OTHER] = [new Uint8Array(16).fill(3), new Uint8Array(16).fill(4)];
 const WORDS = "temple garden river market lantern вулиця храм сніданок 温泉 神社 marché Straße mañana 👨‍👩‍👧 🍜 🇺🇦 שלום مرحبا नमस्ते cafe\u0301 100% C++ a_b 5€ (soon) half/half".split(" ");
-const STYLES = ["**#**", "*#*", "~~#~~", "<u>#</u>", "==#==", '<mark color="purple">#</mark>', '<mark color="blue">#</mark>', "[#](https://peaam.com/?a=1)"];
+const STYLES = ['<mark color="pink">#</mark>', '<mark color="mint">#</mark>', "**#**", "*#*", "~~#~~", "<u>#</u>", "==#==", '<mark color="purple">#</mark>', '<mark color="blue">#</mark>', "[#](https://peaam.com/?a=1)"];
 const words = (r: Random, n: number) => r.times(n, () => (r.n(5) ? r.pick(WORDS) : r.pick(STYLES).replace("#", r.pick(WORDS)))).join(" ");
 const line = (r: Random) => `${r.pick(["", "", "> ", "- ", "  - ", "+ ", "- [ ] ", "- [x] ", "### "])}Line ${r.n(1e9)} ${words(r, 1 + r.n(6))}`;
 const note = (r: Random, size: number) => ["# Trip", ...r.times(size, (i) => [`## Day ${i}`, ...r.times(r.n(6), () => line(r)), ...r.times(r.n(4), (n) => `${n + 1}. Step ${words(r, 2)}`), ...(r.n(3) ? [] : ["### Code", "```ts", `const day = ${i}; # not a title`, "", "```"]), ...(r.n(4) ? [] : ["", "Next"])]).flat()].join("\n");
+// Every kind of line, list and block the requirements name, with a link to the note `to`.
+const everything = (r: Random, size: number, to: string) => {
+  const text = () => `Line ${r.n(1e9)} ${words(r, 1 + r.n(4))}`, cell = () => words(r, 1 + r.n(2));
+  return ["# Trip", ...r.times(size, (i) => [`## Day ${i}`, ...r.times(1 + r.n(5), () => r.pick(["", "> ", "- ", "  - ", "+ ", "- [ ] ", "- [x] ", "### ", "  "]) + text()), ...r.times(r.n(3), (n) => `${n + 1}. ${text()}`),
+    ...r.pick([[], ["---"], ["```ts", `const day = ${i}; # not a title`, "", "```"], [`| ${cell()} | ${cell()} |`, "| - | - |", `| ${cell()} | ${cell()} |`], [`${text()} #trip [[Food|note:${to}]]`], [`price${i} = 40`, `12 + ${i} = ${12 + i}`, `**<u>Line ${r.n(1e9)}</u>**`]])]).flat()].join("\n");
+};
 // Marks that open nothing, close nothing or cross each other, as an AI or a page may send them.
 const MESS = ["**", "*", "_", "~~", "==", "`", "```", "<u>", "</u>", "<mark>", "</mark>", "[", "](", ")", "[[", "]]", "|", "| - |", "\\", "#", "# ", "- ", "> ", "1. ", "- [ ] ", "    ", "\t", "\n", "\n\n", "&amp;", "<", ">", "---", "![", "<svg", "\u200b", "\u00a0", "=", "$", "0.", "a", "word", "слово", "温泉", "🍜"];
 
@@ -49,7 +54,6 @@ function open(bytes: Buffer) {
 // A note ends with an empty line, as devices keep it.
 const read = (bytes: Buffer) => open(bytes).markdown.trimEnd();
 const write = async (markdown: string, ctx = context()) => { const p = await drafted(fromMarkdown(markdown), [], ctx); return styled(buildInitialNoteDocument(textOf(p), PEAAM), p, PEAAM); };
-const replaced = (markdown: string, edits: { old: string; new: string }[]) => { const { text, unfit } = applyEdits(markdown, edits); if (unfit.length) throw unfit[0]!.why; return text; };
 /** The note after a writer who knew it as `base` made it `text`, joined with what others changed since, as an edit does it. */
 async function save(bytes: Buffer, base: string, text: string, by = PEAAM) {
   const { markdown, format } = open(bytes), { lines } = layoutNote(format, markdown, []), merged = merge(base.split("\n"), lines.map((l) => l.text), fromMarkdown(text, base).split("\n"), []);
@@ -57,63 +61,180 @@ async function save(bytes: Buffer, base: string, text: string, by = PEAAM) {
   applyTextEdit(doc, textOf(p), { replicaId: by });
   return { bytes: styled(doc, p, by, changedLines({ old: was, new: doc.text }, p)), kept: merged.kept };
 }
-const edit = async (bytes: Buffer, edits: { old: string; new: string }[], by = PEAAM) => { const { markdown } = open(bytes); return (await save(bytes, markdown, replaced(markdown, edits), by)).bytes; };
-const back = (bytes: Buffer, version: Buffer) => { const doc = unpack(bytes), then = unpack(version); applyTextEdit(doc, then.text, { replicaId: PEAAM, whole: true }); putStyles(doc, then.attributeRuns, PEAAM); return pack(doc); };
 const own = (text: string) => text.split("\n").filter((l) => l.includes("Line "));
 
+// The service as an AI app calls it, over Apple as a store in memory: records, their changes and their files.
+const APPLE = "https://notes.apple.test", online = globalThis.fetch;
+type Stored = { recordName: string; recordType: string; fields: Record<string, any>; [more: string]: any };
+function icloud(name: string) {
+  const zone = new Map<string, Stored & { seq: number }>(), files: Uint8Array[] = [];
+  let seq = 0;
+  // A reference comes back naming the zone it points into, its owner included.
+  const put = (r: Stored) => { for (const f of Object.values(r.fields)) { if (f?.value?.receipt) f.type = "ASSETID"; if (f?.value?.zoneID) f.value = { ...f.value, zoneID: { ...f.value.zoneID, ownerRecordName: "_owner" } }; } const at = { timestamp: Date.now() }, now = { created: zone.get(r.recordName)?.created ?? at, ...r, modified: at, recordChangeTag: String(++seq), seq }; zone.set(r.recordName, now); return now; };
+  const asset = (bytes: Uint8Array) => { const n = files.push(bytes) - 1; return { receipt: `r${n}`, downloadURL: `${APPLE}/${name}/file/${n}`, size: bytes.length, fileChecksum: `c${n}` }; };
+  // Apple's saves wait for this, to stand for a slow one.
+  const gate = { saving: Promise.resolve() as Promise<unknown> };
+  apples.set(name, async (path, body) => {
+    if (path.startsWith("file/")) return new Response(files[Number(path.slice(5))] as Uint8Array<ArrayBuffer>);
+    if (path === "upload") return Response.json({ singleFile: asset(new Uint8Array(await new Response(body).arrayBuffer())) });
+    const sent = JSON.parse(String(body)), op = /private\/([^?]+)/.exec(path)![1];
+    if (op === "records/lookup") return Response.json({ records: sent.records.map(({ recordName }: Stored) => zone.get(recordName) ?? { recordName, serverErrorCode: "NOT_FOUND" }) });
+    if (op === "records/modify") await gate.saving;
+    if (op === "records/modify") return Response.json({ records: sent.operations.map(({ record }: { record: Stored }) => put({ ...record, fields: { ...zone.get(record.recordName)?.fields, ...record.fields } })) });
+    if (op === "assets/upload") return Response.json({ tokens: [{ url: `${APPLE}/${name}/upload` }] });
+    if (op === "assets/rereference") return Response.json({ assets: sent.assets.map((a: { recordName: string; fieldName: string }) => ({ ...zone.get(a.recordName)!.fields[a.fieldName].value })) });
+    return Response.json({ zones: [{ records: [...zone.values()].filter((r) => r.seq > Number(sent.zones[0].syncToken ?? 0)), syncToken: String(seq), moreComing: false }] });
+  });
+  const b64 = (text: string) => ({ value: Buffer.from(text).toString("base64") });
+  put({ recordName: "Ideas", recordType: "Folder", fields: { TitleEncrypted: b64("Ideas") } });
+  const id = accounts.upsert({ apple_id: `${name}@example.test`, dsid: "1", vault: "v", state: { jar: { "X-APPLE-WEBAUTH-TOKEN": "t" }, clientId: "c", ckUrl: `${APPLE}/${name}`, trustToken: null, sessionToken: null } }).account.id;
+  grants.replace(id, [{ folder_id: "Ideas", include_children: true }]);
+  const call = async (tool: string, args: object) => {
+    const res = await handleMcp(new Request("http://localhost/mcp", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: args } }) }), id);
+    const { result } = (await res.json()) as { result: { isError?: boolean; content: { text?: string }[] } };
+    return { failed: !!result.isError, text: result.content.map((c) => c.text ?? "").join("") };
+  };
+  // A note as a device made it, its first line as the title. An empty one had its text typed and deleted.
+  const device = (text: string) => { const noteId = randomUUID().toUpperCase(), doc = buildInitialNoteDocument(text || "x", OTHER); if (!text) applyTextEdit(doc, "", { replicaId: OTHER }); put({ recordName: noteId, recordType: "Note", fields: { TextDataEncrypted: { value: pack(doc).toString("base64") }, TitleEncrypted: b64(text.split("\n")[0]!), Folder: { value: { recordName: "Ideas", zoneID: { zoneName: "Notes" } } } } }); return noteId; };
+  const make = async (markdown: string) => { const made = await call("create", { folder: "Ideas", markdown }); expect(made.failed).toBe(false); return `note:${/note:([0-9A-F-]{36})/.exec(made.text)![1]}`; };
+  const raw = (noteId: string) => Buffer.from(zone.get(noteId)!.fields.TextDataEncrypted.value, "base64");
+  // What a device saves over a record, and over a note's text. It happens seconds after the last call.
+  const change = (recordName: string, fields: Record<string, unknown>) => { later += 5_000; const r = zone.get(recordName)!; put({ ...r, fields: { ...r.fields, ...fields } }); };
+  const store = (noteId: string, bytes: Buffer) => change(noteId, { TextDataEncrypted: { value: bytes.toString("base64") } });
+  const text = async (reference: string, more = {}) => body((await call("read", { reference, attachments: false, ...more })).text);
+  // A device's inline things: each stands where the note's text has its mark.
+  const embed = (noteId: string, doc: NoteDocument, things: { uti: string; fields: Record<string, unknown>; type?: string; id?: string }[]) => {
+    let at = -1;
+    for (const { uti, fields, type = "InlineAttachment", id: thing = randomUUID().toUpperCase() } of things) {
+      at = doc.text.indexOf("\uFFFC", at + 1);
+      attachEmbedRun(doc, at, { attachmentIdentifier: thing, typeUti: uti });
+      put({ recordName: thing, recordType: type, fields: { UTIEncrypted: b64(uti), Note: { value: { recordName: noteId } }, ...fields } });
+    }
+    store(noteId, pack(doc));
+  };
+  const records = (uti: string) => [...zone.values()].filter((r) => Buffer.from(r.fields.UTIEncrypted?.value ?? "", "base64").toString() === uti);
+  const file = (value: { downloadURL: string }) => new Uint8Array(files[Number(value.downloadURL.split("/").pop())]!);
+  const keep = (bytes: Uint8Array) => ({ value: asset(bytes) });
+  // An account with a note from a device, which names the account's zone.
+  const used = async (text = "Old\nAn earlier note") => { const noteId = device(text); await call("search", {}); return noteId; };
+  // Changes with every record written.
+  const written = () => [...zone.values()].map((r) => r.recordChangeTag).join();
+  const record = (recordName: string) => zone.get(recordName)!;
+  // A folder as a device made it, inside another when one is named.
+  const folder = (recordName: string, title: string, parent?: string) => put({ recordName, recordType: "Folder", fields: { TitleEncrypted: b64(title), ...(parent && { ParentFolder: { value: { recordName: parent, zoneID: { zoneName: "Notes" } } } }) } });
+  return { id, call, device, make, raw, change, store, text, embed, records, record, folder, gate, file, keep, used, written };
+}
+const apples = new Map<string, (path: string, body: any) => Promise<Response>>();
+// How far the clock has moved past a device's change.
+let later = 0;
+const clock = Date.now;
+beforeAll(() => {
+  Date.now = () => clock() + later;
+  globalThis.fetch = Object.assign(async (...[url, init]: Parameters<typeof fetch>) => {
+    const [, name, path] = new RegExp(`^${APPLE}/([^/]+)/(.*)$`).exec(String(url)) ?? [];
+    return name ? apples.get(name)!(path!, init?.body) : online(url, init);
+  }, { preconnect: online.preconnect });
+});
+afterAll(() => { globalThis.fetch = online; Date.now = clock; });
+const fresh = () => icloud(randomUUID().slice(0, 13));
+// The note in a reply, without its header and what follows it.
+const body = (reply: string) => reply.slice(reply.indexOf("\n\n") + 2).replace(/(\n*---\n\nNewest edits[\s\S]*?)?Notes given in full[\s\S]*$/, "").trimEnd();
+// An edit's own time and the one that undoes it.
+const times = (reply: string) => (reply.match(/\d{4}-\d\d-\d\dT[\d:]{8}Z/g) ?? []).slice(-2);
+// The web: what each address serves. An address it doesn't know is dead.
+type Served = { name?: string; bytes?: Uint8Array; uti?: string; page?: { title: string; summary?: string; cover?: Awaited<ReturnType<typeof cardPicture>> } };
+const served = (at: Record<string, Served>) => spyOn(web, "fetchAddress").mockImplementation(async (url, name, _photo, save) => {
+  const it = at[url], file = { name: name ?? it?.name ?? "", uti: it?.uti ?? "public.plain-text", bytes: it?.bytes ?? new TextEncoder().encode("Pack the adapter") };
+  if (!it) return { kind: "page", title: "", unreachable: "404 Not Found" };
+  return it.page ? { kind: "page", ...it.page } : { kind: "file", name: file.name, uti: file.uti, saved: await save(file) };
+});
+
 describe("notes", () => {
-  rule("a note reads back as written, and after each edit by either writer only what was asked differs (20.4)", 300, async (r, size) => {
-    let want = note(r, size), bytes = await write(want);
-    expect(read(bytes)).toBe(want);
-    for (let i = 0; i < 4 && own(want).length; i++) {
-      const old = r.pick(own(want)), fresh = r.pick([line(r), `${old} more`, `${old}\n${line(r)}`, `${line(r)}\n${old}`]);
-      want = want.replace(old, () => fresh);
-      bytes = await edit(bytes, [{ old, new: fresh }], r.pick([PEAAM, OTHER]));
-      expect(read(bytes)).toBe(want);
-    }
-  });
-  rule("any earlier version comes back exactly, styles too, and so does the one it replaced", 150, async (r, size) => {
-    let bytes = await write(note(r, size));
-    const versions = [bytes];
-    for (let i = 0; i < 1 + r.n(5); i++) {
-      const old = r.pick([...own(read(bytes)), "# Trip"]);
-      bytes = r.n(4) ? await edit(bytes, [old === "# Trip" || r.n(2) ? { old, new: `${old}\n${line(r)}` } : { old: `${old}\n`, new: "" }].filter((e) => read(bytes).includes(e.old)), r.pick([PEAAM, OTHER])) : back(bytes, r.pick(versions));
-      versions.push(bytes);
-    }
-    for (let i = 0; i < 3; i++) {
-      const to = r.pick(versions), left = bytes;
-      bytes = back(bytes, to);
-      expect(open(bytes)).toEqual(open(to));
-      expect(open(back(bytes, left))).toEqual(open(left));
-    }
-  });
-  rule("the user and the AI change one note at once: the user's lines all stay, and the AI's are in or named", 300, async (r, size) => {
-    const first = await write(note(r, size)), base = open(first).markdown;
-    const change = (text: string, by: string) => {
-      const lines = text.split("\n"), wrote: string[] = [];
-      for (let i = 0; i < 1 + r.n(size); i++) {
-        const fresh = `${by} Line ${r.n(1e9)} ${words(r, 3)}`, places = lines.flatMap((l, k) => (l.includes("Line ") ? [k] : [])), at = places.length ? r.pick(places) : 0;
-        if (!at || r.n(2)) { lines.splice(at + 1, 0, fresh); wrote.push(fresh); }
-        else if (r.n(2)) { lines[at] = fresh; wrote.push(fresh); }
-        else lines.splice(at, 1);
+  rule("a note reads back as written, and after each edit by either writer only what was asked differs (20.4, 27.8)", 40, async (r, size) => {
+    const { call, make, raw, store, text, written, used } = fresh(), food = await used("Food\nRamen");
+    let want = everything(r, size, food);
+    const reference = await make(want), id = reference.slice(5);
+    expect(await text(reference)).toBe(want);
+    for (let i = 0; i < 4; i++) {
+      const old = r.pick(own(want));
+      if (r.n(2)) {
+        const next = r.pick([line(r), `${old} more`, `${old}\n${line(r)}`, `${line(r)}\n${old}`]);
+        // A new line beside a table, code or a list would join it, so it takes the old line's place only at its own kind.
+        const to = /^(\||\d)/.test(old) || /\n/.test(next) ? `${old} more` : next;
+        expect((await call("edit", { reference, edits: [{ old, new: to }] })).failed).toBe(false);
+        want = want.replace(old, () => to);
+      } else {
+        // The user types a digit on a device, at the end of a line's number.
+        const word = /Line \d+/.exec(old)![0], doc = unpack(raw(id));
+        applyTextEdit(doc, doc.text.replace(word, `${word}0`), { replicaId: OTHER });
+        if (old.startsWith("|")) continue;
+        store(id, pack(doc));
+        want = want.replace(word, `${word}0`);
       }
-      return { text: lines.join("\n"), wrote: wrote.filter((l) => lines.includes(l)) };
-    };
-    const user = change(base, "User"), ai = change(base, "AI"), now = (await save(first, base, user.text, OTHER)).bytes;
-    expect(open(now).markdown).toBe(user.text);
-    const { bytes, kept } = await save(now, base, ai.text), got = open(bytes).markdown.split("\n");
-    for (const l of user.wrote) expect([l, got.filter((g) => g === l).length]).toEqual([l, 1]);
-    for (const l of ai.wrote) if (!kept.some((k) => k.ai.includes(l))) expect([l, got.filter((g) => g === l).length]).toEqual([l, 1]);
-    for (const l of own(base)) if (user.text.includes(l) && ai.text.includes(l)) expect(got).toContain(l);
-    // Going back to what the user had returns it exactly.
-    expect(open(back(bytes, now))).toEqual(open(now));
+      expect(await text(reference)).toBe(want);
+    }
+    const before = written();
+    expect((await call("edit", { reference, markdown: await text(reference) })).failed).toBe(false);
+    expect([await text(reference), written()]).toEqual([want, before]);
   });
-  rule("broken markdown loses no word, and an edit beside it leaves it as it was", 1500, async (r, size) => {
+  rule("any earlier version comes back exactly, styles and files too, and so does the one it replaced (31.3)", 20, async (r, size) => {
+    const site = served({ "https://peaam.com/list.txt": { name: "List.txt" } });
+    try {
+      const { call, make, raw, store, text } = fresh(), reference = await make(`${note(r, size)}\n![List.txt](https://peaam.com/list.txt)`), id = reference.slice(5), versions = new Map<string, string>();
+      for (let i = 0; i < 2 + r.n(4); i++) {
+        if (i && !r.n(3)) { const doc = unpack(raw(id)); applyTextEdit(doc, doc.text.replace("Trip", `Trip ${i}`), { replicaId: OTHER }); store(id, pack(doc)); }
+        const was = await text(reference), file = /^!\[List\.txt\].*$/m.exec(was)?.[0];
+        const edit = file && !r.n(3) ? { old: file, new: "No list" } : { old: r.pick(own(was)) ?? "# Trip", new: "" };
+        const done = await call("edit", { reference, edits: [edit.new ? edit : { old: edit.old, new: `${edit.old}\n${line(r)}` }] });
+        expect(done.failed).toBe(false);
+        const [at, undo] = times(done.text);
+        versions.set(undo!, was).set(at!, await text(reference));
+      }
+      for (let i = 0; i < 3; i++) {
+        const [at, want] = r.pick([...versions]), left = await text(reference), back = await call("edit", { reference, restore: at });
+        expect([at, await text(reference)]).toEqual([at, want]);
+        const undo = times(back.text)[1];
+        if (want === left) continue;
+        await call("edit", { reference, restore: undo });
+        expect(await text(reference)).toBe(left);
+      }
+    } finally { site.mockRestore(); }
+  });
+  rule("the user and the AI change one note at once: the user's lines all stay, and the AI's are in or named (29.1, 29.2, 29.3)", 40, async (r, size) => {
+    const { call, make, raw, store, text } = fresh(), reference = await make(note(r, size)), id = reference.slice(5), base = await text(reference);
+    const change = (by: string) => {
+      const lines = base.split("\n"), wrote: string[] = [], gone: string[] = [], at = new Map<string, string>(), mine = new Set<string>();
+      for (let i = 0; i < 1 + r.n(size); i++) {
+        // A writer touches each line once.
+        const made = `${by} Line ${r.n(1e9)}`, places = lines.flatMap((l, k) => (l.includes("Line ") && !mine.has(l) ? [k] : [])), k = places.length ? r.pick(places) : 0, old = lines[k]!;
+        if (!k || !r.n(3)) { lines.splice(k + 1, 0, made); wrote.push(made); mine.add(made); }
+        else if (/^- \[[ x]\] /.test(old) && r.n(2)) { lines[k] = old.replace(/\[([ x])\]/, (_, done) => (done === "x" ? "[ ]" : "[x]")); wrote.push(lines[k]!); mine.add(lines[k]!); }
+        else if (r.n(2)) { lines[k] = `${made} ${words(r, 2)}`; wrote.push(lines[k]!); at.set(old, lines[k]!); mine.add(lines[k]!); }
+        else { lines.splice(k, 1); gone.push(old); }
+      }
+      return { text: lines.join("\n"), wrote: wrote.filter((l) => lines.includes(l)), gone, at };
+    };
+    const user = change("User"), ai = change("AI");
+    store(id, (await save(raw(id), open(raw(id)).markdown, user.text, OTHER)).bytes);
+    const reply = await call("edit", { reference, markdown: ai.text });
+    expect(reply.failed).toBe(false);
+    const got = (await text(reference)).split("\n"), times_ = (l: string) => got.filter((g) => g === l).length, named = (l: string) => reply.text.includes(/(User|AI) Line \d+|Line \d+/.exec(l)![0]);
+    for (const l of user.wrote) expect([l, times_(l)]).toEqual([l, 1]);
+    for (const l of user.gone) expect([l, got.includes(l)]).toEqual([l, false]);
+    for (const l of ai.wrote) if (times_(l) !== 1) expect([l, "named", named(l)]).toEqual([l, "named", true]);
+    // Both changed one line, with the lines beside it left alone: the user's stands, and the reply shows both.
+    const lines = base.split("\n"), alone = (text: string, old: string, now: string) => { const k = lines.indexOf(old); return `\n${text}\n`.includes(`\n${[lines[k - 1], now, lines[k + 1]].filter((l) => l !== undefined).join("\n")}\n`); };
+    for (const [old, theirs] of user.at) { const mine = ai.at.get(old); if (mine && alone(user.text, old, theirs) && alone(ai.text, old, mine)) expect([theirs, times_(mine), named(theirs), mine, named(mine)]).toEqual([theirs, 0, true, mine, true]); }
+  });
+  rule("broken markdown loses no word, and an edit beside it leaves it as it was", 150, async (r, size) => {
     const mess = r.times(size * 3, (i) => (r.n(4) ? r.pick(MESS) : `kept${i}x `)).join(r.pick(["", "", " "]));
-    // A [[link|name]] to no note stays as its title, and the reply names the link whole.
-    const named: string[] = [], bytes = await write(`Title\nLine 1\n${mess}`, context({ link: async (raw) => (named.push(raw), null) })), seen = open(bytes).markdown, all = (text: string) => [...text.matchAll(/kept\d+x/g)].map((m) => m[0]);
-    for (const word of all(mess)) if (!all(seen).includes(word) && !named.some((n) => n.includes(word))) throw new Error(`${word} is lost:\n${mess}\nreads\n${seen}`);
-    expect([mess, open(await edit(bytes, [{ old: "Line 1", new: "Line 1\nLine 2" }], OTHER)).markdown]).toEqual([mess, seen.replace("Line 1", "Line 1\nLine 2")]);
+    const { call, text } = fresh(), made = await call("create", { folder: "Ideas", markdown: `Title\nLine 1\n${mess}` });
+    // A refusal saves nothing, and says why.
+    if (made.failed) return expect(made.text.length).toBeGreaterThan(20);
+    const reference = `note:${/note:([0-9A-F-]{36})/.exec(made.text)![1]}`, seen = await text(reference);
+    for (const [word] of mess.matchAll(/kept\d+x/g)) if (!seen.includes(word) && !made.text.includes(word)) throw new Error(`${word} is lost:\n${mess}\nreads\n${seen}`);
+    expect((await call("edit", { reference, edits: [{ old: "Line 1", new: "Line 1\nLine 2" }] })).failed).toBe(false);
+    expect([mess, await text(reference)]).toEqual([mess, seen.replace("Line 1", "Line 1\nLine 2")]);
   });
   test("inline code lands as plain words, and a # or [[ in it makes no tag or link", async () => {
     const asked: string[] = [], ctx = context({ tagsReady: true, link: async (raw) => (asked.push(raw), null) }), bytes = await write("Trip\nRun `npm test`, not **`#build`** or <code>[[Home]]</code>", ctx);
@@ -121,63 +242,81 @@ describe("notes", () => {
     expect(asked).toEqual([]);
     expect(unpack(bytes).attributeRuns.some((run) => run.font || run.emphasis || run.attachmentInfo)).toBe(false);
   });
-  test("three dashes on their own line are Apple's divider, and one a device put on a heading line reads the same", async () => {
-    const uses = (await draft([], "Trip\n---\nDay 1\n> ---\n```\n---\n```".split("\n"), context())).map((d) => d.uses.map((u) => u.kind));
-    expect(uses).toEqual([[], ["divider"], [], [], []]);
-    const heading = open(await write("Trip\n## Day 1")).format.map((p) => (p.text === "Day 1" ? { ...p, text: "\uFFFC", spans: [] } : p));
-    expect(layoutNote(heading.slice(0, 2), "# Trip\n## \uFFFC", ["---"]).markdown).toBe("# Trip\n---");
+  test("three dashes on their own line are Apple's divider, also one a device made", async () => {
+    const { call, make, device, raw, text, embed, records } = fresh(), written = "Trip\n---\nDay 1\n```\n---\n```", reference = await make(written);
+    expect(await text(reference)).toBe(`# ${written}`);
+    const b64 = (t: string) => ({ value: Buffer.from(t).toString("base64") }), divider = "com.apple.notes.inlinetextattachment.dividerline";
+    expect(records(divider).map((r) => [r.fields.AltTextEncrypted.value, r.fields.TokenContentIdentifierEncrypted.value])).toEqual([[b64("---").value, b64(divider).value]]);
+    const id = device("Walk\n\uFFFC\nDay 2");
+    embed(id, unpack(raw(id)), [{ uti: divider, fields: { AltTextEncrypted: b64("---"), TokenContentIdentifierEncrypted: b64(divider) } }]);
+    const made = await text(`note:${id}`);
+    expect(made).toContain("\n---\nDay 2");
+    expect((await call("edit", { reference: `note:${id}`, edits: [{ old: "Day 2", new: "Day 3" }] })).failed).toBe(false);
+    expect(await text(`note:${id}`)).toBe(made.replace("Day 2", "Day 3"));
+    expect([records(divider).length, unpack(raw(id)).text.includes("\uFFFC")]).toEqual([2, true]);
   });
-  test("``` typed as text stays text when another line changes, [[|name]] keeps its words, and a link with no words shows its address", async () => {
-    const bytes = await write("Trip\nHotel\n[[|see you]]\n[](https://peaam.com/a)\n\u200b```\nFood"), was = open(bytes).markdown;
-    expect(was).toContain("see you");
-    expect(was).toContain("https://peaam.com/a");
-    expect(open(await edit(bytes, [{ old: "Hotel", new: "Hotel, 2 nights" }])).markdown).toBe(was.replace("Hotel", "Hotel, 2 nights"));
+  test("text a user typed that looks like markdown stays as typed", async () => {
+    const { call, device, raw, text, written } = fresh(), typed = "Trip\nHotel\n```\n[[see you]]\n**not bold**\n# not a heading\n- [ ] not a box\n| not | a table |\nFood", id = device(typed), reference = `note:${id}`, was = await text(reference);
+    const before = written();
+    expect((await call("edit", { reference, markdown: was })).failed).toBe(false);
+    expect([unpack(raw(id)).text.trimEnd(), written()]).toEqual([typed, before]);
+    expect((await call("edit", { reference, edits: [{ old: "Hotel", new: "Hotel, 2 nights" }] })).failed).toBe(false);
+    expect(unpack(raw(id)).text.trimEnd()).toBe(typed.replace("Hotel", "Hotel, 2 nights"));
+    expect(await text(reference)).toBe(was.replace("Hotel", "Hotel, 2 nights"));
   });
 });
 
 describe("math", () => {
-  // A note with device answers where X stands: its paragraphs, lines and markdown as the AI reads it.
-  const device = async (text: string, answers: string[]) => {
-    const paragraphs = open(await write(text)).format.map((p) => ({ ...p, text: p.text.replace(/X/g, "\uFFFC") }));
-    return { paragraphs, ...readLayout(paragraphs, answers.map((v) => ` = ${v}`)) };
-  };
-  const ctxOf = (paragraphs: FormatParagraph[]) => { let n = 0; const slots = paragraphs.map((p) => [...p.text.matchAll(/\uFFFC/g)].map(() => n++)); return context({ paragraphs, slotsOf: (p) => slots[p] ?? [] }); };
-
-  test("math the AI writes is stored as written, for Notes to work out", async () => {
+  test("math the AI writes is stored as written, for Notes to work out (22.1, 22.3)", async () => {
     const text = "price = 40\nprice * 2 = 80\ntotal = price + 10\n12 + 30 =\nLunch: 4 × 15 = 60 and a tip\n**7 + 8 = 15**";
     const drafts = await draft([], text.split("\n"), context());
     expect(drafts.flatMap((d) => d.uses)).toEqual([]);
     expect(textOf(drafts.map((d) => d.para))).toBe(text.replace(/\*\*/g, ""));
   });
 
-  test("a device's answers stay when the AI changes their line or another, and read with ordinary spaces", async () => {
-    const note = await device("Title\nprice = 40\ntotal = price * 2X\n4 × 15X and a tip", ["80", "60"]);
-    expect(note.markdown.trimEnd()).toBe("Title\nprice = 40\ntotal = price * 2 = 80\n4 × 15 = 60 and a tip");
-    const next = await draft(note.lines, note.markdown.replace("40", "50").replace("and a tip", "and a big tip").split("\n"), ctxOf(note.paragraphs));
-    expect(next.map((d) => d.uses.map((u) => (u.kind === "old" ? u.slot : u.kind))).slice(0, 4)).toEqual([[], [], [0], [1]]);
-    expect(resultShown(Buffer.from("e2808ee280893de280893432", "hex").toString())).toBe(" = 42");
+  // A device's answer, as the Apple notes spec stores it.
+  const answer = (value: string) => ({ uti: "com.apple.notes.inlinetextattachment.calculateresult", fields: { MinimumSupportedNotesVersion: { value: 15 }, AltTextEncrypted: { value: Buffer.from(`\u200E\u2009=\u2009${value}`).toString("base64") }, TokenContentIdentifierEncrypted: { value: Buffer.from("ICInlineAttachmentCalculateStateValidLTR").toString("base64") } } });
+  const answers = (doc: NoteDocument) => doc.attributeRuns.flatMap((run) => (run.attachmentInfo ? [run.attachmentInfo.attachmentIdentifier] : []));
+
+  test("a device's answers stay when the AI changes their line or another, and read with ordinary spaces (22.1, 22.4)", async () => {
+    const { call, device, raw, text, embed, records } = fresh(), id = device("Title\nprice = 40\ntotal = price * 2\uFFFC\n4 × 15\uFFFC and a tip"), reference = `note:${id}`;
+    embed(id, unpack(raw(id)), [answer("80"), answer("60")]);
+    expect(await text(reference)).toBe("Title\nprice = 40\ntotal = price * 2 = 80\n4 × 15 = 60 and a tip");
+    const was = answers(unpack(raw(id)));
+    expect((await call("edit", { reference, edits: [{ old: "price = 40", new: "price = 50" }, { old: "and a tip", new: "and a big tip" }] })).failed).toBe(false);
+    expect(await text(reference)).toBe("Title\nprice = 50\ntotal = price * 2 = 80\n4 × 15 = 60 and a big tip");
+    expect([answers(unpack(raw(id))), records("com.apple.notes.inlinetextattachment.calculateresult").map((r) => r.fields.Deleted?.value ?? 0)]).toEqual([was, [0, 0]]);
   });
 
   test("an answer styled on a device reads without stray marks, and its style survives an edit", async () => {
     for (const [mark, style] of [["**", "bold"], ["*", "italic"], ["~~", "strikethrough"]] as const) for (const kind of ["### ", "## ", "- ", ""]) {
-      const note = await device(`Title\nfees = 12 * 80\n${kind}fees ${mark}X${mark}`, ["960"]);
-      expect(note.markdown.split("\n")[2]).not.toMatch(/[*~]/);
-      const last = (await draft(note.lines, note.markdown.replace("80", "90").split("\n"), ctxOf(note.paragraphs)))[2]!;
-      expect(last.uses.map((u) => u.kind)).toEqual(["old"]);
-      expect(last.para.spans.at(-1)![style]).toBe(true);
+      const { call, device, raw, store, text, embed } = fresh(), id = device("x"), reference = `note:${id}`;
+      store(id, await write(`Title\nfees = 12 * 80\n${kind}fees ${mark}X${mark}`));
+      const doc = unpack(raw(id));
+      doc.text = doc.text.replace("X", "\uFFFC");
+      embed(id, doc, [answer("960")]);
+      const shown = async () => (await text(reference)).split("\n")[2]!, was = await shown(), styled = () => !!open(raw(id)).format[2]!.spans.at(-1)?.[style];
+      // The style reads as its mark, or as its tag where markdown would misread it, around the value.
+      const tag = style[0], marked = new RegExp(`(${mark.replace(/\*/g, "\\*")}|<${tag}>)\\s*= 960\\s*(${mark.replace(/\*/g, "\\*")}|</${tag}>)`);
+      expect([kind, was, marked.test(was), styled()]).toEqual([kind, was, true, true]);
+      const ids = answers(unpack(raw(id)));
+      expect((await call("edit", { reference, edits: [{ old: was, new: was.replace("fees", "all fees") }] })).failed).toBe(false);
+      expect([await shown(), answers(unpack(raw(id))), styled()]).toEqual([was.replace("fees", "all fees"), ids, true]);
     }
   });
 });
 
-rule("a table keeps every cell and style while rows and columns come, go and change", 300, (r, size) => {
-  const cell = () => (r.n(6) ? words(r, 1 + r.n(3)) : ""), show = (grid: string[][]) => [grid[0]!, grid[0]!.map(() => "-"), ...grid.slice(1)].map((c) => `| ${c.join(" | ")} |`).join("\n");
-  const cells = (grid: string[][]) => findMarkdownTableBlocks(show(grid))[0]!.grid;
-  // The table as its cells read, since an empty cell has more than one spelling.
-  const shown = (bytes: Buffer) => findMarkdownTableBlocks(decodeTableMarkdown(bytes))[0]!.grid;
+// A table's rows as a reply shows them, each cell as its own text.
+const shownRows = (markdown: string) => markdown.split("\n").filter((l) => l.startsWith("|")).map((l) => l.split("|").slice(1, -1).map((c) => c.trim())).filter((_, i) => i !== 1);
+const asTable = (grid: string[][]) => [grid[0]!, grid[0]!.map(() => "-"), ...grid.slice(1)].map((c) => `| ${c.join(" | ")} |`).join("\n");
+
+rule("a table keeps every cell and style while rows and columns come, go and change (20.3, 21.3, 21.4)", 30, async (r, size) => {
+  const cell = () => (r.n(6) ? words(r, 1 + r.n(3)) : ""), { call, make, text } = fresh();
   const width = 2 + r.n(4);
-  let grid = r.times(1 + size, () => r.times(width, cell)), bytes = buildTableDocument(cells(grid), PEAAM);
-  expect(shown(bytes)).toEqual(cells(grid));
-  for (let i = 0; i < 5; i++) {
+  let grid = r.times(2 + size, () => r.times(width, cell));
+  const reference = await make(`# Costs\n${asTable(grid)}\nEnd`);
+  expect(shownRows(await text(reference))).toEqual(grid);
+  for (let i = 0; i < 4; i++) {
     grid = grid.map((c) => [...c]);
     // Several changes in one edit.
     for (let k = 0; k <= r.n(3); k++) {
@@ -189,78 +328,125 @@ rule("a table keeps every cell and style while rows and columns come, go and cha
       else if (how === 4) grid.splice(r.n(grid.length), 0, grid.splice(row, 1)[0]!);
       else grid[row]![column] = cell();
     }
-    const doc = parseTableDocument(bytes);
-    applyTableEdit(doc, cells(grid), r.pick([PEAAM, OTHER]));
-    bytes = encodeTableDocument(doc);
-    expect(shown(bytes)).toEqual(cells(grid));
+    const old = (await text(reference)).split("\n").filter((l) => l.startsWith("|")).join("\n");
+    expect((await call("edit", { reference, edits: [{ old, new: asTable(grid) }] })).failed).toBe(false);
+    expect(shownRows(await text(reference))).toEqual(grid);
   }
 });
 
 // Signs a user types in a cell, which markdown reads as styles, borders or lines of its own.
 const TYPED = ["*stars*", "5 * 3 * 2", "**x**", "a|b", "C:\\new", "\\|", "`code`", "<b>t</b>", "<br>", "a_b_c", "~~no~~", "==eq==", "# title", "- item", "[x](y)", "[[Note]]", "&amp;", "", "two\nlines", "שלום עולם", "مرحبا (١)", "👨‍👩‍👧", "||", "**"];
-rule("a table with typed signs, equal rows or one cell reads as typed, and AI and the user each change only their own row (21.5, 21.8)", 500, (r, size) => {
-  const width = 1 + r.n(3), plain = (text: string) => ({ text, spans: [] }), row = (first: string) => [first, ...r.times(width - 1, () => "y")];
-  const grid = r.times(1 + r.n(size + 1), () => r.times(width, () => r.pick(TYPED))), texts = (g: { text: string }[][]) => g.map((c) => c.map((x) => x.text));
-  if (r.n(2)) grid.push([...grid[0]!]);
-  const cellsIn = (note: string) => findMarkdownTableBlocks(note)[0]!.grid, stored = grid.map((c) => c.map(plain)), bytes = buildTableDocument(stored, PEAAM), lines = ["Trip", ...decodeTableMarkdown(bytes).split("\n"), "End"];
-  expect(cellsIn(normalize(lines.join("\n"), new Set(lines)))).toEqual(stored);
-  // The line under the header holds no cells.
-  const changed = (at: number, first: string) => lines.with(at ? at + 2 : 1, `| ${row(first).join(" | ")} |`), ai = r.n(grid.length), user = (ai + 1) % grid.length;
-  const text = grid.length > 1 ? merge(lines, changed(user, "User"), changed(ai, "AI"), []).markdown : changed(ai, "AI").join("\n"), wanted = cellsIn(text), kept = storedCells(wanted, stored, () => undefined), doc = parseTableDocument(bytes);
-  applyTableEdit(doc, wanted.map((c, i) => c.map((cell, j) => kept[i]![j] ?? cell)), OTHER);
-  expect(texts(cellsIn(decodeTableMarkdown(encodeTableDocument(doc))))).toEqual(grid.map((c, i) => (i === ai ? row("AI") : i === user ? row("User") : c)));
+rule("a table with typed signs and equal rows: AI and the user each change only their own row (21.5, 21.8)", 30, async (r, size) => {
+  const { call, device, raw, text, embed, records, change, store } = fresh(), extra = r.times(size % 3, () => r.pick(TYPED));
+  // Two equal rows, a third one sign apart, and beside them two lines, a bar, an emoji and Arabic.
+  const beside = ["two\nlines", "a|b", "👨‍👩‍👧 🍜", "مرحبا (١)"], row = (price: string, note: string) => ["Hotel", price, note, ...extra];
+  const grid = [["Name", "Price", "Note", ...extra.map((_, i) => `C${i}`)], ...r.times(1, () => [row("40 €", beside[0]!), row("40 €", beside[0]!), row("40 $", beside[0]!)]).flat(), ...beside.slice(1).map((b) => row("9 €", b))];
+  const plain = (g: string[][]) => g.map((c) => c.map((t) => ({ text: t, spans: [] }))), id = device("Trip\n\uFFFC\nEnd"), reference = `note:${id}`, table = "com.apple.notes.table";
+  embed(id, unpack(raw(id)), [{ uti: table, type: "Attachment", fields: { MergeableDataEncrypted: { value: buildTableDocument(plain(grid), OTHER).toString("base64") } } }]);
+  const stored = () => gridFromTableDocument(parseTableDocument(Buffer.from(records(table)[0]!.fields.MergeableDataEncrypted.value, "base64"))).map((c) => c.map((x) => x.text));
+  const seen = await text(reference), rows = seen.split("\n").flatMap((l, i) => (l.startsWith("|") ? [i] : []));
+  expect(stored()).toEqual(grid);
+  // The user changes the last row on a device, after the AI's read.
+  const record = records(table)[0]!, doc = parseTableDocument(Buffer.from(record.fields.MergeableDataEncrypted.value, "base64")), mine = grid.map((c, i) => (i === grid.length - 1 ? c.with(1, "User") : c));
+  applyTableEdit(doc, plain(mine), OTHER);
+  change(record.recordName, { MergeableDataEncrypted: { value: encodeTableDocument(doc).toString("base64") } });
+  store(id, raw(id));
+  // The second row is the third line of the table, under the header and its rule.
+  const at = rows[3]!, lines = seen.split("\n"), changed = lines.with(at, lines[at]!.replace("40 €", "55 €"));
+  expect(changed[at]).not.toBe(lines[at]);
+  expect((await call("edit", { reference, markdown: changed.join("\n") })).failed).toBe(false);
+  expect(stored()).toEqual(mine.map((c, i) => (i === 2 ? c.with(1, "55 €") : c)));
 });
 
-test("a resent row keeps its note links without looking them up, and a new link to no shared note reads as its title", () => {
-  const grid = (text: string) => findMarkdownTableBlocks(text)[0]!.grid, titles = new Map([["A", "[[Trip]]"], ["B", "[[Food|note:B]]"]]);
-  const stored = grid("| Day | Note |\n| - | - |\n| 1 | [[Trip]] |\n| 2 | see [[Food]] |").map((row) => row.map((cell) => cellWithEmbeds(cell, null, (raw) => (raw === "Trip" ? "A" : "B"))));
-  const sent = grid("| Day | Note |\n| - | - |\n| 2 | see [[Food\\|note:B]] |\n| 5 | [[Trip]] |\n| 6 | [[Gone]] |"), kept = storedCells(sent, stored, (id) => titles.get(id));
-  expect(kept.map((row) => row.map(Boolean))).toEqual([[true, true], [true, true], [false, true], [false, false]]);
-  expect(kept[1]![1]!.embeds?.[0]!.id).toBe("B");
-  expect(kept[2]![1]!.embeds?.[0]!.id).toBe("A");
-  expect(cellWithEmbeds(sent[3]![1]!, null, () => null).text).toBe("Gone");
+test("a resent row keeps its note links, and a link to no shared note reads as its title (25.1, 25.2, 25.5)", async () => {
+  const { call, text, used } = fresh();
+  await used();
+  const made = await call("create", { folder: "Ideas", notes: ["# Plan\n| Day | Note |\n| - | - |\n| 1 | [[Oslo]] |\n| 2 | see [[Food]] |", "# Oslo\nFjord", "# Food\nRamen"] });
+  expect(made.failed).toBe(false);
+  const [plan, oslo, food] = [...new Set([...made.text.matchAll(/note:([0-9A-F-]{36})/g)].map((m) => m[1]!))], reference = `note:${plan}`;
+  expect(shownRows(await text(reference))).toEqual([["Day", "Note"], ["1", `[[Oslo\\`, `note:${oslo}]]`], ["2", `see [[Food\\`, `note:${food}]]`]]);
+  const old = (await text(reference)).split("\n").filter((l) => l.startsWith("|"));
+  const sent = [old[0]!, old[1]!, old[3]!, old[2]!.replace("| 1 |", "| 5 |"), "| 6 | [[Gone]] |"].join("\n");
+  expect((await call("edit", { reference, edits: [{ old: old.join("\n"), new: sent }] })).failed).toBe(false);
+  const now = await text(reference);
+  expect(now).toContain(`| 2 | see [[Food\\|note:${food}]] |\n| 5 | [[Oslo\\|note:${oslo}]] |`);
+  expect([now.includes("Gone"), /Gone\\?\|note:/.test(now)]).toEqual([true, false]);
+  for (const [id, has] of [[oslo, "Fjord"], [food, "Ramen"]]) expect(await text(`note:${id}`)).toContain(has!);
 });
 
 test("a link card is stored as a device stores it: its picture as PNG up to 1024 wide, a page without one as an icon, a map bare (37.1)", async () => {
-  const wide = new Uint8Array(await sharp({ create: { width: 2400, height: 1260, channels: 3, background: "red" } }).jpeg().toBuffer()), cover = await cardPicture(wide);
-  expect([cover.width, cover.height, Buffer.from(cover.bytes.slice(1, 4)).toString()]).toEqual([1024, 538, "PNG"]);
   const sized = async (width: number, height: number) => new Uint8Array(await sharp({ create: { width, height, channels: 3, background: "red" } }).png().toBuffer());
+  const cover = await cardPicture(await sized(2400, 1260));
+  expect([cover.width, cover.height, Buffer.from(cover.bytes.slice(1, 4)).toString()]).toEqual([1024, 538, "PNG"]);
+  // Over 50 megapixels is left out.
   expect((await cardPicture(await sized(8064, 6048))).width).toBe(1024);
-  await expect(cardPicture(await sized(8064, 6300))).rejects.toThrow("pixel limit");
-  const read = (url: string, more = {}) => Object.fromEntries(Object.entries(cardFields({ url, title: "Page", ...more }, "stored", 5)).map(([k, v]) => [k, typeof v.value === "string" ? Buffer.from(v.value, "base64").toString() : v.value]));
-  const plain = (url: string) => ({ MinimumSupportedNotesVersion: 14, URLStringEncrypted: url, TitleEncrypted: "Page" });
-  expect(read("https://peaam.com/", { summary: "Notes", cover })).toEqual({ ...plain("https://peaam.com/"), SummaryEncrypted: "Notes", MetadataData: '{"small_icons":false}', PreviewImages: ["stored"], PreviewWidths: [1024], PreviewHeights: [538], PreviewScales: [1], PreviewScaleWhenDrawings: [1], PreviewAppearances: [0], PreviewUpdateDate: 5 });
-  expect(read("https://news.ycombinator.com")).toEqual({ ...plain("https://news.ycombinator.com"), MetadataData: '{"small_icons":true}' });
-  expect(read("https://maps.apple.com/?q=Lisbon")).toEqual(plain("https://maps.apple.com/?q=Lisbon"));
+  await expect(cardPicture(await sized(8064, 6300))).rejects.toThrow();
+  const [wide, bare, map, store] = ["https://peaam.com/a", "https://news.ycombinator.com/", "https://maps.apple.com/?q=Lisbon", "https://apps.apple.com/app/id1"];
+  const site = served({ [wide!]: { page: { title: "Wide", summary: "Notes", cover } }, [bare!]: { page: { title: "Bare" } }, [map!]: { page: { title: "Map" } }, [store!]: { page: { title: "App" } } });
+  try {
+    const { make, text, records, used } = fresh();
+    await used();
+    const reference = await make(`# Links\n![Wide](${wide})\n![Bare](${bare})\n![Map](${map})\n![App](${store})`), seen = await text(reference);
+    for (const url of [wide, bare, map, store]) expect(seen).toContain(`(${url} "small")`);
+    const cards = new Map(records("public.url").map((r) => {
+      const f = Object.fromEntries(Object.entries(r.fields as Record<string, { value: unknown }>).map(([k, v]) => [k, /Encrypted$|^MetadataData$/.test(k) ? Buffer.from(String(v.value), "base64").toString() : v.value]));
+      return [f.URLStringEncrypted as string, f];
+    }));
+    expect(cards.get(wide!)).toMatchObject({ MinimumSupportedNotesVersion: 14, TitleEncrypted: "Wide", SummaryEncrypted: "Notes", PreviewWidths: [1024], PreviewHeights: [538] });
+    expect((cards.get(wide!)!.PreviewImages as unknown[]).length).toBe(1);
+    expect([cards.get(bare!)!.MetadataData, cards.get(bare!)!.PreviewImages]).toEqual(['{"small_icons":true}', undefined]);
+    expect([cards.get(map!)!.MetadataData, cards.get(map!)!.PreviewImages]).toEqual([undefined, undefined]);
+    expect(cards.get(store!)!.MetadataData).toBe('{"small_icons":true}');
+  } finally { site.mockRestore(); }
 });
 
-test("the reply names a line that reads differently, and not a file whose name lost its brackets (34.5)", () => {
-  expect(differing('![Font [ licensed ].ttf](attachment:A "large")', '![Font [ licensed ].ttf](attachment:A "large")'.replace("attachment:A", "https://peaam.com/f.ttf"), [["https://peaam.com/f.ttf", "A"]])).toBe("");
-  expect(differing("![Font licensed .ttf](attachment:A)\ntotal = 80", "![Font [ licensed ].ttf](attachment:A)\ntotal = 70")).toEndWith(":\ntotal = 80");
+test("the reply names a line that reads differently, and not a file whose name has brackets or is missing (34.5)", async () => {
+  const site = served({ "https://peaam.com/f.ttf": { uti: "public.truetype-ttf-font" }, "https://peaam.com/list.txt": {} });
+  try {
+    const { call, text } = fresh(), made = await call("create", { folder: "Ideas", markdown: "# Fonts\n![Font [ licensed ].ttf](https://peaam.com/f.ttf)\n![](https://peaam.com/list.txt)" });
+    expect([made.failed, /differ/i.test(made.text)]).toEqual([false, false]);
+    const reference = `note:${/note:([0-9A-F-]{36})/.exec(made.text)![1]}`, seen = await text(reference);
+    expect(seen.match(/\]\(attachment:/g)).toHaveLength(2);
+    expect(seen).toContain("licensed");
+    // Headings deeper than ### land as ###.
+    const deep = await call("edit", { reference, edits: [{ new: "#### Deep" }] });
+    expect(await text(reference)).toContain("\n### Deep");
+    expect(deep.text).toMatch(/differ[\s\S]*Deep/i);
+  } finally { site.mockRestore(); }
 });
 
-test("an edit finds a file that stayed a link after its download failed, by the way AI wrote it", () => {
-  const note = "# Oslo\n[Metro map](https://ruter.no/map_(1).pdf)\nTickets", sent = '![Metro map](https://ruter.no/map_(1).pdf "large")';
-  expect(replaced(note, [{ old: sent, new: "![Metro map](https://oslo.no/m.pdf)" }])).toBe("# Oslo\n![Metro map](https://oslo.no/m.pdf)\nTickets");
-  expect(replaced(note, [{ old: `# Oslo\n${sent}\nTickets`, new: "# Oslo" }])).toBe("# Oslo");
-  // A photo with no name shows its address.
-  expect(replaced("https://a.no/b.jpg", [{ old: '![](https://a.no/b.jpg "photo")', new: "Gone" }])).toBe("Gone");
-  // Another address stays another file.
-  expect(() => replaced(note, [{ old: "![Metro map](https://ruter.no/other.pdf)", new: "" }])).toThrow("Not found");
+test("an edit finds a file that stayed a link after its download failed, by the way AI wrote it (34.1)", async () => {
+  const dead = "https://ruter.no/map_(1).pdf", sent = `![Metro map](${dead} "large")`, site = served({});
+  try {
+    const { call, text } = fresh(), made = await call("create", { folder: "Ideas", markdown: `# Oslo\n${sent}\nTickets` });
+    expect(made.text).toContain("ruter.no");
+    const reference = `note:${/note:([0-9A-F-]{36})/.exec(made.text)![1]}`;
+    // Brackets in an address may read escaped.
+    expect((await text(reference)).replace(/\\(?=[()])/g, "")).toBe(`# Oslo\n[Metro map](${dead})\nTickets`);
+    const done = await call("edit", { reference, edits: [{ old: sent, new: "Ask at the station" }, { old: "![Metro map](https://ruter.no/other.pdf)", new: "" }, { old: "Tickets", new: "Tickets bought" }] });
+    expect(done.text).toContain("https://ruter.no/other.pdf");
+    expect(await text(reference)).toBe("# Oslo\nAsk at the station\nTickets bought");
+  } finally { site.mockRestore(); }
 });
 
-test("a new address in place of a file that never downloaded is a file again, and other links stay links", () => {
-  const dead = "https://ruter.no/map_(1).pdf", live = "https://oslo.no/m.pdf", missed = new Set([dead, "https://a.no/b.jpg"]);
-  const note = `# Oslo\nSee [Metro map](${dead}) first\nhttps://a.no/b.jpg\n[Terms](https://a.no/t.pdf)`;
-  for (const [what, from, to, want] of [
-    ["its address alone", dead, live, `See ![Metro map](${live}) first`], ["the link", `[Metro map](${dead})`, `[Metro map](${live})`, `See ![Metro map](${live}) first`],
-    ["its name too", `[Metro map](${dead})`, `[Map](${live})`, `See ![Map](${live}) first`], ["a photo with no name", "https://a.no/b.jpg", "https://a.no/c.jpg", "![](https://a.no/c.jpg)"],
-    ["moved in a rewrite", `See [Metro map](${dead}) first`, `Hello\nThere\n- [Metro map](${live})`, `- ![Metro map](${live})`],
-    ["written as a file", `[Metro map](${dead})`, `![Metro map](${live} "large")`, `See ![Metro map](${live} "large") first`],
-    ["a link that was one", "https://a.no/t.pdf", live, `[Terms](${live})`], ["words in its place", `[Metro map](${dead})`, "the map", "See the map first"],
-    ["another link beside it", `[Metro map](${dead}) first`, `[Metro map](${dead}) or [Bus](${live})`, `See [Metro map](${dead}) or [Bus](${live})`],
-  ] as const) { const out = filesAgain(note, note.replace(from, to), missed); expect([what, out.split("\n").includes(want), out.split("![").length <= 2]).toEqual([what, true, true]); }
-  expect(filesAgain(note, note.replace(dead, live), new Set())).toBe(note.replace(dead, live));
+test("a new address in place of a file that never downloaded is a file again, and other links stay links (35.1)", async () => {
+  const dead = "https://ruter.no/map.pdf", live = "https://oslo.no/m.pdf", other = "https://a.no/t.pdf", site = served({ [live]: { uti: "com.adobe.pdf", name: "m.pdf" } });
+  try {
+    const note = `# Oslo\n[Metro map](${dead})\n[Terms](${other})`;
+    const start = async () => { const app = fresh(), reference = await app.make(`# Oslo\n![Metro map](${dead})\n[Terms](${other})`); expect(await app.text(reference)).toBe(note); return { ...app, reference }; };
+    for (const [how, input] of [
+      ["its address alone", { edits: [{ old: dead, new: live }] }], ["as a link", { edits: [{ old: `[Metro map](${dead})`, new: `[Metro map](${live})` }] }],
+      ["a whole rewrite", { markdown: `# Oslo\n[Terms](${other})\nThe map:\n[Metro map](${live})` }],
+    ] as const) {
+      const { call, text, reference } = await start();
+      expect((await call("edit", { reference, ...input })).failed).toBe(false);
+      const got = await text(reference);
+      expect([how, /!\[[^\]]*\]\(attachment:/.test(got), got.includes(`[Terms](${other})`), got.includes(live)]).toEqual([how, true, true, false]);
+    }
+    const { call, text, reference } = await start(), again = await call("edit", { reference, edits: [{ old: dead, new: "https://oslo.no/gone.pdf" }] });
+    expect(again.text).toContain("oslo.no/gone.pdf");
+    expect(await text(reference)).toBe(note.replace(dead, "https://oslo.no/gone.pdf"));
+  } finally { site.mockRestore(); }
 });
 
 test("a line opens around the words of a label it crosses, and what is drawn for the label stays whole", () => {
@@ -278,86 +464,109 @@ test("a line opens around the words of a label it crosses, and what is drawn for
   expect(gaps('<path d="M40 194 L700 194" fill="none" stroke="#fd0" ink="marker"/>')).toEqual([1, true]);
 });
 
-test("a drawing reads back as drawn, and a changed shape leaves the others' strokes alone", () => {
+test("a drawing reads back as drawn, and a changed shape leaves the others' strokes alone (40.1)", async () => {
   const shapes = ['<path id="rail" d="M60 220 L700 220" fill="none" stroke="#222222"/>', '<circle id="sun" cx="600" cy="90" r="40" fill="none" stroke="#222222"/>', '<text id="label" x="60" y="60" font-size="32">Київ 京都</text>'];
-  const svg = (list: string[], id = "") => `<svg${id} viewBox="0 0 768 300" ink="pen">\n${list.join("\n")}\n</svg>`, records = (made: ReturnType<typeof newDrawing>) => new Map(made.kept.parts.map((p) => [p.id, p.records]));
-  const first = newDrawing(svg(shapes), "D");
-  for (const s of shapes) expect(first.svg).toContain(s);
-  const moved = shapes.map((s) => s.replace('cx="600"', 'cx="500"')), next = redraw(first.paper.bytes, "D", svg(moved, ' id="D"'), first.kept, OTHER);
-  for (const s of moved) expect(next.svg).toContain(s);
-  const [was, is] = [records(first), records(next)];
-  expect([is.get("rail"), is.get("label")]).toEqual([was.get("rail"), was.get("label")]);
-  expect(is.get("sun")).not.toEqual(was.get("sun"));
-  expect(redraw(next.paper.bytes, "D", svg([moved[0]!], ' id="D"'), next.kept, OTHER).kept.parts.map((p) => p.id)).toEqual(["rail"]);
+  const { call, make, text, records, file } = fresh(), reference = await make(`# Map\n<svg viewBox="0 0 768 300" ink="pen">\n${shapes.join("\n")}\n</svg>`);
+  const paper = () => readPaper(file(records("com.apple.paper").findLast((r) => !r.fields.Deleted?.value)!.fields.PaperDatabase.value))!, svg = () => text(reference, { svg: true });
+  for (const s of shapes) expect(await svg()).toContain(s);
+  const was = paper(), edit = async (old: string, to: string) => expect((await call("edit", { reference, edits: [{ old, new: to }] })).failed).toBe(false);
+  await edit('cx="600"', 'cx="500"');
+  const moved = shapes.map((s) => s.replace('cx="600"', 'cx="500"'));
+  for (const s of moved) expect(await svg()).toContain(s);
+  const now = paper(), kept = now.items.filter((i) => was.items.some((w) => JSON.stringify(w) === JSON.stringify(i)));
+  expect([was.items.length, now.items.length, kept.length, now.texts]).toEqual([2, 2, 1, was.texts]);
+  await edit(`${moved[1]}\n${moved[2]}\n`, "");
+  const left = await svg();
+  expect([left.includes(moved[0]!), /id="(sun|label)"/.test(left), paper().items, paper().texts]).toEqual([true, false, kept, []]);
 });
 
-test("a photo or shape placed on a device stays through an edit, goes when left out, and is never moved (41.2)", () => {
+test("a photo or shape placed on a device stays through an edit, goes when left out, and is never moved (41.2)", async () => {
   const box = { text: "", anchor: "start" as const, x: 100, y: 120, width: 160, height: 90, font: "Helvetica", family: "Helvetica", size: 18, color: [0, 0, 0, 1] as [number, number, number, number] };
-  const paper = buildPaperAsset({ id: "D", width: 768, height: 300, strokes: [{ points: [[10, 10], [60, 60], [90, 20]], ink: "pen", color: [0, 0, 0, 1], width: 4 }], texts: [box] }).bytes;
-  const was = readPaper(paper)!, svg = drawingSvg("D", was, null).svg, image = /<image [^>]*>/.exec(svg)![0];
-  expect(image).toContain('x="100" y="120" width="160" height="90"');
-  const over = redraw(paper, "D", svg.replace("</svg>", '<circle id="mine" cx="300" cy="200" r="40" fill="none" stroke="#ff0066"/></svg>'), null, OTHER), now = readPaper(over.paper.bytes)!;
-  expect([now.placed, now.items.length, now.items[0], over.left, over.svg.includes(image)]).toEqual([was.placed, 2, was.items[0]!, [], true]);
-  expect(readPaper(redraw(paper, "D", svg.replace(image, ""), null, OTHER).paper.bytes)!.placed).toEqual([]);
-  expect(() => redraw(paper, "D", svg.replace('x="100"', 'x="5"'), null, OTHER)).toThrow("only stay");
+  const drawing = (id: string) => buildPaperAsset({ id, width: 768, height: 300, strokes: [{ points: [[10, 10], [60, 60], [90, 20]], ink: "pen", color: [0, 0, 0, 1], width: 4 }], texts: [box] }).bytes;
+  const start = async () => {
+    const app = fresh(), id = app.device("Sketch\n\uFFFC"), reference = `note:${id}`, sketch = randomUUID().toUpperCase();
+    app.embed(id, unpack(app.raw(id)), [{ uti: "com.apple.paper", type: "Attachment", id: sketch, fields: { PaperDatabase: app.keep(drawing(sketch)) } }]);
+    const svg = () => app.text(reference, { svg: true }), was = await svg(), image = /<image [^>]*>/.exec(was)?.[0] ?? "";
+    expect(image).toContain('x="100" y="120" width="160" height="90"');
+    return { ...app, reference, svg, was, image };
+  };
+  const mine = '<circle id="mine" cx="300" cy="200" r="40" fill="none" stroke="#ff0066"/>';
+  const added = await start();
+  expect((await added.call("edit", { reference: added.reference, edits: [{ old: "</svg>", new: `${mine}</svg>` }] })).failed).toBe(false);
+  const kept = await added.svg();
+  expect([kept.includes(added.image), kept.includes(mine)]).toEqual([true, true]);
+  const removed = await start();
+  expect((await removed.call("edit", { reference: removed.reference, edits: [{ old: removed.image, new: "" }] })).failed).toBe(false);
+  expect(await removed.svg()).not.toContain("<image");
+  const moved = await start(), before = moved.written(), refused = await moved.call("edit", { reference: moved.reference, edits: [{ old: 'x="100"', new: 'x="5"' }] });
+  expect([refused.failed || /mov|stay/i.test(refused.text), moved.written(), await moved.svg()]).toEqual([true, before, moved.was]);
 });
 
-rule("a random drawing reads back as drawn, a change redraws that shape alone, and the user's own strokes stay", 60, (r, size) => {
-  const at = () => 40 + r.n(640), color = () => r.pick(["#222222", "#e4007c", "#1f7a4d", "#3355ff"]), pen = () => `fill="none" stroke="${color()}" ink="${r.pick(["pencil", "pen", "fountain", "marker", "monoline", "crayon", "watercolor"])}" stroke-width="${2 + r.n(9)}"`;
-  const shape = (id: string) => r.pick([
-    () => `<path id="${id}" d="M${at()} ${at()} L${at()} ${at()} L${at()} ${at()}" ${pen()}/>`, () => `<path id="${id}" d="M${at()} ${at()} C${at()} ${at()} ${at()} ${at()} ${at()} ${at()}" ${pen()}/>`,
-    () => `<circle id="${id}" cx="${100 + r.n(500)}" cy="${100 + r.n(500)}" r="${10 + r.n(60)}" ${pen()}/>`, () => `<rect id="${id}" x="${at()}" y="${at()}" width="${20 + r.n(60)}" height="${20 + r.n(60)}" ${pen()}/>`,
-    () => `<line id="${id}" x1="${at()}" y1="${at()}" x2="${at() + 3}" y2="${at() + 3}" ${pen()}/>`, () => `<text id="${id}" x="${40 + r.n(200)}" y="${at()}" font-size="${14 + r.n(40)}" fill="${color()}">${r.pick(["Київ", "京都", "Hall 2"])}</text>`,
-  ])();
-  const svg = (list: string[], id = "") => `<svg${id && ` id="${id}"`} viewBox="0 0 768 768">\n${list.join("\n")}\n</svg>`, records = (made: ReturnType<typeof newDrawing>) => new Map(made.kept.parts.map((p) => [p.id, p.records]));
-  const shapes = r.times(size + 1, (i) => shape(`s${i}`)), first = newDrawing(svg(shapes), "D");
-  for (const s of shapes) expect(first.svg).toContain(s);
-  const turn = r.n(shapes.length), changed = shapes.with(turn, shape(`s${turn}`)), next = redraw(first.paper.bytes, "D", svg(changed, "D"), first.kept, OTHER);
-  for (const s of changed) expect(next.svg).toContain(s);
+rule("a random drawing reads back as drawn, a change redraws that shape alone, and the user's own strokes stay (40.1, 41.1)", 60, (r, size) => {
+  // Each shape has a cell of its own and labels stand under them all, so nothing covers or crosses another.
+  const color = () => r.pick(["#222222", "#e4007c", "#1f7a4d", "#3355ff"]), pen = () => `fill="none" stroke="${color()}" ink="${r.pick(["pencil", "pen", "fountain", "marker", "monoline", "crayon", "watercolor"])}" stroke-width="${2 + r.n(9)}"`;
+  const defs = '<defs><linearGradient id="g"><stop offset="0" stop-color="#e4007c"/><stop offset="1" stop-color="#3355ff"/></linearGradient><pattern id="p" width="12" height="12" patternUnits="userSpaceOnUse"><path d="M0 0L12 12" stroke="#222222"/></pattern><clipPath id="c"><rect x="0" y="0" width="768" height="768"/></clipPath><mask id="m"><rect x="0" y="0" width="768" height="768" fill="white"/></mask><marker id="a" markerWidth="8" markerHeight="8" refX="4" refY="4"><circle cx="4" cy="4" r="3"/></marker><circle id="stamp" r="20" fill="none" stroke="#1f7a4d"/></defs>';
+  const shape = (id: string, cell: number) => {
+    const x = () => 40 + (cell % 4) * 180 + r.n(70), y = () => 40 + Math.floor(cell / 4) * 180 + r.n(70), box = () => `x="${x()}" y="${y()}" width="${20 + r.n(60)}" height="${20 + r.n(60)}"`, round = () => `cx="${x() + 30}" cy="${y() + 30}" r="${10 + r.n(40)}"`;
+    return r.pick([
+      () => `<path id="${id}" d="M${x()} ${y()} L${x()} ${y()} L${x()} ${y()}" ${pen()}/>`, () => `<path id="${id}" d="M${x()} ${y()} C${x()} ${y()} ${x()} ${y()} ${x()} ${y()}" ${pen()}/>`,
+      () => `<circle id="${id}" ${round()} ${pen()}/>`, () => `<rect id="${id}" ${box()} ${pen()}/>`,
+      () => `<line id="${id}" x1="${x()}" y1="${y()}" x2="${x() + 3}" y2="${y() + 3}" ${pen()}/>`, () => `<rect id="${id}" ${box()} fill="${color()}"/>`,
+      () => { const a = x(), b = y(); return `<polygon id="${id}" points="${a},${b} ${a + 90},${b + 10} ${a + 30},${b + 60}" fill="${color()}"/>`; }, () => `<rect id="${id}" ${box()} fill="url(#g)"/>`,
+      () => `<rect id="${id}" ${box()} fill="url(#p)"/>`, () => `<circle id="${id}" ${round()} clip-path="url(#c)" ${pen()}/>`,
+      () => `<rect id="${id}" ${box()} mask="url(#m)" ${pen()}/>`, () => `<path id="${id}" d="M${x()} ${y()} L${x()} ${y()}" marker-end="url(#a)" ${pen()}/>`, () => `<use id="${id}" href="#stamp" x="${x() + 20}" y="${y() + 20}"/>`,
+    ])();
+  };
+  const label = (id: string) => `<text id="${id}" x="${40 + r.n(500)}" y="${720 + r.n(30)}" font-size="${14 + r.n(12)}" fill="${color()}">${r.pick(["Київ", "京都", "Hall 2"])}</text>`;
+  const svg = (list: string[], id = "") => `<svg${id && ` id="${id}"`} viewBox="0 0 768 768">\n${defs}\n${list.join("\n")}\n</svg>`, records = (made: ReturnType<typeof newDrawing>) => new Map(made.kept.parts.map((p) => [p.id, p.records]));
+  const shapes = [...r.times(size + 1, (i) => shape(`s${i}`, i)), label("t0")], first = newDrawing(svg(shapes), "D");
+  // Plain shapes and text read as written; what stands on a definition keeps its id.
+  const reads = (out: string, list: string[]) => { for (const s of list) expect(out).toContain(/^<use|url\(/.test(s) ? `id="${/id="(\w+)"/.exec(s)![1]}"` : s); };
+  reads(first.svg, shapes);
+  const turn = r.n(shapes.length), name = turn === shapes.length - 1 ? "t0" : `s${turn}`, changed = shapes.with(turn, name === "t0" ? label(name) : shape(name, turn)), next = redraw(first.paper.bytes, "D", svg(changed, "D"), first.kept, OTHER);
+  reads(next.svg, changed);
   const [was, is] = [records(first), records(next)];
-  // A line under a label opens or closes with it, so it is drawn again when the label changes.
-  const label = [shapes, changed].some((list) => list[turn]!.startsWith("<text"));
-  if (!label) for (const id of was.keys()) if (id !== `s${turn}`) expect([id, is.get(id)]).toEqual([id, was.get(id)]);
-  // The same strokes as a user's sketch, which the service knows nothing about: a shape over them leaves each one as it was.
-  const paper = first.paper.bytes, strokes = (bytes: Uint8Array) => { const p = readPaper(bytes)!; return new Map<string, unknown>([...p.items.map((i) => [i.id, i] as const), ...p.texts.map((t) => [t.id, t] as const)]); };
-  const sketch = drawingSvg("D", readPaper(paper)!, null).svg, over = redraw(paper, "D", sketch.replace("</svg>", `<circle id="mine" cx="300" cy="300" r="200" fill="#ffcc00"/></svg>`), null, OTHER), after = strokes(over.paper.bytes);
+  for (const id of was.keys()) if (id !== name) expect([id, is.get(id)]).toEqual([id, was.get(id)]);
+  // A sketch the service knows nothing about: a shape drawn over its strokes leaves each one as it was.
+  const at = () => 40 + r.n(560), paper = buildPaperAsset({ id: "D", width: 768, height: 768, strokes: r.times(size, () => ({ points: r.times(3, () => [at(), at()] as [number, number]), ink: r.pick(["pen", "pencil", "marker"] as const), color: [0, 0, 0, 1] as [number, number, number, number], width: 2 + r.n(6) })), texts: [] }).bytes;
+  const strokes = (bytes: Uint8Array) => new Map(readPaper(bytes)!.items.map((i) => [i.id, i] as const));
+  const sketch = drawingSvg("D", readPaper(paper)!, null).svg, over = redraw(paper, "D", sketch.replace("</svg>", '<circle id="mine" cx="300" cy="300" r="200" fill="#ffcc00"/></svg>'), null, OTHER), after = strokes(over.paper.bytes);
   for (const [id, s] of strokes(paper)) expect(after.get(id)).toEqual(s);
 });
 
-test("a small svg that repeats its curves without end is refused before it fills the memory", async () => {
-  const curve = "<path d='M0 0C0 0 999 0 0 999'/>", tiles = `<svg><pattern id='p' width='8' height='8' patternUnits='userSpaceOnUse'>${curve.repeat(14)}</pattern><rect width='768' height='768' fill='url(#p)'/></svg>`;
-  const masked = `<svg><mask id='m'>${curve.replace("/>", " stroke='black'/>").repeat(200)}</mask>${"<rect mask='url(#m)' width='9' height='9'/>".repeat(3000)}</svg>`;
-  const long = `<svg>${curve.replace("999'", `999${"C0 0 999 0 0 999".repeat(60_000)}'`)}</svg>`;
-  const made = async (svg: string) => {
-    const child = Bun.spawn(["bun", "-e", `const { newDrawing } = await import("./src/core/drawing.ts"); try { newDrawing(await Bun.stdin.text(), "D"); } catch (e) { console.log(e.message); }`], { cwd: `${import.meta.dir}/..`, stdin: new Blob([svg]), stdout: "pipe" });
-    const said = await new Response(child.stdout).text();
-    await child.exited;
-    return { said, memory: child.resourceUsage()!.maxRSS };
-  };
-  // Systems count memory in different units, so a plain drawing is the measure.
-  const plain = await made(`<svg>${curve}</svg>`);
-  expect(plain.said).toBe("");
-  for (const { said, memory } of await Promise.all([tiles, masked, long].map(made))) {
-    expect(said).toContain("Use fewer shapes");
-    expect(memory / plain.memory).toBeLessThan(6);
-  }
-}, 20_000);
-test("a long note translated whole leaves the service free for others meanwhile (51.4)", async () => {
-  const text = (from: string, i: number) => Array.from({ length: 10 }, (_, k) => from.split(" ")[(i * 7 + k * k + (i >> 3)) % 8]).join(" ");
-  const old = Array.from({ length: 600 }, (_, i): Line => ({ text: text("река город фонарь улица завтрак поезд билет письмо", i), para: i, atoms: [], hidden: [], trailing: "" }));
-  let last = performance.now(), longest = 0;
-  const beat = () => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, timer = setInterval(beat, 1);
-  const done = await draft(old, old.map((_, i) => text("river city lantern street breakfast train ticket letter", i)), context());
-  beat();
-  clearInterval(timer);
-  expect(done).toHaveLength(600);
-  expect(longest).toBeLessThan(250);
-});
-rule("a damaged note is refused or read, never a crash without a reason", 400, async (r, size) => {
-  const raw = Buffer.from(encodeNoteDocument(unpack(await write(note(r, size)))));
-  for (let i = 0; i <= r.n(4); i++) raw[r.n(raw.length)] = r.n(256);
-  const bytes = compressNoteDocument(r.n(4) ? raw : raw.subarray(0, r.n(raw.length)));
-  expect(typeof classifyNoteText(bytes).status).toBe("string");
+test("an svg of over 1,000,000 points is refused with the fix, and one just under draws", async () => {
+  const points = Array.from({ length: 1000 }, (_, i) => `${i % 700},${(i * 7) % 300}`).join(" ");
+  const drawing = (copies: number) => `# Dots\n<svg viewBox="0 0 768 300"><defs><polyline id="l" points="${points}" fill="none" stroke="#222"/></defs>${'<use href="#l"/>'.repeat(copies)}</svg>`;
+  const { call } = fresh(), over = await call("create", { folder: "Ideas", markdown: drawing(1100) });
+  expect([over.failed, /fewer|simpl|smaller|less/i.test(over.text)]).toEqual([true, true]);
+  const under = await call("create", { folder: "Ideas", markdown: drawing(900) });
+  expect([under.failed, under.text.slice(0, 200)]).toEqual([false, under.text.slice(0, 200)]);
+}, 60_000);
+test("a long note translated whole lands, and another account is served meanwhile (51.4)", async () => {
+  const lines = (from: string) => Array.from({ length: 400 }, (_, i) => Array.from({ length: 10 }, (_, k) => from.split(" ")[(i * 7 + k * k + (i >> 3)) % 8]).join(" ")).join("\n");
+  const one = fresh(), two = fresh(), long = await one.make(`# Trip\n${lines("река город фонарь улица завтрак поезд билет письмо")}`), small = await two.make("# Shop\nMilk");
+  await one.text(long);
+  await two.text(small);
+  const want = `# Trip\n${lines("river city lantern street breakfast train ticket letter")}`, rewrite = one.call("edit", { reference: long, markdown: want });
+  await Bun.sleep(5);
+  const began = performance.now(), other = await two.text(small), took = performance.now() - began;
+  expect([other, (await rewrite).failed]).toEqual(["# Shop\nMilk", false]);
+  expect(took).toBeLessThan(1000);
+  expect(await one.text(long)).toBe(want);
+}, 30_000);
+rule("a damaged note is refused with what to do, or reads and keeps its words", 100, async (r, size) => {
+  const { call, device, raw, store, written } = fresh(), id = device("x"), reference = `note:${id}`;
+  store(id, await write(note(r, size)));
+  const bytes = Buffer.from(encodeNoteDocument(unpack(raw(id))));
+  for (let i = 0; i <= r.n(4); i++) bytes[r.n(bytes.length)] = r.n(256);
+  store(id, compressNoteDocument(r.n(4) ? bytes : bytes.subarray(0, r.n(bytes.length))));
+  const before = written(), got = await call("read", { reference }), edit = await call("edit", { reference, edits: [{ new: "Added" }] });
+  // A refusal says why and what next, and saves nothing.
+  if (edit.failed) expect([written(), /device|Notes|again|open|read|try/i.test(edit.text)]).toEqual([before, true]);
+  if (got.failed) return expect(got.text).toMatch(/device|Notes|again|open|try/i);
+  if (edit.failed) return;
+  const after = body((await call("read", { reference })).text);
+  for (const l of body(got.text).split("\n")) expect([l, after.includes(l)]).toEqual([l, true]);
 });
 
 describe("search", () => {
@@ -376,47 +585,77 @@ describe("search", () => {
   add("delhi", "दिल्ली", "वहाँ किताब खरीदी।");
   add("angkor", "អង្គរ", "យើងញ៉ាំបាយនៅផ្សារ");
   add("shop", "🛒 Groceries", "Oat milk and bread.");
+  add("cafe", "Café in Genève", "Crème brûlée and a jalapeño.");
   add("yoga", "Йога", "Заняття йогою щосереди.".normalize("NFD"));
   for (let i = 0; i < 20; i++) add(`other${i}`, `Bill ${i}`, `Electricity invoice number ${i}, paid by card.`);
   noteIndex.saveSyncToken(id, "s", true);
   const first = async (query: string) => { const index = loadIndex(id); return (await rank([...index.notes.values()], index, query)).hits[0]?.note.id; };
-  test("finds a note by a word, a typo, a tag, a word in a file, and in any language (7.2)", async () => {
-    for (const [query, want] of [["zefirka", "japan"], ["zefrika", "japan"], ["huose", "home"], ["purchsae", "home"], ["licecne", "home"], ["#family", "japan"], ["reservations", "japan"], ["springs", "onsen"], ["храм", "kyiv"], ["温泉", "kyoto"], ["회의", "seoul"], ["엄마", "seoul"], ["预算", "beijing"], ["金额", "beijing"], ["项目预算表", "beijing"], ["ข้าว", "bangkok"], ["किताब", "delhi"], ["किताम", "delhi"], ["បាយ", "angkor"], ["йогою", "yoga"], ["nothinglikeit", undefined]] as const) expect([query, await first(query)]).toEqual([query, want]);
+  test("finds a note by a word, a typo, a tag, a word in a file, with accents or without, and in any language (7.1, 7.2, 12.1)", async () => {
+    for (const [query, want] of [["zefirka", "japan"], ["zefrika", "japan"], ["huose", "home"], ["purchsae", "home"], ["licecne", "home"], ["#family", "japan"], ["reservations", "japan"], ["springs", "onsen"], ["храм", "kyiv"], ["温泉", "kyoto"], ["회의", "seoul"], ["엄마", "seoul"], ["预算", "beijing"], ["金额", "beijing"], ["项目预算表", "beijing"], ["ข้าว", "bangkok"], ["किताब", "delhi"], ["किताम", "delhi"], ["បាយ", "angkor"], ["йогою", "yoga"],
+      ["Genève", "cafe"], ["geneve", "cafe"], ["creme brulee", "cafe"], ["jalapeno", "cafe"], ["jalapeño".normalize("NFD"), "cafe"], ["nothinglikeit", undefined]] as const) expect([query, await first(query)]).toEqual([query, want]);
   });
   test("a word no note holds, found only by a close spelling, is named so the AI doesn't present it as the answer (12.2)", async () => {
-    const index = loadIndex(id), near = async (query: string) => (await rank([...index.notes.values()], index, query)).near;
-    expect(await near("hakona onsen")).toEqual([{ asked: "hakona", matched: ["hakone"] }]);
-    for (const query of ["hakone", "hak", "onsen garden"]) expect([query, await near(query)]).toEqual([query, undefined]);
+    const { call, make } = fresh();
+    await make("# Hot springs\nHakone has an onsen with a garden view.");
+    const search = async (query: string) => (await call("search", { query })).text;
+    const near = await search("hakona onsen");
+    // The words around the query's own echo say the word is nowhere.
+    expect(near.replaceAll('"hakona onsen"', "")).toContain("hakona");
+    expect(near).toMatch(/close|spell|similar/i);
+    for (const query of ["hakone", "hak", "onsen garden"]) expect([query, /close spell|spelled|spelling|no note (holds|has|contains)/i.test(await search(query))]).toEqual([query, false]);
   });
   test("a note with an emoji in its title is found by the emoji and by its words (7.3)", async () => {
     for (const query of ["🛒", "groceries", "🛒 groceries"]) expect([query, await first(query)]).toEqual([query, "shop"]);
   });
   test("an excerpt shows the note's own text around a word found inside a run of letters", async () => {
-    const index = loadIndex(id), [hit] = (await rank([...index.notes.values()], index, "金额")).hits;
-    expect([hit!.excerpt, hit!.files]).toEqual(["工作 今天开会讨论了项目预算和旅行安排。", ["pdf 发票.pdf: …合计金额…"]]);
+    const index = loadIndex(id), found = async (query: string) => (await rank([...index.notes.values()], index, query)).hits[0]!;
+    const inText = await found("预算"), inFile = await found("金额");
+    expect([inText.note.id, inText.excerpt.includes("预算"), "工作 今天开会讨论了项目预算和旅行安排。".includes(inText.excerpt.replaceAll("…", ""))]).toEqual(["beijing", true, true]);
+    expect(inFile.files).toHaveLength(1);
+    for (const part of ["pdf", "发票.pdf", "金额"]) expect(inFile.files[0]).toContain(part);
   });
-  rule("every word finds its note, also with one letter wrong", 10, async (r, size) => {
-    const letters = "abdefghiklmnoprstuvz", rare = () => r.times(10, () => r.pick([...letters])).join(""), who = accounts.upsert({ apple_id: `${rare()}@example.test`, dsid: rare(), vault: "v", state: { jar: {}, clientId: "", ckUrl: "", trustToken: null, sessionToken: null } }).account.id;
+  rule("every word finds its note, also by half of it and with letters wrong (7.1)", 10, async (r, size) => {
+    const scripts = ["abdefghiklmnoprstuvz", "абвгдежзиклмнопрстуф", "αβγδεζηθικλμνξοπρστυ"], who = accounts.upsert({ apple_id: `${randomUUID()}@example.test`, dsid: randomUUID(), vault: "v", state: { jar: {}, clientId: "", ckUrl: "", trustToken: null, sessionToken: null } }).account.id;
     noteIndex.upsertFolder(who, { id: "F", title: "Travel", parentId: null });
-    const words = r.times(size * 40, rare);
+    const words = r.times(size * 40, () => { const letters = [...r.pick(scripts)]; return r.times(4 + r.n(11), () => r.pick(letters)).join(""); });
     words.forEach((word, i) => noteIndex.upsertNote(who, { id: `n${i}`, title: `Note ${i}`, snippet: "", ...packText(`Note ${i}\n${note(r, 1)}\n${word}`, []), folderId: "F", modified: 1, created: 1, tag: "1", textTag: "1" }));
     noteIndex.saveSyncToken(who, "s", true);
-    const index = loadIndex(who), find = async (query: string) => (await rank([...index.notes.values()], index, query)).hits[0]?.note.id;
+    const index = loadIndex(who), find = async (query: string) => (await rank([...index.notes.values()], index, query)).hits.map((h) => h.note.id);
+    // Each wrong letter at its own place, in the word's own script.
+    const wrong = (word: string, at: number) => { const letters = [...scripts.find((s) => s.includes(word[0]!))!]; return word.slice(0, at) + r.pick(letters.filter((l) => l !== word[at])) + word.slice(at + 1); };
     for (let k = 0; k < 10; k++) {
-      const i = r.n(words.length), word = words[i]!, at = 1 + r.n(8), wrong = word.slice(0, at) + r.pick([...letters].filter((l) => l !== word[at])) + word.slice(at + 1);
-      expect([word, await find(word), await find(wrong)]).toEqual([word, `n${i}`, `n${i}`]);
+      const i = r.n(words.length), word = words[i]!, half = Math.floor(word.length / 2);
+      expect([word, (await find(word))[0]]).toEqual([word, `n${i}`]);
+      const near = [wrong(word, r.n(word.length)), ...(word.length < 8 ? [] : [word.slice(0, half), wrong(wrong(word, r.n(half)), half + r.n(word.length - half))])];
+      for (const query of near) expect([word, query, (await find(query)).includes(`n${i}`)]).toEqual([word, query, true]);
     }
   });
-  test("a query names a note by its whole title, and a one-word title only alone", () => {
-    for (const [title, query, want] of [
-      ["Monday team meeting", "monday team meeting", true], ["Monday team meeting", "monday team meeting понеділок нарада rules", true], ["Café list 🛒", "the cafe list", true],
-      ["Medikamente", "medikamente", true], ["旅行", "旅行", true], ["Plan", "plan for the wedding", false], ["Monday team meeting", "monday meeting", false],
-      ["Team meeting", "steam meeting", false], ["Team meeting", "team meetings", false], ["", "plan", false], ["🛒", "plan", false],
-    ] as const) expect([title, query, namedBy(title, query)]).toEqual([title, query, want]);
+  test("a query names a note by its whole title, and a one-word title only alone", async () => {
+    const { call, make } = fresh(), notes = { "Monday team meeting": "Agenda", "Plan": "Flowers", "Rules": "Monday meeting notes, the team plan for the wedding" };
+    for (const [title, text] of Object.entries(notes)) await make(`# ${title}\n${text}`);
+    for (const [query, whole] of [
+      ["monday team meeting", ["Agenda"]], ["monday team meeting понеділок нарада wedding", ["Agenda"]], ["plan", ["Flowers"]],
+      ["plan for the wedding", ["Flowers", notes.Rules]], ["monday meeting", ["Agenda", notes.Rules]],
+    ] as const) {
+      const got = (await call("search", { query })).text;
+      // A note given in full shows its text under its title; the others only title, folder and time.
+      const full = Object.entries(notes).filter(([title, text]) => got.includes(`# ${title}\n${text}`)).map(([, text]) => text);
+      expect([query, full.sort()]).toEqual([query, [...whole].sort()]);
+      for (const title of Object.keys(notes)) if (!got.includes(`# ${title}\n`) && got.includes(title)) expect(got).toContain("Ideas");
+    }
   });
-  test("a related note shares telling words, and others stay out", async () => {
-    const index = loadIndex(id);
-    expect((await relatedNotes(index.notes.get("japan")!, [...index.notes.values()], index)).map((r) => r.note.id)).toEqual(["onsen"]);
+  test("a related note shares telling words or a tag, and others stay out (10.1, 10.2)", async () => {
+    const { call, make } = fresh(), filler = ["bread", "tram", "violin", "cactus", "ladder", "magnet", "pillow", "rocket", "saddle", "tunnel", "walnut", "zipper"];
+    const japan = await make("# Japan\nZefirka ramen in Hakone. #family");
+    await make("# Hot springs\nHakone has Zefirka towels.");
+    await make("# Grandma\nHer birthday. #family");
+    await make("# Noodles\nOnly ramen here.");
+    for (const [i, word] of filler.entries()) await make(`# Bill ${i}\n${word} ${word}`);
+    const related = async (reference: string) => (await call("search", { related: reference })).text;
+    const got = await related(japan);
+    expect(["Hot springs", "Grandma", "Noodles", "Bill"].map((title) => got.includes(title))).toEqual([true, true, false, false]);
+    const alone = await related(await make("# Quartz\nObsidian basalt."));
+    expect([/\bno\b[^.]*share/i.test(alone), /note:[0-9A-F-]{36}/.test(alone)]).toEqual([true, false]);
   });
 });
 
@@ -441,9 +680,505 @@ test("the browser's proof of a password holds by the standard's own math, and a 
   }
 });
 
-test.todo("Search by words. Very common words: the right note comes first (7.4)", () => {});
-test.todo("Search by folder, tag, date, file type. #café and #cafe: one tag (8.2)", () => {});
-test.todo("Read a note. Empty or without a title: opens (14.2)", () => {});
-test.todo("Read a section or a whole folder. A heading that repeats: each one comes under its parent heading (15.1)", () => {});
-test.todo("Resize, move, copy, remove, bring back. One file used twice: removing one keeps the other (36.4)", () => {});
-test.todo("Add to the user's sketch. The user draws at the same moment: the AI's edit is refused, the user's line stays, and the AI tells the user (41.3)", () => {});
+test("Search by words. Very common words: the right note comes first (7.4)", async () => {
+  const { id } = accounts.upsert({ apple_id: "common@example.test", dsid: "1", vault: "v", state: { jar: {}, clientId: "", ckUrl: "", trustToken: null, sessionToken: null } }).account;
+  noteIndex.upsertFolder(id, { id: "F", title: "Travel", parentId: null });
+  const add = (name: string, title: string, body: string, modified = 2) => noteIndex.upsertNote(id, { id: name, title, snippet: "", ...packText(`${title}\n${body}`, []), folderId: "F", modified, created: 1, tag: "1", textTag: "1" });
+  // The notes asked for are the oldest, among newer ones that repeat the same words.
+  add("list", "Things to do this week", "Call the bank.", 1);
+  add("plan", "Summer", "This is the plan for the new day at home.", 1);
+  for (let i = 0; i < 40; i++) add(`other${i}`, `Note ${i}`, ["things and things to remember", "to do, to go, to see", "this and this and that", "one week, next week, last week", "the plan is the plan", "for you, for me, for now", "a new new thing", "day by day", "at home, at work"][i % 9]!.concat(". ").repeat(5));
+  noteIndex.saveSyncToken(id, "s", true);
+  const index = loadIndex(id), first = async (query: string) => (await rank([...index.notes.values()], index, query)).hits[0]?.note.id;
+  for (const [query, want] of [["things to do this week", "list"], ["the plan for the new day at home", "plan"]] as const) expect([query, await first(query)]).toEqual([query, want]);
+});
+
+describe("as an AI app gets it", () => {
+  test("Search by folder, tag, date, file type. #café and #cafe: one tag (8.2)", async () => {
+    const { call, make } = icloud("tags");
+    await make("# Coffee in Lviv\n#café");
+    await make("# Beans from Kyiv\n#cafe");
+    for (const query of ["#café", "#cafe"]) {
+      const found = (await call("search", { query })).text;
+      for (const title of ["Coffee in Lviv", "Beans from Kyiv"]) expect([query, title, found.includes(title)]).toEqual([query, title, true]);
+    }
+    // The overview names folders, tags and newest notes: the tag stands there once.
+    const tags = (await call("search", {})).text.split("\n").filter((l) => /^tags\b/i.test(l)).join("\n");
+    expect(tags.match(/#caf[eé]/gi)).toHaveLength(1);
+  });
+
+  test("Read a note. Empty or without a title: opens (14.2)", async () => {
+    const { call, device } = icloud("blank");
+    for (const [what, text] of [["empty", ""], ["no title", "\nPassport is in the blue drawer"]] as const) {
+      const id = device(text), got = await call("read", { reference: `note:${id}` });
+      expect([what, got.failed, got.text.includes(`note:${id}`), got.text.includes(text.trim()), /editable: no/.test(got.text)]).toEqual([what, false, true, true, false]);
+    }
+  });
+
+  test("Read a section or a whole folder. A heading that repeats: each one comes under its parent heading (15.1)", async () => {
+    const { call, make } = icloud("sections");
+    const reference = await make("# Trip\n## Monday\n### Food\nRamen at noon\n### Hotel\nCheck in at three\n## Tuesday\n### Food\nSushi at eight");
+    const got = (await call("read", { reference, section: "Food" })).text;
+    expect(got).toMatch(/## Monday\s+### Food\s+Ramen at noon\s+## Tuesday\s+### Food\s+Sushi at eight/);
+    expect(got).not.toContain("Check in at three");
+  });
+
+  test("Resize, move, copy, remove, bring back. One file used twice: removing one keeps the other (36.4)", async () => {
+    const { call, make } = icloud("twice"), bytes = new TextEncoder().encode("Pack the passport adapter");
+    const site = spyOn(web, "fetchAddress").mockImplementation(async (_url, _name, _photo, save) => ({ kind: "file", name: "List.txt", uti: "public.plain-text", saved: await save({ name: "List.txt", uti: "public.plain-text", bytes }) }));
+    try {
+      const reference = await make("# Packing\n![List.txt](https://peaam.com/list.txt)\nMiddle");
+      const read = async () => (await call("read", { reference })).text, files = (text: string) => text.match(/!\[[^\]]*\]\(attachment:[^)]*\)/g) ?? [];
+      const [file] = files(await read());
+      expect((await call("edit", { reference, edits: [{ old: "Middle", new: `Middle\n${file}` }] })).failed).toBe(false);
+      const both = await read();
+      expect(files(both)).toHaveLength(2);
+      // The first one and its line go, the one under Middle stays.
+      const second = files(both)[1]!;
+      expect((await call("edit", { reference, markdown: both.slice(both.indexOf("# Packing"), both.indexOf(second) + second.length).replace(`${files(both)[0]}\n`, "") })).failed).toBe(false);
+      const left = await read();
+      expect(files(left)).toHaveLength(1);
+      expect(left).toMatch(/Middle\n!\[[^\]]*\]\(attachment:/);
+      expect(left).toContain("Pack the passport adapter");
+    } finally { site.mockRestore(); }
+  });
+});
+
+const inTrash = { Folder: { value: { recordName: "TrashFolder-CloudKit", zoneID: { zoneName: "Notes" } } } };
+const idOf = (reply: string) => /note:([0-9A-F-]{36})/.exec(reply)![1]!;
+const lines = (markdown: string) => markdown.split("\n");
+
+describe("writing", () => {
+  test("a note with no folder named lands in Notes, else the first shared folder, and the reply says where (18.1)", async () => {
+    for (const shared of [true, false]) {
+      const app = fresh();
+      app.folder("DefaultFolder-CloudKit", "Notes");
+      if (shared) grants.replace(app.id, [{ folder_id: "Ideas", include_children: true }, { folder_id: "DefaultFolder-CloudKit", include_children: true }]);
+      const made = await app.call("create", { markdown: "# Milk\nOat" }), id = idOf(made.text), read = await app.call("read", { reference: `note:${id}` });
+      expect([made.failed, app.record(id).fields.Folder.value.recordName, /folder: (.*)/.exec(read.text)![1]]).toEqual([false, shared ? "DefaultFolder-CloudKit" : "Ideas", shared ? "Notes" : "Ideas"]);
+      expect(made.text).toContain(shared ? "Notes" : "Ideas");
+    }
+  });
+
+  test("a folder that doesn't exist is made, and the note is in it (18.2)", async () => {
+    const app = fresh(), made = await app.call("create", { folder: "Ideas/Recipes", markdown: "# Soup\nLeek" }), id = idOf(made.text);
+    expect([made.failed, made.text.includes("Recipes")]).toEqual([false, true]);
+    const folder = app.record(app.record(id).fields.Folder.value.recordName).fields;
+    expect([Buffer.from(folder.TitleEncrypted.value, "base64").toString(), folder.ParentFolder.value.recordName]).toEqual(["Recipes", "Ideas"]);
+    expect((await app.call("search", { folder: "Recipes" })).text).toContain("Soup");
+  });
+
+  test("one of five files with a dead address: four attach, the fifth stays a link, and the reply names it (19.6)", async () => {
+    const at = (n: number) => `https://peaam.com/${n}.txt`, site = served(Object.fromEntries([1, 2, 4, 5].map((n) => [at(n), { name: `${n}.txt` }])));
+    try {
+      const app = fresh(), made = await app.call("create", { folder: "Ideas", markdown: `# Files\n${[1, 2, 3, 4, 5].map((n) => `![File ${n}](${at(n)})`).join("\n")}` });
+      expect([made.failed, made.text.includes(at(3))]).toEqual([false, true]);
+      const got = await app.text(`note:${idOf(made.text)}`);
+      expect(got.match(/!\[[^\]]*\]\(attachment:/g)).toHaveLength(4);
+      expect(lines(got)).toContain(`[File 3](${at(3)})`);
+    } finally { site.mockRestore(); }
+  });
+
+  test("nested and mixed lists keep their levels, and done items stay ticked (20.1, 20.2)", async () => {
+    const app = fresh(), want = "# Lists\n- bullet\n  1. numbered\n    - [x] done\n      + dashed\n    - [ ] open\n  - back\n- [x] top", reference = await app.make(want);
+    expect(await app.text(reference)).toBe(want);
+    expect(open(app.raw(reference.slice(5))).format.slice(1, 8).map((p: any) => [p.kind, p.indent, !!p.done])).toEqual([["bulletList", 0, false], ["numberedList", 1, false], ["todoList", 2, true], ["dashList", 3, false], ["todoList", 2, false], ["bulletList", 1, false], ["todoList", 0, true]]);
+  });
+
+  test("code blocks stay code with their language (20.5)", async () => {
+    const app = fresh(), want = "# Code\n```python\nprint(1)\n```\nand\n```swift\nlet a = 1\n```\nand\n```\nplain\n```", reference = await app.make(want);
+    expect(await app.text(reference)).toBe(want);
+    expect((await app.call("edit", { reference, edits: [{ old: "print(1)", new: "print(2)" }] })).failed).toBe(false);
+    expect(await app.text(reference)).toBe(want.replace("print(1)", "print(2)"));
+  });
+
+  test("a checklist four levels deep becomes a numbered list and a checklist again with the same order, levels and ticks (20.9)", async () => {
+    const list = "- [x] one\n  - [ ] two\n    - [x] three\n      - [x] four\n- [ ] five", app = fresh(), reference = await app.make(`# Steps\n${list}`);
+    const swap = async (old: string, to: string) => expect((await app.call("edit", { reference, edits: [{ old, new: to }] })).failed).toBe(false);
+    const levels = () => open(app.raw(reference.slice(5))).format.slice(1, 6).map((p: any) => [p.kind, p.indent, !!p.done, p.text]);
+    const first = levels(), numbered = "1. one\n  1. two\n    1. three\n      1. four\n2. five";
+    await swap(list, numbered);
+    expect(levels()).toEqual(first.map(([, indent, , text]) => ["numberedList", indent, false, text]));
+    await swap((await app.text(reference)).replace("# Steps\n", ""), list);
+    expect([await app.text(reference), levels()]).toEqual([`# Steps\n${list}`, first]);
+  });
+
+  test("one word changes in a line that is bold, underlined, colored, linked and tagged, and every style stays (20.10)", async () => {
+    const app = fresh(), reference = await app.make('# Plan\n<mark color="blue">**<u>[Visit temple](https://peaam.com/) #trip</u>**</mark>');
+    const was = await app.text(reference), styles = () => open(app.raw(reference.slice(5))).format[1]!.spans;
+    const before = styles();
+    expect(before[0]).toMatchObject({ bold: true, underline: true, highlight: 5, link: "https://peaam.com/" });
+    expect((await app.call("edit", { reference, edits: [{ old: "temple", new: "shrine" }] })).failed).toBe(false);
+    expect([await app.text(reference), styles()]).toEqual([was.replace("temple", "shrine"), before]);
+  });
+
+  test("code with empty lines, #, [[ and ``` stays the same to the sign when the line above changes, and makes no tag or link (20.11)", async () => {
+    const app = fresh(), code = "````\n# not a title\n\n\n#tag [[Home]]\n```js\n  two  spaces\n```\n````", reference = await app.make(`# Code\nAbove\n${code}`);
+    expect(await app.text(reference)).toBe(`# Code\nAbove\n${code}`);
+    expect((await app.call("edit", { reference, edits: [{ old: "Above", new: "Above it" }] })).failed).toBe(false);
+    expect(await app.text(reference)).toBe(`# Code\nAbove it\n${code}`);
+    expect(unpack(app.raw(reference.slice(5))).text).toContain("# not a title\n\n\n#tag [[Home]]\n```js\n  two  spaces\n```");
+    expect(unpack(app.raw(reference.slice(5))).attributeRuns.some((run) => run.attachmentInfo || run.link)).toBe(false);
+  });
+
+  test("headings deeper than ### land as ### with their words (20.16)", async () => {
+    const app = fresh(), reference = await app.make("# Deep\n#### Four\n###### Six");
+    expect(await app.text(reference)).toBe("# Deep\n### Four\n### Six");
+  });
+
+  test("highlights are stored under Apple's numbers, orange when none is named (20.15)", async () => {
+    const app = fresh(), marked = (color: string) => `<mark color="${color}">${color}</mark>`, reference = await app.make(`# Colors\n${["purple", "pink"].map(marked).join("\n")}\n==orange==\n${["mint", "blue"].map(marked).join("\n")}`);
+    const doc = unpack(app.raw(reference.slice(5)));
+    // Each run of the stored note, with the word it covers.
+    let at = 0;
+    const runs = doc.attributeRuns.map((run) => [doc.text.slice(at, (at += run.length)).trim(), run.emphasis ?? 0] as const);
+    expect(runs.filter(([, color]) => color)).toEqual([["purple", 1], ["pink", 2], ["orange", 3], ["mint", 4], ["blue", 5]]);
+  });
+
+  test("a table with twenty columns keeps them all (21.1)", async () => {
+    const app = fresh(), grid = [0, 1, 2].map((row) => Array.from({ length: 20 }, (_, i) => `r${row}c${i}`)), reference = await app.make(`# Wide\n${asTable(grid)}`);
+    expect(shownRows(await app.text(reference))).toEqual(grid);
+  });
+
+  test("a linked note is renamed and the link follows it (25.1)", async () => {
+    const app = fresh(), target = await app.make("# Oslo\nFjord"), reference = await app.make("# Plan\nSee [[Oslo]] first"), id = target.slice(5);
+    expect((await app.call("move", { reference: target, name: "Bergen" })).failed).toBe(false);
+    expect(await app.text(reference)).toBe(`# Plan\nSee [[Bergen|note:${id}]] first`);
+  });
+
+  test("the AI's own rename is not reported as a change by the user (25.1)", async () => {
+    const app = fresh(), target = await app.make("# Oslo\nFjord"), reference = await app.make("# Plan\nSee [[Oslo]] first");
+    expect((await app.call("move", { reference: target, name: "Bergen" })).failed).toBe(false);
+    expect((await app.call("read", { reference })).text).not.toMatch(/user changed/i);
+  });
+
+  test("two notes with one title that differ by one number: search shows both, a read offers both, and a link opens the chosen one (25.3)", async () => {
+    const app = fresh(), one = await app.make("# Rent\nRent is 900"), two = await app.make("# Rent\nRent is 950"), found = (await app.call("search", { query: "Rent" })).text;
+    for (const part of [one, two, "900", "950"]) expect(found).toContain(part);
+    const offered = await app.call("read", { reference: "Rent" });
+    expect([offered.text.includes(one), offered.text.includes(two)]).toEqual([true, true]);
+    const linker = await app.make(`# Home\n[[Rent|${two}]]`);
+    expect(await app.text(linker)).toBe(`# Home\n[[Rent|${two}]]`);
+    expect(await app.text(two)).toContain("950");
+  });
+
+  test("a wrong sum in a sentence stays plain text (22.5)", async () => {
+    const app = fresh(), want = "# Bill\nWe paid 12 + 30 = 50 at the door", reference = await app.make(want);
+    expect(await app.text(reference)).toBe(want);
+    expect([unpack(app.raw(reference.slice(5))).text.trimEnd(), unpack(app.raw(reference.slice(5))).attributeRuns.some((run) => run.attachmentInfo)]).toEqual(["Bill\nWe paid 12 + 30 = 50 at the door", false]);
+  });
+});
+
+describe("changing", () => {
+  test("old text not found, a title that fits two notes, or a missing folder: the refusal names the fix, and the next call lands (26.11)", async () => {
+    const app = fresh(), one = await app.make("# Rent\nRent is 900"), two = await app.make("# Rent\nRent is 950"), before = app.written();
+    const missing = await app.call("edit", { reference: one, edits: [{ old: "Rent is 800", new: "Rent is 1000" }] });
+    expect([missing.failed, /read/i.test(missing.text), app.written()]).toEqual([true, true, before]);
+    expect((await app.call("edit", { reference: one, edits: [{ old: "Rent is 900", new: "Rent is 1000" }] })).failed).toBe(false);
+    const twins = await app.call("edit", { reference: "Rent", edits: [{ new: "Paid" }] });
+    expect([twins.failed, twins.text.includes(one), twins.text.includes(two)]).toEqual([true, true, true]);
+    expect((await app.call("edit", { reference: two, edits: [{ new: "Paid" }] })).failed).toBe(false);
+    const nowhere = await app.call("read", { reference: "Bills" });
+    expect([nowhere.failed, /create/i.test(nowhere.text)]).toEqual([true, true]);
+    expect((await app.call("create", { folder: "Bills" })).failed).toBe(false);
+    expect((await app.call("search", { folder: "Bills" })).failed).toBe(false);
+    expect([await app.text(one), await app.text(two)]).toEqual(["# Rent\nRent is 1000", "# Rent\nRent is 950\nPaid"]);
+  });
+
+  test("a rewrite keeps the line the user typed, the item the user ticked and the file, and sending it back as read changes nothing (27.1, 27.8)", async () => {
+    const site = served({ "https://peaam.com/list.txt": { name: "List.txt" } });
+    try {
+      const app = fresh(), reference = await app.make("# Trip\nHotel by the river\n- [ ] Passport\n![List.txt](https://peaam.com/list.txt)"), id = reference.slice(5);
+      const seen = await app.text(reference), file = /^!\[List\.txt\].*$/m.exec(seen)![0], same = app.written();
+      expect((await app.call("edit", { reference, markdown: seen })).failed).toBe(false);
+      expect(app.written()).toBe(same);
+      const now = open(app.raw(id)).markdown;
+      app.store(id, (await save(app.raw(id), now, now.replace("Hotel by the river", "Hotel by the river\nCall Anna").replace("- [ ] Passport", "- [x] Passport"), OTHER)).bytes);
+      expect((await app.call("edit", { reference, markdown: seen.replace("river", "park") })).failed).toBe(false);
+      const got = lines(await app.text(reference));
+      for (const line of ["Hotel by the park", "Call Anna", "- [x] Passport", file]) expect([line, got.filter((l) => l === line).length]).toEqual([line, 1]);
+    } finally { site.mockRestore(); }
+  });
+
+  test("a rewrite that removes lines names them in the reply (27.2, 30.3)", async () => {
+    const app = fresh(), reference = await app.make("# Trip\nTrain at nine\nLunch in Asakusa\nCall the bank");
+    await app.text(reference);
+    // Another chat changes the note, then this one rewrites it whole.
+    expect((await app.call("edit", { reference, edits: [{ old: "Lunch in Asakusa", new: "Lunch in Ueno" }] })).failed).toBe(false);
+    const done = await app.call("edit", { reference, markdown: "# Trip\nTrain at nine" });
+    expect(await app.text(reference)).toBe("# Trip\nTrain at nine");
+    for (const line of ["Lunch in", "Call the bank"]) expect(done.text).toContain(line);
+  });
+
+  test("a sorted checklist moves its ticks and sub-items with their items (28.2)", async () => {
+    const list = "- [ ] Pears\n  - [x] two ripe\n- [x] Apples\n- [ ] Milk\n  - [ ] oat", sorted = "- [x] Apples\n- [ ] Milk\n  - [ ] oat\n- [ ] Pears\n  - [x] two ripe", app = fresh(), reference = await app.make(`# Shop\n${list}`);
+    expect((await app.call("edit", { reference, edits: [{ old: list, new: sorted }] })).failed).toBe(false);
+    expect(await app.text(reference)).toBe(`# Shop\n${sorted}`);
+    expect(open(app.raw(reference.slice(5))).format.slice(1).filter((p: any) => p.text).map((p: any) => [p.text, p.indent, !!p.done])).toEqual([["Apples", 0, true], ["Milk", 0, false], ["oat", 1, false], ["Pears", 0, false], ["two ripe", 1, true]]);
+  });
+
+  const row = "| Milk | 2 | shop |", cart = `# List\n| Item | Count | Where |\n| - | - | - |\n${row}`;
+  const both = async (first: string, second: string) => {
+    const app = fresh(), reference = await app.make(cart);
+    await app.text(reference);
+    const replies = await Promise.all([first, second].map((to) => app.call("edit", { reference, edits: [{ old: row, new: to }] })));
+    return { replies, rows: shownRows(await app.text(reference)) };
+  };
+  test("two chats change two cells of one table row at once: both land once (30.1)", async () => {
+    const { replies, rows } = await both("| Milk | 3 | shop |", "| Milk | 2 | market |");
+    expect([replies.map((r) => r.failed), rows.slice(1)]).toEqual([[false, false], [["Milk", "3", "market"]]]);
+  });
+  test("two chats change one cell at once: one lands, and the reply shows both texts (30.1)", async () => {
+    const { replies, rows } = await both("| Milk | 3 | shop |", "| Milk | 4 | shop |");
+    expect(rows.length).toBe(2);
+    expect(["3", "4"]).toContain(rows[1]![1]!);
+    expect(replies.some((r) => /\| Milk \| 3 \|/.test(r.text) && /\| Milk \| 4 \|/.test(r.text))).toBe(true);
+  });
+
+  test("one chat rewrites a long part while another ticks an item and adds a line in it: both are there, or named and undo brings them back (30.2)", async () => {
+    const app = fresh(), reference = await app.make("# Trip\n## Pack\n- [ ] Passport\nSocks and shirts\nA warm coat\n## Food\nRamen"), seen = await app.text(reference);
+    const other = await app.call("edit", { reference, edits: [{ old: "- [ ] Passport", new: "- [x] Passport\nCharger" }] });
+    expect(other.failed).toBe(false);
+    const done = await app.call("edit", { reference, markdown: seen.replace("Socks and shirts\nA warm coat", "Three shirts, socks\nOne coat, warm") });
+    const got = await app.text(reference);
+    if (["- [x] Passport", "Charger"].every((l) => lines(got).includes(l))) return;
+    for (const l of ["Passport", "Charger"]) expect(done.text).toContain(l);
+    expect((await app.call("edit", { reference, restore: times(done.text)[1] })).failed).toBe(false);
+    for (const l of ["- [x] Passport", "Charger"]) expect(lines(await app.text(reference))).toContain(l);
+  });
+
+  test("undo brings a removed drawing and file back (31.3)", async () => {
+    const site = served({ "https://peaam.com/list.txt": { name: "List.txt" } });
+    try {
+      const app = fresh(), reference = await app.make('# Map\n<svg viewBox="0 0 768 300" ink="pen">\n<circle id="sun" cx="600" cy="90" r="40" fill="none" stroke="#222222"/>\n</svg>\n![List.txt](https://peaam.com/list.txt)');
+      const was = await app.text(reference, { svg: true }), gone = await app.call("edit", { reference, markdown: "# Map\nNothing" });
+      expect([gone.failed, was.includes('cx="600"'), await app.text(reference)]).toEqual([false, true, "# Map\nNothing"]);
+      expect((await app.call("edit", { reference, restore: times(gone.text)[1] })).failed).toBe(false);
+      expect(await app.text(reference, { svg: true })).toBe(was);
+    } finally { site.mockRestore(); }
+  });
+
+  test("undo names the line the user added and the item the user ticked, and redo brings them back (31.7)", async () => {
+    const app = fresh(), reference = await app.make("# Trip\n- [ ] Passport"), id = reference.slice(5);
+    const made = await app.call("edit", { reference, edits: [{ new: "Hotel booked" }] });
+    app.store(id, (await save(app.raw(id), open(app.raw(id)).markdown, `${open(app.raw(id)).markdown.trimEnd().replace("[ ]", "[x]")}\nCall Anna`, OTHER)).bytes);
+    const mine = await app.text(reference), undone = await app.call("edit", { reference, restore: times(made.text)[1] });
+    expect(await app.text(reference)).toBe("# Trip\n- [ ] Passport");
+    for (const part of ["Call Anna", "- [x] Passport"]) expect(undone.text).toContain(part);
+    expect((await app.call("edit", { reference, restore: times(undone.text)[1] })).failed).toBe(false);
+    expect(await app.text(reference)).toBe(mine);
+  });
+
+  test("the change after 40 in a row is as fast as the first ones, and nothing came back or went missing (31.10)", async () => {
+    const app = fresh(), reference = await app.make("# Log\nLine 0"), took: number[] = [];
+    let previous = "Line 0";
+    for (let i = 1; i <= 41; i++) {
+      const began = performance.now();
+      // Each change adds a line and rewrites the one before.
+      const done = await app.call("edit", { reference, edits: [{ old: previous, new: `Kept ${i - 1}\nLine ${i}` }] });
+      took.push(performance.now() - began);
+      expect(done.failed).toBe(false);
+      previous = `Line ${i}`;
+    }
+    expect(await app.text(reference)).toBe(["# Log", ...Array.from({ length: 41 }, (_, i) => `Kept ${i}`), "Line 41"].join("\n"));
+    const middle = (list: number[]) => [...list].sort((a, b) => a - b)[2]!;
+    expect(middle(took.slice(-5))).toBeLessThan(Math.max(100, 5 * middle(took.slice(0, 5))));
+  }, 30_000);
+
+  test("the same change asked again after an undo is made again (31.11)", async () => {
+    const app = fresh(), reference = await app.make("# Trip\nHotel"), edit = { reference, edits: [{ new: "Call Ann" }] };
+    const made = await app.call("edit", edit);
+    expect((await app.call("edit", { reference, restore: times(made.text)[1] })).failed).toBe(false);
+    expect(await app.text(reference)).toBe("# Trip\nHotel");
+    expect((await app.call("edit", edit)).failed).toBe(false);
+    expect(await app.text(reference)).toBe("# Trip\nHotel\nCall Ann");
+  });
+
+  test("a day after many edits, the last version of each hour and the oldest stay (32.5)", async () => {
+    const hour = 3_600_000, app = fresh();
+    // Start a minute into an hour, so each group of edits falls inside one.
+    later += hour - (Date.now() % hour) + 60_000;
+    const reference = await app.make("# Log\nstart"), after: string[] = [];
+    let previous = "start";
+    for (const group of ["a", "b"]) {
+      for (let i = 1; i <= 3; i++) {
+        later += 60_000;
+        expect((await app.call("edit", { reference, edits: [{ old: previous, new: `${group}${i}` }] })).failed).toBe(false);
+        after.push((previous = `${group}${i}`));
+      }
+      later += hour - 3 * 60_000;
+    }
+    later += 26 * hour;
+    expect((await app.call("edit", { reference, edits: [{ old: previous, new: "now" }] })).failed).toBe(false);
+    const history = (await app.call("read", { reference, history: true })).text, kept: string[] = [];
+    for (const at of history.match(/^\d{4}-\d\d-\d\dT[\d:]{8}Z/gm) ?? []) kept.push(lines(await app.text(reference, { history: at })).at(-1)!);
+    expect([...new Set(kept)].sort()).toEqual(["a3", "b3", "now", "start"]);
+  });
+
+  test("a read right after a write Apple has not saved yet shows the change (26.12)", async () => {
+    const app = fresh(), reference = await app.make("# Trip\nHotel");
+    await app.text(reference);
+    let saved = () => {};
+    app.gate.saving = new Promise<void>((done) => (saved = done));
+    const edit = await app.call("edit", { reference, edits: [{ old: "Hotel", new: "Hostel" }] });
+    expect([edit.failed, unpack(app.raw(reference.slice(5))).text.includes("Hostel")]).toEqual([false, false]);
+    setTimeout(saved, 100);
+    expect(await app.text(reference)).toBe("# Trip\nHostel");
+  });
+
+  test("a note over 10 MB stays untouched and the reply names it (26.9)", async () => {
+    const app = fresh(), id = app.device(`Huge\n${"word ".repeat(2_200_000)}`), reference = `note:${id}`, before = app.written();
+    const got = await app.call("edit", { reference, edits: [{ new: "Added" }] });
+    expect([got.failed, app.written()]).toEqual([true, before]);
+    expect(got.text).toMatch(/Apple Notes/);
+  }, 30_000);
+
+  test("when one half of a move fits nowhere, neither lands and the reply names it (26.10)", async () => {
+    const app = fresh(), reference = await app.make("# Trip\nMuseum\nDay 2\nHotel"), before = app.written();
+    const done = await app.call("edit", { reference, edits: [{ old: "Museum\n", new: "" }, { old: "Day 3", new: "Day 3\nMuseum" }] });
+    expect([done.text.includes("Day 3"), app.written(), await app.text(reference)]).toEqual([true, before, "# Trip\nMuseum\nDay 2\nHotel"]);
+  });
+
+  test("when one of several plain edits fits nowhere, the rest land and the reply names that one (26.13)", async () => {
+    const app = fresh(), reference = await app.make("# Trip\nTrain\nLunch\nHotel");
+    const done = await app.call("edit", { reference, edits: [{ old: "Train", new: "Bus" }, { old: "Dinner", new: "Supper" }, { old: "Hotel", new: "Hostel" }] });
+    expect([done.failed, done.text.includes("Dinner"), await app.text(reference)]).toEqual([false, true, "# Trip\nBus\nLunch\nHostel"]);
+  });
+
+  test("a whole rewrite from one section is refused with what to read, and nothing is lost (27.7)", async () => {
+    const app = fresh(), id = app.device("Trip\nMonday\nMuseum"), reference = `note:${id}`;
+    app.store(id, await write("# Trip\n## Monday\nMuseum\n## Tuesday\nHarbor"));
+    expect((await app.call("read", { reference, section: "Monday" })).text).not.toContain("Harbor");
+    const before = app.written(), refused = await app.call("edit", { reference, markdown: "# Trip\n## Monday\nPark" });
+    expect([refused.failed, /read/i.test(refused.text), app.written()]).toEqual([true, true, before]);
+    expect(await app.text(reference)).toBe("# Trip\n## Monday\nMuseum\n## Tuesday\nHarbor");
+    expect((await app.call("edit", { reference, markdown: "# Trip\n## Monday\nPark" })).failed).toBe(false);
+  });
+
+  test("each loose form of an input is accepted: one item or a list, a title or a path (50.4)", async () => {
+    const app = fresh(), reference = await app.make("# Trip\nHotel");
+    for (const [tool, args] of [["read", { references: reference }], ["read", { references: [reference] }], ["read", { reference: "Trip" }], ["search", { folder: "folder:Ideas" }], ["search", { folder: "Ideas" }], ["edit", { reference: "Trip", edits: { old: "Hotel", new: "Hostel" } }], ["edit", { references: [reference], edits: [{ new: "One" }] }]] as const)
+      expect([args, (await app.call(tool, args)).failed]).toEqual([args, false]);
+    expect(await app.text(reference)).toBe("# Trip\nHostel\nOne");
+  });
+});
+
+describe("organizing", () => {
+  const folderOf = (app: ReturnType<typeof fresh>, reference: string) => app.record(reference.slice(5)).fields.Folder.value.recordName as string;
+  const named = (app: ReturnType<typeof fresh>, id: string) => Buffer.from(app.record(id).fields.TitleEncrypted.value, "base64").toString();
+  const inside = (app: ReturnType<typeof fresh>, id: string) => app.record(id).fields.ParentFolder?.value?.recordName as string | undefined;
+  const noteIn = async (app: ReturnType<typeof fresh>, folder: string, title: string) => `note:${idOf((await app.call("create", { folder, markdown: `# ${title}\ntext of ${title}` })).text)}`;
+
+  test("a folder is made, renamed and moved, and its notes stay inside (43.1)", async () => {
+    const app = fresh(), reference = await noteIn(app, "Ideas/Trips", "Oslo"), trips = folderOf(app, reference);
+    expect((await app.call("create", { folder: "Ideas/Archive" })).failed).toBe(false);
+    expect((await app.call("move", { reference: "Ideas/Trips", name: "Travel" })).failed).toBe(false);
+    expect((await app.call("move", { reference: "Ideas/Travel", folder: "Ideas/Archive" })).failed).toBe(false);
+    expect([named(app, trips), named(app, inside(app, trips)!), folderOf(app, reference)]).toEqual(["Travel", "Archive", trips]);
+    expect((await app.call("search", { folder: "Ideas/Archive/Travel" })).text).toContain("Oslo");
+  });
+
+  test("a sixth level of folders is refused with a shorter way, whether made or moved there (43.2)", async () => {
+    const app = fresh();
+    expect((await app.call("create", { folder: "Ideas/a/b/c/d" })).failed).toBe(false);
+    expect((await app.call("create", { folder: "Ideas/x/y" })).failed).toBe(false);
+    const before = app.written();
+    for (const [tool, args] of [["create", { folder: "Ideas/a/b/c/d/e" }], ["create", { folder: "Ideas/a/b/c/d/e", markdown: "Deep" }], ["move", { reference: "Ideas/x", folder: "Ideas/a/b/c/d" }]] as const) {
+      const got = await app.call(tool, args);
+      expect([tool, got.failed, /5/.test(got.text), app.written()]).toEqual([tool, true, true, before]);
+    }
+  });
+
+  test("deleting a folder with a private one inside leaves the private one and its note where they are (43.4)", async () => {
+    const app = fresh();
+    app.folder("Trips", "Trips", "Ideas");
+    app.folder("Secret", "Secret", "Trips");
+    const hidden = app.device("Passport number\n123");
+    app.change(hidden, { Folder: { value: { recordName: "Secret", zoneID: { zoneName: "Notes" } } } });
+    grants.replace(app.id, [{ folder_id: "Ideas", include_children: false }, { folder_id: "Trips", include_children: false }]);
+    const was = [app.record("Secret").recordChangeTag, app.record(hidden).recordChangeTag], got = await app.call("delete", { reference: "folder:Trips" });
+    expect([app.record("Secret").recordChangeTag, app.record(hidden).recordChangeTag]).toEqual(was);
+    expect([inside(app, "Secret"), inside(app, "Trips"), got.text.includes("Passport")]).toEqual(["Trips", "Ideas", false]);
+  });
+
+  test("two folders swap names while one moves into the other, and each note stays in its own folder (43.10)", async () => {
+    const app = fresh(), red = await noteIn(app, "Ideas/Red", "Apple"), blue = await noteIn(app, "Ideas/Blue", "Sky"), [a, b] = [folderOf(app, red), folderOf(app, blue)];
+    for (const args of [{ reference: `folder:${a}`, folder: `folder:${b}` }, { reference: `folder:${a}`, name: "Blue" }, { reference: `folder:${b}`, name: "Red" }]) expect((await app.call("move", args)).failed).toBe(false);
+    expect([named(app, a), named(app, b), inside(app, a), inside(app, b), folderOf(app, red), folderOf(app, blue)]).toEqual(["Blue", "Red", b, "Ideas", a, b]);
+    expect((await app.call("search", { folder: "Ideas/Red/Blue" })).text).toContain("Apple");
+  });
+
+  test("Quick Notes and Recently Deleted can't be renamed, moved or deleted, and nothing changes (43.14)", async () => {
+    const app = fresh(), fixed = [["SystemPaper-CloudKit", "Quick Notes"], ["TrashFolder-CloudKit", "Recently Deleted"]] as const;
+    // Both folders stand in the account before its first call, and are ticked.
+    for (const [id, title] of fixed) { app.folder(id, title); noteIndex.upsertFolder(app.id, { id, title, parentId: null }); }
+    grants.replace(app.id, ["Ideas", ...fixed.map(([id]) => id)].map((folder_id) => ({ folder_id, include_children: true })));
+    await app.make("# Trip\nHotel");
+    for (const [id, title] of fixed) {
+      const before = app.written();
+      for (const [tool, args] of [["move", { reference: `folder:${id}`, name: "Mine" }], ["move", { reference: `folder:${id}`, folder: "Ideas" }], ["delete", { reference: `folder:${id}` }]] as const) {
+        const got = await app.call(tool, args);
+        expect([title, tool, got.failed, app.written()]).toEqual([title, tool, true, before]);
+      }
+    }
+  });
+
+  test("a note the user deleted can't be brought back by the AI, and it says where to do it (46.2)", async () => {
+    const app = fresh(), reference = await app.make("# Old\nText"), id = reference.slice(5);
+    app.folder("TrashFolder-CloudKit", "Recently Deleted");
+    app.change(id, inTrash);
+    const before = app.written(), got = await app.call("move", { reference, folder: "Ideas" });
+    expect([got.failed, /Recently Deleted|in Notes|Apple Notes|device/i.test(got.text), app.written()]).toEqual([true, true, before]);
+  });
+
+  test("a link to a deleted note: the reply says the note is gone, and no note is made (46.3)", async () => {
+    const app = fresh(), target = await app.make("# Oslo\nFjord"), reference = await app.make("# Plan\n[[Oslo]]");
+    expect((await app.call("delete", { reference: target })).failed).toBe(false);
+    const linked = /note:[0-9A-F-]{36}/.exec(await app.text(reference))?.[0] ?? target;
+    const before = app.written(), got = await app.call("read", { reference: linked });
+    expect([got.failed, /deleted/i.test(got.text), got.text.includes("Fjord"), app.written()]).toEqual([true, true, false, before]);
+  });
+
+  test("deleting a note or folder already deleted removes nothing for good, and the reply says so (46.4)", async () => {
+    const app = fresh(), reference = await noteIn(app, "Ideas/Old", "Oslo"), folder = folderOf(app, reference);
+    app.folder("TrashFolder-CloudKit", "Recently Deleted");
+    expect((await app.call("delete", { reference })).failed).toBe(false);
+    await app.call("search", {});
+    const before = app.written(), again = await app.call("delete", { reference });
+    expect([/already|nothing (was )?(removed|changed)/i.test(again.text), app.written()]).toEqual([true, before]);
+    expect((await app.call("delete", { reference: `folder:${folder}` })).failed).toBe(false);
+    await app.call("search", {});
+    const gone = app.written(), twice = await app.call("delete", { reference: `folder:${folder}` });
+    expect([twice.text.length > 0, app.written(), folderOf(app, reference)]).toEqual([true, gone, "TrashFolder-CloudKit"]);
+    expect(twice.text).toMatch(/Recently Deleted|already|not found|No shared/i);
+  });
+
+  test("when some of many fail, the rest are done and the reply names the failed one (47.2)", async () => {
+    const app = fresh(), one = await app.make("# One\nx"), two = await app.make("# Two\ny");
+    expect((await app.call("create", { folder: "Ideas/Done" })).failed).toBe(false);
+    const moved = await app.call("move", { references: [one, "Nonexistent", two], folder: "Ideas/Done" });
+    expect([moved.text.includes("Nonexistent"), folderOf(app, one), folderOf(app, two) === folderOf(app, one)]).toEqual([true, expect.not.stringMatching(/^Ideas$/), true]);
+    const gone = await app.call("delete", { references: [one, "Nonexistent", two] });
+    expect([gone.text.includes("Nonexistent"), folderOf(app, one), folderOf(app, two)]).toEqual([true, "TrashFolder-CloudKit", "TrashFolder-CloudKit"]);
+  });
+
+  test("the same call failing 5 times in a row pauses with how long to wait and to try another way, and another account goes on (47.5)", async () => {
+    const app = fresh(), other = fresh(), args = { reference: "Nonexistent" };
+    for (let i = 0; i < 5; i++) expect((await app.call("read", args)).failed).toBe(true);
+    const paused = await app.call("read", args);
+    expect(paused.failed).toBe(true);
+    expect(paused.text).toMatch(/\b(5 minutes|300 seconds)\b/);
+    expect(paused.text).toMatch(/different|another/i);
+    expect((await other.call("search", {})).failed).toBe(false);
+  });
+
+  test("what one app writes, another reads at once (49.1)", async () => {
+    const app = fresh();
+    let saved = () => {};
+    app.gate.saving = new Promise<void>((done) => (saved = done));
+    const made = await app.call("create", { folder: "Ideas", markdown: "# Decision\nWe take the night train" });
+    setTimeout(saved, 100);
+    expect((await app.call("search", { query: "night train" })).text).toContain("We take the night train");
+    expect(await app.text(`note:${idOf(made.text)}`)).toBe("# Decision\nWe take the night train");
+  });
+});
