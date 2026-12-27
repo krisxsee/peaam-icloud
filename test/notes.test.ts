@@ -13,7 +13,7 @@ import { applyTableEdit } from "../src/apple/codec/tableEdit";
 import { buildTableDocument } from "../src/apple/codec/tableSeed";
 import { draft, standing, type DraftContext } from "../src/core/draft";
 import { drawingSvg, newDrawing, redraw } from "../src/core/drawing";
-import { applyEdits, fromMarkdown, normalize } from "../src/core/edit";
+import { filesAgain, applyEdits, fromMarkdown, normalize } from "../src/core/edit";
 import { loadIndex } from "../src/core/index";
 import { layoutNote, merge, readLayout, type Line } from "../src/core/layout";
 import { cellWithEmbeds, storedCells } from "../src/core/note";
@@ -21,7 +21,7 @@ import { changedLines, differing } from "../src/core/notes";
 import { cardPicture } from "../src/core/preview";
 import { cardFields, resultShown } from "../src/core/records";
 import type { FormatParagraph } from "../src/apple/codec/noteFormat";
-import { rank, relatedNotes } from "../src/core/search";
+import { namedBy, rank, relatedNotes } from "../src/core/search";
 import { packText } from "../src/core/text";
 import { accounts, noteIndex } from "../src/store";
 import { rule, type Random } from "./random";
@@ -249,6 +249,20 @@ test("an edit finds a file that stayed a link after its download failed, by the 
   expect(() => replaced(note, [{ old: "![Metro map](https://ruter.no/other.pdf)", new: "" }])).toThrow("Not found");
 });
 
+test("a new address in place of a file that never downloaded is a file again, and other links stay links", () => {
+  const dead = "https://ruter.no/map_(1).pdf", live = "https://oslo.no/m.pdf", missed = new Set([dead, "https://a.no/b.jpg"]);
+  const note = `# Oslo\nSee [Metro map](${dead}) first\nhttps://a.no/b.jpg\n[Terms](https://a.no/t.pdf)`;
+  for (const [what, from, to, want] of [
+    ["its address alone", dead, live, `See ![Metro map](${live}) first`], ["the link", `[Metro map](${dead})`, `[Metro map](${live})`, `See ![Metro map](${live}) first`],
+    ["its name too", `[Metro map](${dead})`, `[Map](${live})`, `See ![Map](${live}) first`], ["a photo with no name", "https://a.no/b.jpg", "https://a.no/c.jpg", "![](https://a.no/c.jpg)"],
+    ["moved in a rewrite", `See [Metro map](${dead}) first`, `Hello\nThere\n- [Metro map](${live})`, `- ![Metro map](${live})`],
+    ["written as a file", `[Metro map](${dead})`, `![Metro map](${live} "large")`, `See ![Metro map](${live} "large") first`],
+    ["a link that was one", "https://a.no/t.pdf", live, `[Terms](${live})`], ["words in its place", `[Metro map](${dead})`, "the map", "See the map first"],
+    ["another link beside it", `[Metro map](${dead}) first`, `[Metro map](${dead}) or [Bus](${live})`, `See [Metro map](${dead}) or [Bus](${live})`],
+  ] as const) { const out = filesAgain(note, note.replace(from, to), missed); expect([what, out.split("\n").includes(want), out.split("![").length <= 2]).toEqual([what, true, true]); }
+  expect(filesAgain(note, note.replace(dead, live), new Set())).toBe(note.replace(dead, live));
+});
+
 test("a line opens around the words of a label it crosses, and what is drawn for the label stays whole", () => {
   const label = '<text id="cruise" x="300" y="200" font-size="20">fjord cruise</text>', gaps = (line: string) => {
     const { strokes } = readPaper(newDrawing(`<svg viewBox="0 0 768 400" ink="pen" sway="false">${line}${label}</svg>`, "D").paper.bytes)!.items.reduce((all, i) => ({ strokes: [...all.strokes, ...i.strokes] }), { strokes: [] as { points: number[][] }[] });
@@ -383,6 +397,13 @@ describe("search", () => {
       const i = r.n(words.length), word = words[i]!, at = 1 + r.n(8), wrong = word.slice(0, at) + r.pick([...letters].filter((l) => l !== word[at])) + word.slice(at + 1);
       expect([word, await find(word), await find(wrong)]).toEqual([word, `n${i}`, `n${i}`]);
     }
+  });
+  test("a query names a note by its whole title, and a one-word title only alone", () => {
+    for (const [title, query, want] of [
+      ["Monday team meeting", "monday team meeting", true], ["Monday team meeting", "monday team meeting понеділок нарада rules", true], ["Café list 🛒", "the cafe list", true],
+      ["Medikamente", "medikamente", true], ["旅行", "旅行", true], ["Plan", "plan for the wedding", false], ["Monday team meeting", "monday meeting", false],
+      ["Team meeting", "steam meeting", false], ["Team meeting", "team meetings", false], ["", "plan", false], ["🛒", "plan", false],
+    ] as const) expect([title, query, namedBy(title, query)]).toEqual([title, query, want]);
   });
   test("a related note shares telling words, and others stay out", async () => {
     const index = loadIndex(id);

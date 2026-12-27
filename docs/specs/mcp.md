@@ -35,6 +35,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - `query` takes up to 1,000 characters.
 - 25 notes per page, 100 when no words are given, best first, each with an excerpt and up to 3 files that match, by kind, name and the words found in them.
 - The first page brings the whole text of the best matches, about 10,000 characters and at most 12 notes together, as `read` with `attachments: false`. A best match whose title holds every word comes at any length, up to one part. One that can't be opened stays in the list with its excerpt.
+- When `query` holds the whole title of one of the 12 best matches, only the notes it names so come with their text. The others on that page show title, folder and time. A one-word title counts when it is the whole query.
 - `query` finds a note with any of its words, so one search covers several topics.
 - `type`: image, drawing, scan, pdf, audio, video, link, file.
 - `related` lists notes that share words and tags with one note.
@@ -46,7 +47,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - The note's files follow its text, each with its number, name and id: drawings, pictures, scanned pages and pages of few words as pictures, PDFs, Word, Excel, PowerPoint, EPUB and text files as text, a page that draws more shapes than it has words, as a map, as both. A part or section brings its own files.
 - One read brings every file. The more there are, the smaller the photos; drawings keep full quality. Text, pictures and documents share about 40,000 characters, a picture counting as 6,000. Documents take what is left, each at least its first page, and name the page to read on from.
 - A read waits up to 45 seconds for files. A file that comes later is named, and the note still arrives.
-- After the notes come the 3 other shared notes edited last, each with its time and first words.
+- After the notes come the 3 other shared notes edited last, each with its title, folder and time.
 - `attachments` with ids returns those files alone. With one id, `cursor` is the page to go on from. `false` leaves files out.
 - `svg` returns drawings as code.
 - `history: true` lists the note's versions, with time and change. `history` with a time reads that version as any note, with the files the note no longer has. Files still in the note are named, and load by id.
@@ -65,6 +66,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 `{reference | references, markdown? | edits? | restore?}`
 - `markdown` is the whole note. It is refused until every part of the note was shown.
 - `edits` are `{old, new}` pairs, applied in order to the note as it is now. `all` changes every match, `new` alone appends. A file whose download failed is found by the way the AI wrote it, too. One that fits nowhere is named in the reply, and the rest land. When the rest hold half of a move, none land.
+- For 7 days, a new address in place of one whose download failed attaches the file, also when the AI writes it as a link or rewrites the whole note.
 - Every reply gives the edit's time and the time that undoes it.
 - `restore` with a time returns the whole note to how it was then, files included. The reply lists the lines taken out and the lines back, up to 20 of each, cut to 100 characters.
 - Going back makes a version too, so the one left can come back.
@@ -78,6 +80,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 ### delete
 `{reference | references}`
 - To Recently Deleted for 30 days, a folder with its notes. A folder holding an unshared one stays.
+- The tool tells the AI: when the user described a note without naming it, read it first, and if it holds something their other notes lack, say what would be lost and ask.
 ### report_problem
 Only when the host files reports.
 - Sends Peaam's team a bug, feedback or idea in the user's words, with the support code, the time and the account's last 20 calls: tool, time, result kind and note ids. Titles, note text, paths and emails stay out.

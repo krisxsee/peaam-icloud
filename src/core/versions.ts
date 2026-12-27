@@ -123,6 +123,12 @@ export function bySource(accountId: string, noteId: string, note: string): (text
   const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return (text) => known.reduce((t, [url, id]) => !url.startsWith("http") ? (note.includes(url) ? t : t.replaceAll(url, id)) : t.replace(new RegExp(`(!\\[[^\\]\\n]*\\]\\()${escape(url)}(?=[\\s)])`, "g"), `$1attachment:${id}`), text);
 }
+// Web addresses whose download failed, so a new address in their place is known to be the file's.
+const missedKey = (noteId: string) => `missed:${noteId}`;
+export const missedFiles = (accountId: string, noteId: string): Set<string> => new Set(kept.get<string[]>(accountId, missedKey(noteId)));
+export function rememberMissed(accountId: string, noteId: string, urls: string[]) {
+  if (urls.length) kept.put(accountId, missedKey(noteId), [...missedFiles(accountId, noteId).union(new Set(urls))], VERSION_DAYS * DAY);
+}
 // The lines that differ from what was sent, so the AI needs no read to check.
 export const listed = (head: string, lines: string[], most = 8) => (lines.length ? `\n${head}\n${lines.slice(0, most).join("\n")}${lines.length > most ? `\n…and ${lines.length - most} more lines.` : ""}` : "");
 export const REWRITE = "whole:";

@@ -157,6 +157,22 @@ function normalized(s: string): { text: string; map: number[] } {
 const BY_ADDRESS = new RegExp(`!\\[([^\\]\\n]*)\\]\\((${WEB_ADDRESS})(?:\\s+"[^"\\n]*")?\\)`, "g");
 const asLinks = (s: string) => s.replace(BY_ADDRESS, (_, name: string, url: string) => (name.trim() ? `[${name.trim()}](${url})` : url));
 
+// Files and links by address in a line, and an address standing bare.
+const ADDRESSED = new RegExp(`(!?)\\[([^\\]\\n]*)\\]\\((${WEB_ADDRESS})[^)\\n]*\\)|${WEB_ADDRESS}`, "g");
+type Spot = { line: number; at: number; text: string; file: boolean; name?: string; url: string; rest: string };
+const spotsOf = (note: string): Spot[] => note.split("\n").flatMap((l, line) => [...l.matchAll(ADDRESSED)].map((m) => ({ line, at: m.index, text: m[0], file: m[1] === "!", name: m[2], url: m[3] ?? m[0], rest: l.slice(0, m.index) + l.slice(m.index + m[0].length) })));
+/** A new address in place of one that never downloaded is a file again, also when the AI wrote it as the link the note showed. */
+export function filesAgain(before: string, after: string, missed: ReadonlySet<string>): string {
+  const was = spotsOf(before), is = spotsOf(after), had = new Set(was.map((s) => s.url)), has = new Set(is.map((s) => s.url));
+  const gone = was.filter((s) => !s.file && missed.has(s.url) && !has.has(s.url)), lines = after.split("\n"), inPlace = before.split("\n").length === lines.length;
+  // From the last in each line, so earlier places keep their position.
+  if (gone.length) for (const s of is.toReversed()) {
+    if (s.file || had.has(s.url) || !gone.some((g) => (g.name && g.name === s.name) || (inPlace && g.line === s.line && g.rest === s.rest))) continue;
+    lines[s.line] = `${lines[s.line]!.slice(0, s.at)}![${s.name ?? ""}](${s.url})${lines[s.line]!.slice(s.at + s.text.length)}`;
+  }
+  return lines.join("\n");
+}
+
 type Range = { start: number; end: number };
 // Empty lines closing the old text also match past the note's last line, so an end may lie beyond the note.
 function ranges(note: string, needle: string): Range[] {

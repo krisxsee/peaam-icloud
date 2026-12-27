@@ -14,7 +14,7 @@ import { userSpecificRecordName, type ViewSize } from "../apple/codec/attachment
 import { kindOf } from "../apple/codec/uti";
 import { RETRY_MS } from "../config";
 import { calls, kept, replicaId } from "../store";
-import { applyEdits, CARD_LINES, EditRefused, Fault, fromMarkdown, normalize, toMarkdown, withDrawings, withSvgs, type Edit, type Unfit } from "./edit";
+import { filesAgain, applyEdits, CARD_LINES, EditRefused, Fault, fromMarkdown, normalize, toMarkdown, withDrawings, withSvgs, type Edit, type Unfit } from "./edit";
 import { draft } from "./draft";
 import { merge, readBy, tableRuns, unnumbered, type Kept } from "./layout";
 import { titleKey, titleOf, stamp, folderPath, noteById, sharedTitle, rememberNote, rememberTag, replicaMaps, type AccountIndex, type Seen } from "./index";
@@ -22,7 +22,7 @@ import { away, type Block, downloads, FAULT, type FileJob, FILES_URL, notLoaded,
 import { alert } from "../alert";
 import { newId } from "./records";
 import { Conflict, type CreateInput, type Decoded, type EditInput, Gone, type Peer, type ReadNote, type Tell, type WriteResult, accountOwner, decode, decodeField, fill, isDeleted, lookupMap, parseViewSizeRecords, refName, remember, slotKey, slotsEqual, tableBytes, tableFields, updatedTable, visibleNote, withLock } from "./note";
-import { OUTSIDE, REWRITE, type Stored, askKey, bySource, changedSince, handOut, handedOut, isoTime, keepVersion, keepWhole, linesLost, listed, nextVersion, plain, plainLinks, rememberSources, seenWhole, solid, takenOut, versionBy, wholeKey } from "./versions";
+import { OUTSIDE, REWRITE, type Stored, askKey, bySource, changedSince, handOut, handedOut, isoTime, keepVersion, keepWhole, linesLost, listed, nextVersion, plain, plainLinks, missedFiles, rememberMissed, rememberSources, seenWhole, solid, takenOut, versionBy, wholeKey } from "./versions";
 import { type Plan, draftContext, embedsOf, listText, planWrite, revive, titleFirst, trashed } from "./plan";
 import { commit, commitNew, recheck, sizeOps } from "./send";
 
@@ -357,7 +357,7 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
     }
     ai = fromMarkdown(text, base);
   }
-  ai = titleFirst(base, ai);
+  ai = filesAgain(base, titleFirst(base, ai), missedFiles(accountId, noteId));
 
   const now = d.layout.lines;
   // Devices retitle cards from the page. A title the AI left alone takes the device's, so it never counts as a user change. Note links follow renames the same way.
@@ -428,7 +428,7 @@ async function goBack(client: AppleClient, index: AccountIndex, seen: Seen & { f
   const sizes = new Map<string, ViewSize | null>([...stay].flatMap((id) => { const size = back.sizes[id] ?? null; return size === (now.get(id) ?? null) ? [] : [[id, size]]; }));
   if (index.owner) for (const o of sizeOps(index.owner, noteId, sizes, new Map(ids.map((id) => [sizeId(id), related.get(sizeId(id))?.recordChangeTag ?? ""])))) records.set(o.recordName, { ...related.get(o.recordName), ...o } as CloudKitRecord);
   const is = await decode(client, index, { ...d.record, fields: { ...d.record.fields, TextDataEncrypted: { ...d.record.fields.TextDataEncrypted!, value: back.text } } }, records);
-  const plan: Plan = { paragraphs: then.format, text: then.bodyText, slots, ops, sizes, after: is.markdown, embeds: embedsOf(slots, is.attachmentRecords, (cell) => is.cellText.get(cell)), newTags: [], warnings: [], sources: [], keep: [], pictures: [] };
+  const plan: Plan = { paragraphs: then.format, text: then.bodyText, slots, ops, sizes, after: is.markdown, embeds: embedsOf(slots, is.attachmentRecords, (cell) => is.cellText.get(cell)), newTags: [], warnings: [], sources: [], missed: [], keep: [], pictures: [] };
   const was = toMarkdown(d.markdown), will = toMarkdown(plan.after);
   const runs = parseNoteDocument(new Uint8Array(decompressNoteDocument(Buffer.from(back.text, "base64")))).attributeRuns;
   return save(client, index, seen, d, plan, replica, sent, {
@@ -484,6 +484,7 @@ async function save(client: AppleClient, index: AccountIndex, seen: Seen & { fol
     how.asking.settle();
     how.after();
     rememberSources(accountId, noteId, plan.sources);
+    rememberMissed(accountId, noteId, plan.missed);
     return answer(title, at);
   };
 
@@ -567,6 +568,7 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
   handOut(client.accountId, recordName, plan.after);
   keepWhole(client.accountId, recordName, [plan.after]);
   rememberSources(client.accountId, recordName, plan.sources);
+  rememberMissed(client.accountId, recordName, plan.missed);
   rememberWrite(client, index, recordName, undefined, ops, saved, plan, input.folderId, now);
   keepVersion(client.accountId, recordName, plan.after, "created here", index.seen.get(recordName)!);
   return { ...answer, summary: await checked(client, index, recordName, plan.after, answer.summary) };

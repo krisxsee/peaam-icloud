@@ -76,3 +76,35 @@ test("with nothing shared, AI hears that at once, also while the account loads",
   expect(await call(id, "search", { query: "Norway" })).toContain("No folders shared yet");
   expect(performance.now() - t0).toBeLessThan(500);
 });
+
+test("a note asked for by its title comes without the text of other notes", async () => {
+  rest.resolve();
+  const id = signedIn("named");
+  grants.replace(id, [{ folder_id: "Ideas", include_children: true }]);
+  const made = await call(id, "create", { folder: "Ideas", notes: ["# Monday team meeting\nRoom 4 at ten", "# Lab results\nIn Monday team meeting add zebra"] });
+  expect(made).not.toContain("isError");
+  const found = await call(id, "search", { query: "monday team meeting rules" });
+  for (const said of ["Room 4 at ten", "Lab results"]) expect(found).toContain(said);
+  expect(found).not.toContain("zebra");
+  const read = await call(id, "read", { reference: "Monday team meeting" });
+  for (const said of ["Room 4 at ten", "Lab results"]) expect(read).toContain(said);
+  expect(read).not.toContain("zebra");
+  // Asked by topic, both come with their text.
+  const topic = await call(id, "search", { query: "monday" });
+  for (const said of ["Room 4 at ten", "zebra"]) expect(topic).toContain(said);
+});
+
+test("a new address for a file that failed to download is fetched as the file, in an edit and in a rewrite", async () => {
+  rest.resolve();
+  const id = signedIn("dead"), dead = (n: number) => `https://10.0.0.1/${n}.pdf`;
+  grants.replace(id, [{ folder_id: "Ideas", include_children: true }]);
+  const made = await call(id, "create", { folder: "Ideas", markdown: `# Ferry\n![Tickets.pdf](${dead(1)})\n[Site](${dead(7)})` });
+  const reference = `note:${/note:([0-9A-F-]{36})/.exec(made)![1]}`, tried = (n: number) => `not attached: ${dead(n)}`;
+  expect(made).toContain(tried(1));
+  // Each new address fails here too, and only a file's failure is told.
+  expect(await call(id, "edit", { reference, edits: [{ old: dead(1), new: dead(2) }] })).toContain(tried(2));
+  expect(await call(id, "edit", { reference, markdown: `# Ferry\nBoard at nine\n[Tickets.pdf](${dead(3)})\n[Site](${dead(7)})` })).toContain(tried(3));
+  const link = await call(id, "edit", { reference, edits: [{ old: dead(7), new: dead(8) }] });
+  expect(link).toContain("Done.");
+  expect(link).not.toContain("not attached");
+});

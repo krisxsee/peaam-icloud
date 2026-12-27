@@ -57,6 +57,8 @@ export type Plan = {
   warnings: string[];
   /** The new id of each web address turned into a file, file copied and drawing replaced. */
   sources: [string, string][];
+  /** Web addresses that stayed links. */
+  missed: string[];
   /** What the service keeps beside the write: each drawing's elements and strokes. */
   keep: [string, unknown][];
   /** Each drawing this write made, as PNG. */
@@ -228,7 +230,7 @@ async function gather(client: AppleClient, index: AccountIndex, noteId: string, 
   for (const d of drafts) for (const u of d.uses.toReversed()) if (missed.some(([m]) => m === u)) asLink(d, u as Use & { kind: "address" });
   const warnings: string[] = missed.length ? [`Kept as plain links, not attached: ${missed.map(([u, why]) => `${u.url} (${why})`).join("; ")}. Real addresses, looked up on the web, attach them; for a photo, a page showing it does too, as ![name](url "photo").`] : [];
   for (const [u, got] of fetched) if (got.kind === "page" && got.note && !missed.some(([m]) => m === u)) warnings.push(`Shown as a preview card: ${u.url} (${got.note}).`);
-  return { fetched, foreign, sources, warnings };
+  return { fetched, foreign, sources, warnings, missed: missed.map(([u]) => u.url) };
 }
 
 // A size word sets a size the embed has, else Apple's default, or none for one with a single size.
@@ -493,7 +495,7 @@ export async function planWrite(client: AppleClient, index: AccountIndex, noteId
 
   const paragraphs = standing(drafts);
   const after = readLayout(paragraphs, displays).markdown;
-  return { paragraphs, text: paragraphs.map((p) => p.text).join("\n"), slots, ops, sizes, after, embeds, newTags, warnings, sources: w.downloaded, keep: w.keep, pictures: await Promise.all(w.pictures) };
+  return { paragraphs, text: paragraphs.map((p) => p.text).join("\n"), slots, ops, sizes, after, embeds, newTags, warnings, sources: w.downloaded, missed: w.missed, keep: w.keep, pictures: await Promise.all(w.pictures) };
 }
 
 export const trashed = (att: CloudKitRecord): RecordUpdate => ({ recordName: att.recordName, recordType: att.recordType === "InlineAttachment" ? "InlineAttachment" : "Attachment", recordChangeTag: att.recordChangeTag!, force: true, fields: { Deleted: { value: 1 } }, parentRecordName: att.parentRecordName });

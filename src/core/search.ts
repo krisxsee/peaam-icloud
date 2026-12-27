@@ -71,6 +71,12 @@ export function titled(title: string, query: string): boolean {
   return words.length > 0 && words.every((w) => held.includes(w));
 }
 
+/** Whether a query holds a note's whole title. A one-word title counts only alone: a longer query holds it by chance. */
+export function namedBy(title: string, query: string): boolean {
+  const words = bare(title).match(WORD) ?? [], asked = bare(query).match(WORD) ?? [];
+  return words.length > (asked.length > 1 ? 1 : 0) && ` ${asked.join(" ")} `.includes(` ${words.join(" ")} `);
+}
+
 type Hit = { note: NoteMeta; /** How the note starts, or the passage that best matches the query. */ excerpt: string; /** Files the query matches, by kind, name and the words found. */ files: string[] };
 const textOf = (n: NoteMeta, index: AccountIndex) => unpackText(noteIndex.text(index.accountId, n.id), n.embeds);
 // Scripts written without spaces. The table holds each letter as a word, so a word is found anywhere inside a run of them.

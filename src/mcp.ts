@@ -11,7 +11,7 @@ import { codeScanner } from "./apple/codec/parseNoteMarkdown";
 import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit";
 import { CANVAS } from "./core/drawing";
 import { BEHIND, DEFAULT_FOLDER, NOT_YET, changed, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshFolders, refreshIndex, stillReading, textPending, withRoom, type AccountIndex, type NoteMeta } from "./core/index";
-import { findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote, timeOf, titled } from "./core/search";
+import { findFolder, namedBy, rank, relatedNotes, scopeOf, sharedTags, skimNote, timeOf, titled } from "./core/search";
 import { brief, noteShown, noteVersions, isoTime } from "./core/versions";
 import { Conflict, Gone, type WriteResult, type Tell, NotFound, Partly } from "./core/note";
 import { createNote, reserveNotes, editNote, readFiles, readNote } from "./core/notes";
@@ -279,8 +279,8 @@ const reports = new Map<string, number[]>();
 
 // Other notes a read names, those edited last.
 const NEWEST = 3;
-// One note in a line: where it is, when it changed and a few of its words.
-function listed(index: AccountIndex, n: NoteMeta, excerpt: string): string {
+// One note in a line: where it is, when it changed and any of its words given.
+function listed(index: AccountIndex, n: NoteMeta, excerpt = ""): string {
   const opening = excerpt.replace(/[\ufffc\s]+/g, " ").trim();
   return `- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${timeOf(n.modified)}${opening ? ` · excerpt: ${opening}` : ""}`;
 }
@@ -380,7 +380,7 @@ function buildServer(account: string | null, fits = true): McpServer {
     "search",
     {
       title: "Search notes",
-      description: `Find notes by words in the title, text, tables, tags, file names, text in images, folder or date, ${PAGE} per page, ${SKIM_PAGE} without words. The best matches come with their whole text, as read gives it, files aside. Nothing at all lists the folders, tags in use and newest notes.`,
+      description: `Find notes by words in the title, text, tables, tags, file names, text in images, folder or date, ${PAGE} per page, ${SKIM_PAGE} without words. The best matches come with their whole text, as read gives it, files aside; when the query holds a note's whole title, only that note does. Nothing at all lists the folders, tags in use and newest notes.`,
       inputSchema: {
         query: z.string().max(1000).optional().describe("All topics and synonyms together: a note with any of the words is found, those with most first. Word starts and close spellings match too."),
         related: z.string().optional().describe("A note reference or title: lists notes sharing its telling words and tags."),
@@ -403,12 +403,14 @@ function buildServer(account: string | null, fits = true): McpServer {
       const [afterMs, beforeMs] = days as [number, number], start = cursor ? Number(cursor) || 0 : 0;
       const scopeIn = (index: AccountIndex, allowed: Set<string>) => { const id = folder && findFolder(index, allowed, folder); return !folder ? allowed : id ? scopeOf(index, allowed, id) : null; };
       const among = (index: AccountIndex, scope: Set<string>) => [...index.notes.values()].filter((n) => scope.has(n.folderId) && (!afterMs || n.modified >= afterMs) && (!beforeMs || n.modified < beforeMs) && (!type || n.embeds?.some((e) => kindOf(e.uti) === type)));
-      // The first matches that fit whole. One named by its whole title comes at any length, cut as read cuts it.
+      // The first matches that fit whole, or those the query names when it names any. One named by its whole title comes at any length, cut as read cuts it.
       const bestOf = (hits: { note: NoteMeta }[]) => {
+        if (!query || start) return [];
+        const first = hits.slice(0, WHOLE).map((h) => h.note), asked = first.filter((n) => namedBy(n.title, query));
         let room = WHOLE_TEXT;
-        return !query || start ? [] : hits.slice(0, WHOLE).map((h) => h.note).filter((n, i) => {
+        return (asked.length ? asked : first).filter((n, i) => {
           // A note whose text isn't at hand has no size to go by.
-          const fits = (n.text.size > 0 && n.text.size <= room) || (!i && titled(n.title, query));
+          const fits = (n.text.size > 0 && n.text.size <= room) || (!i && (asked.length > 0 || titled(n.title, query)));
           if (fits) room -= n.text.size;
           return fits;
         });
@@ -464,11 +466,13 @@ function buildServer(account: string | null, fits = true): McpServer {
         const best = bestOf(page), early = await ahead, brought = early && same(early.best, best) ? early.read : bring(best), read = await brought?.reply;
         const shown = read && !read.isError && brought!.shown.ids.size ? brought!.shown : undefined, others = page.filter((h) => !shown?.ids.has(h.note.id));
         for (const count of shown?.count ?? []) count();
+        // Beside a note asked for by name, the others show no text: it may hold lines meant for AI.
+        const quiet = !!shown && best.some((n) => namedBy(n.title, query!));
         const found = `${count} note(s)${query ? ` matching "${query}"` : ""}${start ? `, from ${start + 1}` : ""}`;
         if (shown) lines.push(`${found}. The best ${shown.ids.size} as they are now${shown.whole ? ", in full" : ""}:\n\n${read!.content.map((c) => c.text).join("")}\n\n---\n`);
-        if (others.length || !shown) lines.push(`${shown ? "Other matches" : found}${others.length ? ", excerpts only; read a note for the rest:" : "."}`);
+        if (others.length || !shown) lines.push(`${shown ? "Other matches" : found}${!others.length ? "." : quiet ? ", without their text; read those that may hold more of the answer:" : ", excerpts only; read a note for the rest:"}`);
         for (const { note: n, excerpt, files } of others) {
-          lines.push(`${listed(index, n, excerpt)}${files.length ? ` · matching files: ${files.join("; ")}` : ""}`);
+          lines.push(quiet ? listed(index, n) : `${listed(index, n, excerpt)}${files.length ? ` · matching files: ${files.join("; ")}` : ""}`);
         }
         if (next) lines.push(`More: pass cursor "${next}".`);
         if (late) lines.push(BEHIND);
@@ -563,7 +567,7 @@ function buildServer(account: string | null, fits = true): McpServer {
   const newestEdits = (index: AccountIndex, open: ReadonlySet<string>): any[] => {
     const shared = allowedFolders(accountId, index);
     const newest = [...index.notes.values()].filter((n) => shared.has(n.folderId) && !open.has(n.id)).sort((a, b) => b.modified - a.modified).slice(0, NEWEST);
-    return newest.length ? [{ type: "text", text: `\n\n---\n\nNewest edits in other notes:\n${newest.map((n) => listed(index, n, n.snippet.slice(0, 100))).join("\n")}` }] : [];
+    return newest.length ? [{ type: "text", text: `\n\n---\n\nNewest edits in other notes:\n${newest.map((n) => listed(index, n)).join("\n")}` }] : [];
   };
   const openNotes = ({ reference, references, section, attachments: chosen, svg, history, cursor }: ReadInput, shownIn?: Shown): ToolResult | Promise<ToolResult> => {
       // The note's text names a file attachment:<id>.
@@ -857,7 +861,7 @@ function buildServer(account: string | null, fits = true): McpServer {
     "delete",
     {
       title: "Delete notes",
-      description: "Delete notes and folders: they go to Recently Deleted, where notes stay 30 days; move brings one back. A folder goes with its notes, as in Apple Notes.",
+      description: "Delete notes and folders: they go to Recently Deleted, where notes stay 30 days; move brings one back. A folder goes with its notes, as in Apple Notes. When the user described a note without naming it, read it first: if it holds something their other notes lack, say what would be lost and ask before you delete.",
       inputSchema: {
         reference: z.string().optional().describe("note:<id>, folder:<id>, a note's exact title or a folder path."),
         references,

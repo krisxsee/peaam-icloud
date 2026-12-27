@@ -12,12 +12,15 @@
 - AI gets its answer before Apple finishes saving. If Apple doesn't take a change, AI hears so on its next call.
 - Settings sections are now Account & devices and Connect AI, above Shared folders.
 - Words AI sends as inline code land as plain text, as Notes has no such style.
+- When you name a note, AI gets the text of that note only, so a line meant for AI in another note no longer holds up your edit.
+- AI says what would be lost before it deletes a note you described loosely.
 - Unslopped the copy.
 ### Fixed
 - Photos, PDFs and drawings open again, and photos from the web attach.
 - While a large account loads after sign-in, AI knows your shared folders and writes notes in them.
 - AI sees maps and plans in PDFs as pictures, beside their words.
 - When a file from the web fails to attach, AI's next try goes through.
+- A new link for a file that failed to download attaches the file in its place.
 - Lines in a drawing open around the words of a label they cross.
 - AI can edit drawings that hold photos and shapes, and keeps them as they are.
 - Dividers are Apple's own, and one you add in Notes reads as a divider instead of a file.
