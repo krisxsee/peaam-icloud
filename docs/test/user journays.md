@@ -1,7 +1,14 @@
 # User Journays
 Real people's requests, given to a real AI, to see if it gets them right the first time. Judged by [requirements.md](../requirements.md) and by the rules in [testing.md](testing.md).
 ## Run
-The journey agent in `.claude/agents/journey.md` runs them, only when asked.
+1. Move the notes and folders of earlier runs of these chats to Recently Deleted, or message 1 edits an old note.
+2. A runner agent leads the test. Chat 1 and Chat 2 each get their own agent, which knows only its messages, never the repo. Before a deploy, the agents work on the local service. After it, in an incognito chat of the Claude app with the live connector.
+3. The runner sends the messages in order, each once the reply ends, and does the steps marked By hand in Notes itself: it types in the Notes app on the Mac with computer use, never through Peaam or a chat agent, before the message goes out or while the AI works, as the step says. A message marked Sent together goes out at the same moment as its pair. Go on to the last message through any failure.
+4. While each AI thinks, the runner reads every tool call as it comes and writes down anything slow, failed, repeated, unnecessary, misunderstood or unexpected, with the call and its cause.
+5. Reread both chats whole, from the first message to the last: every thought, every tool call with all it sent, every full reply. Print them in parts small enough to show uncut, long edits and replies to their last line. Logs and the agent's own summary only add to this, never replace it.
+6. Read each note once and look at it in Notes: only the parts asked for changed.
+7. Score a message only once all of it is read. The report opens with the count: messages, tool calls and characters read, of how many there are. The run is done when both numbers match and every message has a score.
+8. List the problems, biggest first.
 ## Score
 How natural Peaam is for an AI. A rule passes when 10 of 10 fresh chats land it, on the cheapest model and on the strongest. Counted for each message:
 - **Right first time:** the note holds what was asked, with no second request.
