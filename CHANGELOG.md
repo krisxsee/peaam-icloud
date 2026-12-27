@@ -23,6 +23,7 @@
 - Search finds Korean words of any length, and phrases in Chinese and Japanese that a note holds in parts.
 - When AI sends a change twice, a line you ticked, edited or moved in between isn't added again.
 - When you and AI move the same lines or change the same table or numbered list at once, nothing is lost or doubled.
+- A drawing that repeats its shapes too often is refused at once and no longer slows Peaam for everyone.
 - The device limit message says how to free a place.
 - A bold total in a heading no longer shows stray asterisks.
 - Link cards AI adds show the page's picture and description, and AI sees each card at the size Notes shows it.

@@ -31,6 +31,7 @@ const EDGE = 4; // points of paper kept past a line's outer side, room for its s
 const PITCH = 0.75; // row spacing as a share of row width; the overlap hides the seams
 const LONGEST = 1500; // points in one fill stroke; the rows after start another
 const MOST = 100_000; // points in one drawing
+const READ = 1_000_000; // points taken from one svg, each copy of a shape, mask and clip path counted
 const TILES = 10_000; // pattern tiles in one drawing
 const LONG = 2_000_000; // characters in an svg with its copies written out
 
@@ -77,16 +78,19 @@ function transformOf(text: string): Matrix {
   return m;
 }
 
+/** Counts points against a budget before they are made. */
+type Spend = (n: number) => void;
 // Points along a curve from `from`, their count set by its rough length.
-function curve(from: Point, hull: Point[], at: (t: number) => Point, out: Point[]) {
+function curve(from: Point, hull: Point[], at: (t: number) => Point, out: Point[], spend: Spend) {
   let length = 0;
   [from, ...hull].forEach((p, i, all) => { if (i) length += Math.hypot(p[0] - all[i - 1]![0], p[1] - all[i - 1]![1]); });
   const n = Math.max(8, Math.min(200, Math.ceil(length / 2)));
+  spend(n);
   for (let i = 1; i <= n; i++) out.push(at(i / n));
 }
 
 // An SVG arc as its centre form, per the SVG implementation notes.
-function arc(from: Point, rx: number, ry: number, turn: number, large: boolean, sweep: boolean, to: Point, out: Point[]) {
+function arc(from: Point, rx: number, ry: number, turn: number, large: boolean, sweep: boolean, to: Point, out: Point[], spend: Spend) {
   if (!rx || !ry) { out.push(to); return; }
   const phi = (turn * Math.PI) / 180, cos = Math.cos(phi), sin = Math.sin(phi);
   const dx = (from[0] - to[0]) / 2, dy = (from[1] - to[1]) / 2;
@@ -102,6 +106,7 @@ function arc(from: Point, rx: number, ry: number, turn: number, large: boolean, 
   if (sweep && span < 0) span += 2 * Math.PI;
   if (!sweep && span > 0) span -= 2 * Math.PI;
   const n = Math.max(8, Math.min(200, Math.ceil((Math.abs(span) * Math.max(rx, ry)) / 2)));
+  spend(n);
   for (let i = 1; i < n; i++) {
     const a = start + (span * i) / n;
     out.push([cx + rx * Math.cos(a) * cos - ry * Math.sin(a) * sin, cy + rx * Math.cos(a) * sin + ry * Math.sin(a) * cos]);
@@ -110,7 +115,7 @@ function arc(from: Point, rx: number, ry: number, turn: number, large: boolean, 
 }
 
 /** The shapes of an SVG path: every command, absolute and relative, one shape per move. */
-function pathShapes(d: string): Shape[] {
+function pathShapes(d: string, spend: Spend): Shape[] {
   const tokens = d.match(/[a-zA-Z]|[-+]?(?:\d*\.\d+|\d+\.?)(?:e[-+]?\d+)?/gi) ?? [];
   const shapes: Shape[] = [];
   let shape: Shape | null = null;
@@ -135,15 +140,15 @@ function pathShapes(d: string): Shape[] {
     else if (c === "V") { const y = num(); points.push((at = [at[0], rel ? at[1] + y : y])); }
     else if (c === "C" || c === "S") {
       const a = c === "C" ? point() : mirror(), b = point(), p = point();
-      curve(from, [a, b, p], (t) => { const u = 1 - t; return [u ** 3 * from[0] + 3 * u * u * t * a[0] + 3 * u * t * t * b[0] + t ** 3 * p[0], u ** 3 * from[1] + 3 * u * u * t * a[1] + 3 * u * t * t * b[1] + t ** 3 * p[1]]; }, points);
+      curve(from, [a, b, p], (t) => { const u = 1 - t; return [u ** 3 * from[0] + 3 * u * u * t * a[0] + 3 * u * t * t * b[0] + t ** 3 * p[0], u ** 3 * from[1] + 3 * u * u * t * a[1] + 3 * u * t * t * b[1] + t ** 3 * p[1]]; }, points, spend);
       control = b; at = p;
     } else if (c === "Q" || c === "T") {
       const a = c === "Q" ? point() : mirror(), p = point();
-      curve(from, [a, p], (t) => { const u = 1 - t; return [u * u * from[0] + 2 * u * t * a[0] + t * t * p[0], u * u * from[1] + 2 * u * t * a[1] + t * t * p[1]]; }, points);
+      curve(from, [a, p], (t) => { const u = 1 - t; return [u * u * from[0] + 2 * u * t * a[0] + t * t * p[0], u * u * from[1] + 2 * u * t * a[1] + t * t * p[1]]; }, points, spend);
       control = a; at = p;
     } else if (c === "A") {
       const rx = num(), ry = num(), turn = num(), large = flag(), sweep = flag(), p = point();
-      arc(from, rx, ry, turn, large, sweep, p, points);
+      arc(from, rx, ry, turn, large, sweep, p, points, spend);
       at = p;
     } else break;
     last = c;
@@ -151,15 +156,15 @@ function pathShapes(d: string): Shape[] {
   return shapes.filter((s) => s.points.length > 1);
 }
 
-const ellipse = (cx: number, cy: number, rx: number, ry: number): Shape[] =>
-  rx > 0 && ry > 0 ? pathShapes(`M${cx - rx} ${cy}A${rx} ${ry} 0 1 0 ${cx + rx} ${cy}A${rx} ${ry} 0 1 0 ${cx - rx} ${cy}Z`) : [];
+const ellipse = (cx: number, cy: number, rx: number, ry: number, spend: Spend): Shape[] =>
+  rx > 0 && ry > 0 ? pathShapes(`M${cx - rx} ${cy}A${rx} ${ry} 0 1 0 ${cx + rx} ${cy}A${rx} ${ry} 0 1 0 ${cx - rx} ${cy}Z`, spend) : [];
 
-function shapesOf(tag: string, a: Record<string, string>): Shape[] {
+function shapesOf(tag: string, a: Record<string, string>, spend: Spend): Shape[] {
   const n = (name: string) => attr(a, name) ?? 0;
-  if (tag === "path") return pathShapes(a.d ?? "");
+  if (tag === "path") return pathShapes(a.d ?? "", spend);
   if (tag === "line") return [{ points: [[n("x1"), n("y1")], [n("x2"), n("y2")]], closed: false }];
-  if (tag === "circle") return ellipse(n("cx"), n("cy"), n("r"), n("r"));
-  if (tag === "ellipse") return ellipse(n("cx"), n("cy"), n("rx"), n("ry"));
+  if (tag === "circle") return ellipse(n("cx"), n("cy"), n("r"), n("r"), spend);
+  if (tag === "ellipse") return ellipse(n("cx"), n("cy"), n("rx"), n("ry"), spend);
   if (tag === "polyline" || tag === "polygon") {
     const v = numbers(a.points ?? ""), points: Point[] = [];
     for (let i = 0; i + 1 < v.length; i += 2) points.push([v[i]!, v[i + 1]!]);
@@ -169,11 +174,11 @@ function shapesOf(tag: string, a: Record<string, string>): Shape[] {
   if (!(w > 0 && h > 0)) return [];
   const rx = Math.min(a.rx ? n("rx") : n("ry"), w / 2), ry = Math.min(a.ry ? n("ry") : n("rx"), h / 2);
   if (!rx || !ry) return [{ points: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], closed: true }];
-  return pathShapes(`M${x + rx} ${y}H${x + w - rx}A${rx} ${ry} 0 0 1 ${x + w} ${y + ry}V${y + h - ry}A${rx} ${ry} 0 0 1 ${x + w - rx} ${y + h}H${x + rx}A${rx} ${ry} 0 0 1 ${x} ${y + h - ry}V${y + ry}A${rx} ${ry} 0 0 1 ${x + rx} ${y}Z`);
+  return pathShapes(`M${x + rx} ${y}H${x + w - rx}A${rx} ${ry} 0 0 1 ${x + w} ${y + ry}V${y + h - ry}A${rx} ${ry} 0 0 1 ${x + w - rx} ${y + h}H${x + rx}A${rx} ${ry} 0 0 1 ${x} ${y + h - ry}V${y + ry}A${rx} ${ry} 0 0 1 ${x + rx} ${y}Z`, spend);
 }
 
 // A polyline with a point at least every `step`, corners kept. Each point is counted against the budget before it is made.
-function resample(points: Point[], step: number, spend: (n: number) => void): Point[] {
+function resample(points: Point[], step: number, spend: Spend): Point[] {
   const out: Point[] = [points[0]!];
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1]!, b = points[i]!;
@@ -185,7 +190,7 @@ function resample(points: Point[], step: number, spend: (n: number) => void): Po
 }
 
 // Cuts a line into dashes, continuing the pattern through corners. Each dash is shortened by the pen's width, so round ends leave the gap open.
-function dashed(points: Point[], pattern: number[], width: number, spend: (n: number) => void): Point[][] {
+function dashed(points: Point[], pattern: number[], width: number, spend: Spend): Point[][] {
   const pairs = pattern.length % 2 ? [...pattern, ...pattern] : pattern;
   if (pairs.some((n) => n < 0) || pairs.reduce((sum, n) => sum + n, 0) < 1) return [points];
   const lengths = pairs.map((n, i) => (i % 2 ? n + Math.min(pairs[i - 1]!, width) : Math.max(0, n - width)));
@@ -279,7 +284,7 @@ function eraserRing({ points, reach }: Eraser, by: number): Point[] {
   return [[a[0] - ux - uy, a[1] - uy + ux], [b[0] + ux - uy, b[1] + uy + ux], [b[0] + ux + uy, b[1] + uy - ux], [a[0] - ux + uy, a[1] - uy - ux]];
 }
 // Fills an area with back and forth rows inside the outline; where rows split or merge, a new stroke starts.
-function fillRows({ shapes, odd }: Area, width: number, spend: (n: number) => void, step = FILL_STEP): Point[][] {
+function fillRows({ shapes, odd }: Area, width: number, spend: Spend, step = FILL_STEP): Point[][] {
   const edges = edgesOf(shapes);
   const { minY: top, maxY: bottom } = boundsOf(shapes.map((s) => s.points));
   const rows = Math.max(1, Math.ceil((bottom - top - width) / (width * PITCH)) + 1);
@@ -483,7 +488,7 @@ function fitted(written: string): Drawn & { coarse: number } {
 
 /** An svg being read: what it defines, and what it has drawn so far. */
 type Reading = {
-  ids: Map<string, Node>; svg: string; dark: boolean; capped: boolean;
+  ids: Map<string, Node>; svg: string; dark: boolean; capped: boolean; spend: Spend;
   marks: Mark[]; labels: Label[]; parts: Part[]; tiles: number;
   clips: Map<string, Clip>; masks: Map<string, { erasers: Eraser[]; clip?: Clip }>;
 };
@@ -498,6 +503,8 @@ const paint = (r: Reading, s: Style, kind: "fill" | "stroke") => colorOf(r, s[ki
 
 // Inside a definition, shapes start from svg's own defaults.
 const BARE = { fill: "", stroke: "none", strokeWidth: 1, weight: null, fillOpacity: 1, strokeOpacity: 1, dash: [], tips: ["", ""] as [string, string] };
+const moved = (r: Reading, points: Point[], m: Matrix) => { r.spend(points.length); return points.map((p) => apply(m, p)); };
+const placed = (r: Reading, shapes: Shape[], m: Matrix) => shapes.map((s) => ({ ...s, points: moved(r, s.points, m) }));
 // An element's own ink, weight or stroke-width wins over its parent's; children inherit.
 function styleOf(r: Reading, a: Record<string, string>, up: Style): Style {
   const number = (name: string, inherited: number) => attr(a, name) ?? inherited;
@@ -511,10 +518,9 @@ function styleOf(r: Reading, a: Record<string, string>, up: Style): Style {
     fontSize: attr(a, "font-size", up.fontSize, up.fontSize) ?? up.fontSize, anchor: a["text-anchor"] ?? up.anchor, baseline: a["dominant-baseline"] ?? up.baseline, odd: rule === undefined ? up.odd : rule === "evenodd",
     tips: [a["marker-start"] ?? a.marker ?? up.tips[0], a["marker-end"] ?? a.marker ?? up.tips[1]], mask: up.mask, clip: up.clip,
   };
-  const placed = (shapes: Shape[]) => shapes.map((s) => ({ ...s, points: s.points.map((p) => apply(style.matrix, p)) }));
   const mask = maskOf(r, idOfUrl(a.mask)), clip = clipOf(r, idOfUrl(a["clip-path"]));
-  if (mask) style.mask = [...up.mask, ...mask.erasers.map((e) => ({ points: e.points.map((p) => apply(style.matrix, p)), reach: e.reach * scaleOf(style.matrix) }))];
-  for (const c of [mask?.clip, clip]) if (c?.areas.length) style.clip = [...style.clip, { ...c, areas: c.areas.map((area) => ({ ...area, shapes: placed(area.shapes) })) }];
+  if (mask) style.mask = [...up.mask, ...mask.erasers.map((e) => ({ points: moved(r, e.points, style.matrix), reach: e.reach * scaleOf(style.matrix) }))];
+  for (const c of [mask?.clip, clip]) if (c?.areas.length) style.clip = [...style.clip, { ...c, areas: c.areas.map((area) => ({ ...area, shapes: placed(r, area.shapes, style.matrix) })) }];
   return style;
 }
 // Every shape some elements hold, with the style it draws in.
@@ -525,14 +531,14 @@ function each(r: Reading, nodes: Node[], up: Style, visit: (n: Node, s: Style) =
     if (SHAPES.has(n.tag)) visit(n, style); else each(r, nodesIn(n), style, visit);
   }
 }
-const placedShapes = (n: Node, s: Style) => shapesOf(n.tag, n.a).map((shape) => ({ ...shape, points: shape.points.map((p) => apply(s.matrix, p)) }));
+const placedShapes = (r: Reading, n: Node, s: Style) => placed(r, shapesOf(n.tag, n.a, r.spend), s.matrix);
 // A clip path keeps what lies inside its filled shapes.
 function clipOf(r: Reading, id: string): Clip | undefined {
   const node = r.ids.get(id);
   if (node?.tag !== "clippath" || r.clips.has(id)) return r.clips.get(id);
   const clip: Clip = { areas: [], slack: 0 };
   r.clips.set(id, clip);
-  each(r, nodesIn(node), BASE, (n, s) => { const shapes = placedShapes(n, s).filter((shape) => shape.points.length > 2); if (shapes.length) clip.areas.push({ shapes, odd: s.odd }); });
+  each(r, nodesIn(node), BASE, (n, s) => { const shapes = placedShapes(r, n, s).filter((shape) => shape.points.length > 2); if (shapes.length) clip.areas.push({ shapes, odd: s.odd }); });
   return clip;
 }
 // A mask's dark parts erase: an area where it fills, a band where it strokes. Its light areas keep only what they cover.
@@ -544,7 +550,7 @@ function maskOf(r: Reading, id: string) {
   r.masks.set(id, mask);
   const shade = (text: string, opacity: number) => { const c = rgbaOf(text, opacity); return c && ((0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) * c[3] < 0.5 ? "dark" : "light"); };
   each(r, nodesIn(node), { ...BASE, ...BARE }, (n, s) => {
-    const shapes = placedShapes(n, s), width = s.strokeWidth * scaleOf(s.matrix);
+    const shapes = placedShapes(r, n, s), width = s.strokeWidth * scaleOf(s.matrix);
     const fill = n.tag === "line" ? null : shade(s.fill || "black", s.opacity * s.fillOpacity), stroke = width > 0 ? shade(s.stroke, s.opacity * s.strokeOpacity) : null;
     // A light area shows again what was dark under it.
     if (fill === "light") { if (!light.length) mask.erasers = []; light.push({ shapes, odd: s.odd }); }
@@ -594,7 +600,7 @@ function write(r: Reading, n: Node, style: Style, pen: Pen) {
 
 // A shape's marks: its pattern tiles, its fill, its outline, then the markers at its ends.
 function draw(r: Reading, node: Node, style: Style, part: number, depth = 0) {
-  const { tag, a } = node, own = shapesOf(tag, a), shapes = placedShapes(node, style);
+  const { tag, a } = node, own = shapesOf(tag, a, r.spend), shapes = placed(r, own, style.matrix);
   if (!shapes.length) return;
   if (r.capped && r.marks.length > MOST) throw TOO_HEAVY;
   const pattern = tag === "line" || depth > 2 ? undefined : r.ids.get(idOfUrl(style.fill));
@@ -657,7 +663,9 @@ function readSvg(written: string, capped = true): Read {
   // The svg's ink, weight, sway and <desc> read back on it, so later edits draw the same way.
   const brief = /<desc\b[^>]*>[\s\S]*?<\/desc\s*>/i.exec(svg)?.[0];
   const look = root?.raw.match(/\s(?:ink|weight|sway)\s*=\s*(?:"[^"]*"|'[^']*')/gi)?.join("");
-  const r: Reading = { ids, svg, dark, capped, marks: [], labels: [], parts: [], tiles: 0, clips: new Map(), masks: new Map() };
+  let budget = READ;
+  const spend = (n: number) => { if (capped && !((budget -= n) >= 0)) throw TOO_HEAVY; };
+  const r: Reading = { ids, svg, dark, capped, spend, marks: [], labels: [], parts: [], tiles: 0, clips: new Map(), masks: new Map() };
   // The root's paint already sits on a group inside it.
   if (root) walk(r, nodesIn(root), styleOf(r, Object.fromEntries(["ink", "data-ink", "weight", "sway"].flatMap((k) => (root.a[k] === undefined ? [] : [[k, root.a[k]!]]))), BASE), []);
   if (!r.marks.length && !r.labels.length) throw new EditRefused("The svg draws nothing: it needs path, line, polyline, polygon, rect, circle, ellipse or text elements.");

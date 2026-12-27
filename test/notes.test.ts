@@ -268,6 +268,24 @@ rule("a random drawing reads back as drawn, a change redraws that shape alone, a
   for (const [id, s] of strokes(paper)) expect(after.get(id)).toEqual(s);
 });
 
+test("a small svg that repeats its curves without end is refused before it fills the memory", async () => {
+  const curve = "<path d='M0 0C0 0 999 0 0 999'/>", tiles = `<svg><pattern id='p' width='8' height='8' patternUnits='userSpaceOnUse'>${curve.repeat(14)}</pattern><rect width='768' height='768' fill='url(#p)'/></svg>`;
+  const masked = `<svg><mask id='m'>${curve.replace("/>", " stroke='black'/>").repeat(200)}</mask>${"<rect mask='url(#m)' width='9' height='9'/>".repeat(3000)}</svg>`;
+  const long = `<svg>${curve.replace("999'", `999${"C0 0 999 0 0 999".repeat(60_000)}'`)}</svg>`;
+  const made = async (svg: string) => {
+    const child = Bun.spawn(["bun", "-e", `const { newDrawing } = await import("./src/core/drawing.ts"); try { newDrawing(await Bun.stdin.text(), "D"); } catch (e) { console.log(e.message); }`], { cwd: `${import.meta.dir}/..`, stdin: new Blob([svg]), stdout: "pipe" });
+    const said = await new Response(child.stdout).text();
+    await child.exited;
+    return { said, memory: child.resourceUsage()!.maxRSS };
+  };
+  // Systems count memory in different units, so a plain drawing is the measure.
+  const plain = await made(`<svg>${curve}</svg>`);
+  expect(plain.said).toBe("");
+  for (const { said, memory } of await Promise.all([tiles, masked, long].map(made))) {
+    expect(said).toContain("Use fewer shapes");
+    expect(memory / plain.memory).toBeLessThan(6);
+  }
+}, 20_000);
 test("a long note translated whole leaves the service free for others meanwhile", async () => {
   const text = (from: string, i: number) => Array.from({ length: 10 }, (_, k) => from.split(" ")[(i * 7 + k * k + (i >> 3)) % 8]).join(" ");
   const old = Array.from({ length: 600 }, (_, i): Line => ({ text: text("река город фонарь улица завтрак поезд билет письмо", i), para: i, atoms: [], hidden: [], trailing: "" }));

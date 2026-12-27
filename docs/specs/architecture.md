@@ -63,6 +63,7 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 - Related notes share the target's 20 most telling words: frequent in it, in at most a quarter of the others. Two shared words or one shared tag make a match, and tags count double.
 ## Drawing
 - `core/drawing.ts` turns svg into strokes and text boxes, in a worker ended after 10 seconds, one at a time for each account and two in all. A drawing file with anything but plain tables is refused.
+- An svg that takes over 1,000,000 points to read, each copy of a shape, mask and clip path counted, is refused before it fills the memory.
 - `core/preview.ts` renders the pictures, `apple/codec/paperBundle.ts` writes Apple's format.
 - An edit changes only the records of changed elements and keeps the others byte for byte.
 - Models get up to 2576 px and 3.75 megapixels. Tall pictures come in overlapping slices, shrunk past 46,720 px.
