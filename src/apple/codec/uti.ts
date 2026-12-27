@@ -56,8 +56,12 @@ const TYPES: Record<string, FileType> = {
   "org.openxmlformats.spreadsheetml.sheet": { kind: "file", ext: ["xlsx"], mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
   "com.microsoft.powerpoint.ppt": { kind: "file", ext: ["ppt"], mime: "application/vnd.ms-powerpoint" },
   "org.openxmlformats.presentationml.presentation": { kind: "file", ext: ["pptx"], mime: "application/vnd.openxmlformats-officedocument.presentationml.presentation" },
+  // A device names a document saved as one file "sff", and one saved as a package without it.
+  "com.apple.iwork.pages.sffpages": { kind: "file", ext: ["pages"] },
   "com.apple.iwork.pages.pages": { kind: "file", ext: ["pages"] },
+  "com.apple.iwork.numbers.sffnumbers": { kind: "file", ext: ["numbers"] },
   "com.apple.iwork.numbers.numbers": { kind: "file", ext: ["numbers"] },
+  "com.apple.iwork.keynote.sffkey": { kind: "file", ext: ["key"] },
   "com.apple.iwork.keynote.key": { kind: "file", ext: ["key"] },
 };
 
