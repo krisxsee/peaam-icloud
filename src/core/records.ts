@@ -1,9 +1,9 @@
 import type { AppleClient, RecordCreate } from "../apple/client";
 import { recordRef, type CloudKitRecord } from "../apple/codec/cloudkit";
 import { b64 } from "../apple/codec/encodeNoteRecord";
-import type { ViewSize } from "../apple/codec/attachmentViewSize";
 import { DIVIDER, DIVIDER_UTI, HASHTAG_UTI, LINK_UTI, MATH_RESULT_UTI, PAPER_UTI, TABLE_UTI, URL_PREVIEW_UTI } from "../apple/codec/uti";
 import type { Paper } from "./drawing";
+import type { Cover } from "./preview";
 import type { WebFile } from "./web";
 
 // Field shapes Apple's own client writes, copied from captured records.
@@ -82,9 +82,11 @@ export const hashtagRecord = (id: string, noteId: string, tag: string, now: numb
 
 export const dividerRecord = (id: string, noteId: string, now: number) => inlineRecord(id, noteId, DIVIDER_UTI, DIVIDER, DIVIDER_UTI, now);
 
-// A live math result as Notes stores it; Notes works it out again from the lines above.
+// A live math result with ordinary spaces around its = and version 14, the form Notes recalculated.
 export const resultText = (value: string) => `\u200e = ${value}`;
-export const resultRecord = (id: string, noteId: string, value: string, now: number) => inlineRecord(id, noteId, MATH_RESULT_UTI, resultText(value), "ICInlineAttachmentCalculateStateValidLTR", now);
+/** A stored math result as the AI reads it. */
+export const resultShown = (text: string) => text.replace(/\u200e/g, "").replace(/\u2009/g, " ");
+export const resultRecord = (id: string, noteId: string, value: string, now: number) => inlineRecord(id, noteId, MATH_RESULT_UTI, resultText(value), `ICInlineAttachmentCalculateState${value ? "Valid" : "Invalid"}LTR`, now);
 
 // The account-wide entry that makes a tag real; without it the tag shows grey.
 export function hashtagListRecord(id: string, tag: string, now: number): RecordCreate {
@@ -95,14 +97,25 @@ export function hashtagListRecord(id: string, tag: string, now: number): RecordC
   };
 }
 
-// A card's metadata names its size for a device without a stored one: big icons show it large.
-export const cardMetadataSize = (metadata: string): ViewSize => (/"small_icons"\s*:\s*false/.test(metadata) ? "large" : "small");
-export function urlPreviewRecord(id: string, noteId: string, url: string, title: string, size: ViewSize, now: number, versionMap: VersionMap): RecordCreate {
-  return attachment(id, noteId, URL_PREVIEW_UTI, now, {
+/** What a link card shows. */
+export type Card = { url: string; title: string; summary?: string; cover?: Cover };
+// The page's own picture and words go with the card, as a device saves them. `small_icons` says the page has an icon and no picture; the size lives in a record of its own.
+export async function urlPreviewRecord(client: AppleClient, id: string, noteId: string, card: Card, now: number, versionMap: VersionMap): Promise<RecordCreate> {
+  const { cover } = card;
+  const picture = cover && await client.uploadAsset({ recordName: id, recordType: "Attachment", fieldName: "PreviewImages", bytes: cover.bytes }).catch((e) => { console.warn(`[card] ${id} without its picture:`, e instanceof Error ? e.message : e); return undefined; });
+  return attachment(id, noteId, URL_PREVIEW_UTI, now, cardFields(card, picture, now), versionMap);
+}
+/** The fields of a link card, with the picture Apple has stored for it. */
+export function cardFields({ url, title, summary, cover }: Card, picture: unknown, now: number): Record<string, { value: unknown }> {
+  const map = URL.parse(url)?.hostname === "maps.apple.com";
+  return {
+    MinimumSupportedNotesVersion: { value: 14 },
     URLStringEncrypted: { value: b64(url) },
     TitleEncrypted: { value: b64(title) },
-    MetadataData: { value: b64(JSON.stringify({ small_icons: size === "small" })) },
-  }, versionMap);
+    ...(summary ? { SummaryEncrypted: { value: b64(summary) } } : {}),
+    ...(map ? {} : { MetadataData: { value: b64(JSON.stringify({ small_icons: !cover })) } }),
+    ...(cover && picture ? { PreviewImages: { value: [picture] }, PreviewWidths: { value: [cover.width] }, PreviewHeights: { value: [cover.height] }, PreviewScales: { value: [1] }, PreviewScaleWhenDrawings: { value: [1] }, PreviewAppearances: { value: [0] }, PreviewUpdateDate: { value: now } } : {}),
+  };
 }
 
 // A drawing keeps its stroke file and picture on the Attachment itself, with no Media record. Reads see the picture until a device opens the note and renders its own.

@@ -2,6 +2,7 @@ import { diff } from "../diff";
 import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "../apple/codec/noteAttachments";
 import type { FormatParagraph } from "../apple/codec/noteFormat";
 import { codeScanner, isLanguage } from "../apple/codec/parseNoteMarkdown";
+import { renderNoteMarkdown } from "../apple/codec/renderNoteMarkdown";
 import { DIVIDER } from "../apple/codec/uti";
 import { ROW, SEPARATOR } from "./edit";
 
@@ -70,6 +71,24 @@ export function layoutNote(paragraphs: readonly FormatParagraph[], rendered: str
     if (text || !split) lines.push({ text, para, atoms, hidden, trailing });
   });
   return { lines, markdown: lines.map((l) => l.text).join("\n") };
+}
+
+/** The note as the AI reads it. A style that opens at a math result needs tags: markdown's own marks don't open before its space. */
+export function readLayout(paragraphs: readonly FormatParagraph[], displays: readonly string[]): Layout {
+  let slot = 0;
+  const tagged = paragraphs.map(({ text, spans }) => {
+    let at = 0, opens = false, before: FormatParagraph["spans"][number] | undefined;
+    for (const span of spans) {
+      const part = text.slice(at, at + span.length);
+      if (part[0] === FFFC && /^\s/.test(displays[slot] ?? "")) opens ||= (["bold", "italic", "strikethrough"] as const).some((s) => span[s] && !before?.[s]);
+      slot += part.split(FFFC).length - 1;
+      at += span.length;
+      before = span;
+    }
+    slot += text.slice(at).split(FFFC).length - 1;
+    return opens;
+  });
+  return layoutNote(paragraphs, renderNoteMarkdown(paragraphs, tagged), displays);
 }
 
 /** Whether a block is a table: the only block of several lines. */

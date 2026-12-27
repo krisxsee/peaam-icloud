@@ -8,9 +8,11 @@ import { version } from "../../package.json";
 import { extOfMime, isImage, utiOfName } from "../apple/codec/uti";
 import { EditRefused } from "./edit";
 import { holding, pictureSize } from "./files";
+import { cardPicture, type Cover } from "./preview";
 
 const FILE_LIMIT = 25 * 1024 * 1024;
 const PAGE_LIMIT = 2 * 1024 * 1024;
+const COVER_LIMIT = 5 * 1024 * 1024;
 const tooBig = () => new EditRefused(`The file is over ${FILE_LIMIT / 1024 / 1024} MB. Use a smaller file.`);
 const MAX_REDIRECTS = 3;
 // How long a site has to answer, and then to send all of it.
@@ -195,12 +197,12 @@ const isHtml = (contentType: string) => /^text\/html|^application\/xhtml\+xml/i.
 
 /** A file from the web, named and typed, with its size in pixels when it is a picture. */
 export type WebFile = { name: string; uti: string; bytes: Uint8Array; width?: number; height?: number };
-/** A page, or a file as `save` left it. `unreachable` says why nothing usable is there, `note` what a card lacks. */
-export type Fetched<T> = { kind: "page"; title: string; unreachable?: string; note?: string } | { kind: "file"; name: string; uti: string; pixels?: string; saved: T };
+/** A page, or a file as `save` left it. `unreachable` says why nothing usable is there, `note` what a card lacks, `summary` and `cover` what it shows. */
+export type Fetched<T> = { kind: "page"; title: string; unreachable?: string; note?: string; summary?: string; cover?: Cover } | { kind: "file"; name: string; uti: string; pixels?: string; saved: T };
 
 /** What an address serves, in one fetch. With `photo`, a page gives the picture it declares for link previews. A file stays in memory only until `save` is done. */
 export async function fetchAddress<T>(url: string, name: string | undefined, photo: boolean, save: (file: WebFile) => Promise<T>): Promise<Fetched<T>> {
-  const page = (title: string, more: { unreachable?: string; note?: string } = {}) => ({ kind: "page" as const, title, ...more });
+  const page = (title: string, more: { unreachable?: string; note?: string; summary?: string; cover?: Cover } = {}) => ({ kind: "page" as const, title, ...more });
   try {
     const got = await answer(url);
     if (!isHtml(got.contentType)) return await holding(async () => take(got, name, save, false));
@@ -211,8 +213,8 @@ export async function fetchAddress<T>(url: string, name: string | undefined, pho
     const bare = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
     const home = /^\/[^/]*\/?$/.test(got.url.pathname) && !got.url.search;
     if (!garbled && !home && (!bare(title) || got.url.hostname.split(".").some((label) => bare(label) === bare(title)))) return page(title, { unreachable: "The page there is empty: it names only its site." });
-    if (!photo) return page(title);
-    const picture = declared.get("og:image") || declared.get("twitter:image");
+    const picture = declared.get("og:image") || declared.get("twitter:image"), summary = garbled ? undefined : declared.get("og:description") ?? declared.get("description");
+    if (!photo) return page(title, { summary, cover: await coverOf(picture, got.url) });
     const none = page(title, { note: "that page names no photo that loads" });
     if (!picture || !URL.canParse(picture, got.url.href)) return none;
     try {
@@ -228,6 +230,18 @@ export async function fetchAddress<T>(url: string, name: string | undefined, pho
     if (e instanceof EditRefused) return page("", { unreachable: e.message });
     throw e;
   }
+}
+
+// Notes draws its own cards for these, from the address alone.
+const DRAWN_BY_NOTES = /^(maps|apps)\.apple\.com$/;
+// The picture for a page's card. A card without one still stands, so a slow or broken picture is left out.
+async function coverOf(picture: string | undefined, page: URL): Promise<Cover | undefined> {
+  if (!picture || !URL.canParse(picture, page.href) || DRAWN_BY_NOTES.test(page.hostname)) return undefined;
+  try {
+    const file = await answer(new URL(picture, page.href).href);
+    if (isHtml(file.contentType)) { file.drop(); return undefined; }
+    return await holding(async () => cardPicture(await file.read(COVER_LIMIT)));
+  } catch { return undefined; }
 }
 
 // A file the site sent, saved under its name. Only a picture will do for a page's photo.

@@ -17,9 +17,18 @@ const MOST_ROWS = 20 * (MAX_SIDE - OVERLAP);
 
 type Preview = { bytes: Uint8Array; mime: "image/jpeg" | "image/png"; width: number; height: number; original: boolean };
 
+/** The picture on a link card. */
+export type Cover = { bytes: Uint8Array; width: number; height: number };
+
 /** A drawing's svg as PNG at twice its size, as Apple renders drawings, lightly compressed for speed. */
 export async function drawingPng(svg: string): Promise<Uint8Array> {
   return new Uint8Array(await sharp(Buffer.from(svg), { density: 144 }).png({ compressionLevel: 3 }).toBuffer());
+}
+
+/** A page's picture as a device keeps it on a link card: PNG, up to 1024 wide. */
+export async function cardPicture(bytes: Uint8Array): Promise<Cover> {
+  const { data, info } = await sharp(bytes).rotate().resize({ width: 1024, height: 2048, fit: "inside", withoutEnlargement: true }).png().toBuffer({ resolveWithObject: true });
+  return { bytes: new Uint8Array(data), width: info.width, height: info.height };
 }
 
 /** A picture's size as shown, turned the way its camera noted; none when it is damaged. */

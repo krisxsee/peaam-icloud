@@ -87,7 +87,7 @@ export function sizesOf(uti: string): ViewSize[] {
   const kind = TYPES[uti]?.kind;
   return kind === "image" || kind === "link" ? ["small", "large"] : kind === "pdf" || kind === "scan" ? ["small", "medium", "large"] : [];
 }
-/** Apple's default size: a card shows small, a file large. */
+/** The size a new embed gets when none is asked for: a card small, a file large. */
 export const defaultSizeOf = (uti: string): ViewSize => (TYPES[uti]?.kind === "link" ? "small" : "large");
 
 /** Files stored as plain text. */

@@ -61,13 +61,13 @@ const HEADING_DEPTHS: Partial<Record<ParagraphKind, 1 | 2 | 3>> = {
   subheading: 3,
 };
 
-/** Renders markdown that parses back to the same note, with tags on lines where markdown's symbols would misread. */
-export function renderNoteMarkdown(rawParagraphs: readonly FormatParagraph[]): string {
+/** Renders markdown that parses back to the same note, with tags on lines where markdown's symbols would misread, and on those in `tagged`. */
+export function renderNoteMarkdown(rawParagraphs: readonly FormatParagraph[], tagged: readonly boolean[] = []): string {
   const paragraphs = rawParagraphs.map(trimTrailingWhitespace);
-  const rendered = renderLines(paragraphs);
+  const rendered = renderLines(paragraphs, tagged);
   const back = parseNoteMarkdown(rendered).paragraphs;
   const misread = paragraphs.map((paragraph, i) => !readsAlike(paragraph, back[i]));
-  return misread.includes(true) ? renderLines(paragraphs, misread) : rendered;
+  return misread.includes(true) ? renderLines(paragraphs, misread.map((m, i) => m || !!tagged[i])) : rendered;
 }
 
 /** Whether a line or table cell came back with its text and styles. */

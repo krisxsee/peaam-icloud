@@ -52,10 +52,12 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - Tables carry `MergeableDataEncrypted`. Files point at a `Media` record holding the asset.
 - A copied file reuses the stored asset through `assets/rereference`, with a `listIndex` per item of a list field. Apple deletes an asset once its last reference goes.
 - Image: `Width` and `Height` in pixels, else devices frame the wrong shape.
-- Card size: `Attachment_UserSpecific` when set, else large when `MetadataData` says `small_icons: false`, small otherwise.
+- Card size: `Attachment_UserSpecific` when set, else large, which a device leaves unset.
+- Card: the page's picture as PNG up to 1024 wide in `PreviewImages` with the `Preview*` lists, its description in `SummaryEncrypted`, `MinimumSupportedNotesVersion` 14. `small_icons` in `MetadataData` is true when the page has an icon and no picture. A card without a picture gets none from a device later.
+- Card of an Apple Maps address: no picture and no `MetadataData`. One of an App Store address: `small_icons` true.
 - Tag: an `InlineAttachment` (`AltTextEncrypted` `#tag`, `TokenContentIdentifierEncrypted` upper case without accents) plus one account-wide `Hashtag` record (`StandardizedContentEncrypted` same, `DisplayTextEncrypted` without #, no parent). Without it the tag stays grey.
 - Note link: an `InlineAttachment` with `TokenContentIdentifierEncrypted` `applenotes:note/<lowercase id>?ownerIdentifier=<zone owner>` and `AltTextEncrypted`.
-- Math result: an `InlineAttachment` that stands for ` = 5`, with `MinimumSupportedNotesVersion` 15. Seen on Mac.
+- Math result: an `InlineAttachment` that stands for ` = 5`, stored as U+200E, U+2009, `=`, U+2009, `5`. It comes with `MinimumSupportedNotesVersion` 15 and the token `ICInlineAttachmentCalculateStateValidLTR`. One with no answer, like `10 / 0`, shows ` = ` and has the token `…InvalidLTR`. Seen on Mac.
 - Tags and links in table cells point to `InlineAttachment` records outside the note's list.
 - New table: one author in `version` and `ttTimestamp`, no tombstones, fresh row and column ids. Each cell run carries a paragraph `uuid`, `writingDirection` 1 and a `timestamp`.
 ## Merging

@@ -1,6 +1,7 @@
 // Notes, tables, drawings, search and the sign-in proof, written and read back by Peaam's own code. Whether Apple takes them is for test/apple.ts. Run: bun test
 import { createHash, pbkdf2Sync, randomBytes } from "node:crypto";
 import { describe, expect, test } from "bun:test";
+import sharp from "sharp";
 import { classifyNoteText } from "../src/apple/codec/decodeNoteRecord";
 import { decodeTableMarkdown, encodeTableDocument, parseTableDocument } from "../src/apple/codec/decodeTableRecord";
 import { reconcileNoteFormat } from "../src/apple/codec/formatReconcile";
@@ -14,8 +15,10 @@ import { draft, standing, type DraftContext } from "../src/core/draft";
 import { drawingSvg, newDrawing, redraw } from "../src/core/drawing";
 import { applyEdits, fromMarkdown, normalize } from "../src/core/edit";
 import { loadIndex } from "../src/core/index";
-import { layoutNote, merge, type Line } from "../src/core/layout";
-import { changedLines } from "../src/core/notes";
+import { layoutNote, merge, readLayout, type Line } from "../src/core/layout";
+import { cellWithEmbeds, changedLines, differing, storedCells } from "../src/core/notes";
+import { cardPicture } from "../src/core/preview";
+import { cardFields, resultRecord, resultShown } from "../src/core/records";
 import { rank, relatedNotes } from "../src/core/search";
 import { packText } from "../src/core/text";
 import { accounts, noteIndex } from "../src/store";
@@ -154,6 +157,67 @@ describe("notes", () => {
   });
 });
 
+describe("math", () => {
+  // The note as the AI reads it back, every live answer in curly brackets.
+  const saved = async (text: string, old?: { drafts: Awaited<ReturnType<typeof draft>>; lines: readonly Line[]; results: string[] }) => {
+    const ctx = context(old && { paragraphs: old.drafts.map((d) => d.para), results: new Map(old.results.entries()), slotsOf: (p) => { let n = old.drafts.slice(0, p).reduce((sum, d) => sum + d.uses.length, 0); return old.drafts[p]!.uses.map(() => n++); } });
+    const drafts = await draft(old?.lines ?? [], text.split("\n"), ctx), results = drafts.flatMap((d) => d.uses).map((u) => { if (u.kind === "old") return old!.results[u.slot]!; if (u.kind !== "result") throw new Error(u.kind); return u.value; });
+    const paragraphs = drafts.map((d) => d.para);
+    let n = 0;
+    return { drafts, results, answers: ctx.answers, shown: textOf(paragraphs).replace(/\uFFFC/g, () => `{${results[n++]}}`), ...readLayout(paragraphs, results.map((v) => ` = ${v}`)) };
+  };
+
+  test("an answer is live wherever a device makes it live: alone, over names, in a sentence, a list, bold, with units", async () => {
+    const live = ["12 + 30 {42}", "50 - 9 {41}", "6 * 7,5 {45}", "6 * 7.5 {45}", "10 / 3 {3,333}", "(2 + 3) * 4 {20}", "2^10 {1.024}", "5 - 9 {-4}", "1500 * 1000 {1.500.000}", "150 * 20% {30}", "$12,50 + $8 {$20,50}", "sqrt(81) {9}", "2 * pi {6,283}", "price = 40", "price * 2 {80}", "price + 10 {50}", "5 km + 300 m {5,3 km}", "Lunch for four: 4 × 15 {60} and a tip", "**7 + 8 {15}**", "10 / 0 {}", "- 9 + 9 {18}", "- [ ] 30 - 5 {25}"];
+    const text = live.map((l) => l.replace(/\{(.*?)\}/, (_, v) => `= ${v}`.trimEnd())).join("\n"), note = await saved(text);
+    expect(note.shown).toBe(live.join("\n").replace(/\*\*|^- (\[ \] )?| (?=\{)/gm, ""));
+    expect(note.markdown.replace(/ +$/gm, "")).toBe(text);
+    expect(note.answers.plain).toEqual([]);
+  });
+
+  test("a result is stored in the form Notes recalculated, and a device's reads with ordinary spaces", () => {
+    const record = (value: string) => resultRecord("A", "N", value, 5).fields;
+    const stored = (value: string) => { const fields = record(value); return [fields.AltTextEncrypted, fields.TokenContentIdentifierEncrypted].map((f) => Buffer.from((f as { value: string }).value, "base64")); };
+    expect(stored("42")[0]!.toString()).toBe("\u200e = 42");
+    expect(record("42").MinimumSupportedNotesVersion).toEqual({ value: 14 });
+    // Bytes read from a result made on a Mac.
+    expect(resultShown(Buffer.from("e2808ee280893de280893432", "hex").toString())).toBe(" = 42");
+    expect([stored("42")[1]!.toString(), stored("")[1]!.toString()]).toEqual(["ICInlineAttachmentCalculateStateValidLTR", "ICInlineAttachmentCalculateStateInvalidLTR"]);
+    expect(resultShown(stored("42")[0]!.toString())).toBe(" = 42");
+  });
+
+  test("words, dates, codes and wrong sums over plain numbers stay as written", async () => {
+    const text = ["a = 5", "x = y", "Flight 12-30 = 5 seats", "2026-12-27 = Sunday", "Call 555-0100 = 24 hours", "2 + 2 = 5", "https://peaam.com/?a-1=2", "3 cats + 2 dogs = 5 pets"].join("\n"), note = await saved(text);
+    expect(note.results).toEqual([]);
+    expect(note.shown).toBe(text);
+  });
+
+  test("a changed number changes the answers without a name that hang on it", async () => {
+    const first = await saved("price = 40\nprice * 2 = 80\nTwo nights: 2 * 60 = 120 in all");
+    const next = await saved(first.markdown.replace("price = 40", "price = 50").replace("2 * 60", "2 * 70"), first);
+    expect(next.shown).toBe("price = 50\nprice * 2{100}\nTwo nights: 2 * 70{140} in all");
+  });
+
+  test("an answer styled on a device reads without stray marks, and its style survives an edit", async () => {
+    for (const [mark, style] of [["**", "bold"], ["*", "italic"], ["~~", "strikethrough"]] as const) for (const kind of ["### ", "## ", "- ", ""]) {
+      const { format } = open(await write(`Title\nfees = 12 * 80\n${kind}fees ${mark}X${mark}`)), { markdown } = readLayout(format.map((p) => ({ ...p, text: p.text.replace("X", "\uFFFC") })), [" = 960"]);
+      expect(markdown.split("\n")[2]).not.toMatch(/[*~]/);
+      const last = (await saved(markdown)).drafts[2]!.para;
+      expect(last.spans.at(-1)![style]).toBe(true);
+      expect(last.spans[0]![style]).toBeFalsy();
+    }
+  });
+
+  test("a styled answer in a heading reads without stray marks and saves back the same", async () => {
+    for (const text of ["fees = 12 * 80\n### fees **= 960**", "fees = 12 * 80\n## fees = **960**", "**fees = 12 * 80**\n*fees = 960*", "fees = 12 * 80\nfees ~~= 960~~"]) {
+      const first = await saved(text), again = await saved(first.markdown);
+      expect(first.results).toEqual(["960"]);
+      expect(first.markdown).not.toMatch(/\*\* =|\* =|~~ =/);
+      expect(again.drafts.map((d) => [d.para.text, d.para.spans])).toEqual(first.drafts.map((d) => [d.para.text, d.para.spans]));
+    }
+  });
+});
+
 rule("a table keeps every cell and style while rows and columns come, go and change", 300, (r, size) => {
   const cell = () => (r.n(6) ? words(r, 1 + r.n(3)) : ""), show = (grid: string[][]) => [grid[0]!, grid[0]!.map(() => "-"), ...grid.slice(1)].map((c) => `| ${c.join(" | ")} |`).join("\n");
   const cells = (grid: string[][]) => findMarkdownTableBlocks(show(grid))[0]!.grid;
@@ -179,6 +243,31 @@ rule("a table keeps every cell and style while rows and columns come, go and cha
     bytes = encodeTableDocument(doc);
     expect(shown(bytes)).toEqual(cells(grid));
   }
+});
+
+test("a resent row keeps its note links without looking them up, and a new link to no shared note reads as its title", () => {
+  const grid = (text: string) => findMarkdownTableBlocks(text)[0]!.grid, titles = new Map([["A", "[[Trip]]"], ["B", "[[Food|note:B]]"]]);
+  const stored = grid("| Day | Note |\n| - | - |\n| 1 | [[Trip]] |\n| 2 | see [[Food]] |").map((row) => row.map((cell) => cellWithEmbeds(cell, null, (raw) => (raw === "Trip" ? "A" : "B"))));
+  const sent = grid("| Day | Note |\n| - | - |\n| 2 | see [[Food\\|note:B]] |\n| 5 | [[Trip]] |\n| 6 | [[Gone]] |"), kept = storedCells(sent, stored, (id) => titles.get(id));
+  expect(kept.map((row) => row.map(Boolean))).toEqual([[true, true], [true, true], [false, true], [false, false]]);
+  expect(kept[1]![1]!.embeds?.[0]!.id).toBe("B");
+  expect(kept[2]![1]!.embeds?.[0]!.id).toBe("A");
+  expect(cellWithEmbeds(sent[3]![1]!, null, () => null).text).toBe("Gone");
+});
+
+test("a link card is stored as a device stores it: its picture as PNG up to 1024 wide, a page without one as an icon, a map bare", async () => {
+  const wide = new Uint8Array(await sharp({ create: { width: 2400, height: 1260, channels: 3, background: "red" } }).jpeg().toBuffer()), cover = await cardPicture(wide);
+  expect([cover.width, cover.height, Buffer.from(cover.bytes.slice(1, 4)).toString()]).toEqual([1024, 538, "PNG"]);
+  const read = (url: string, more = {}) => Object.fromEntries(Object.entries(cardFields({ url, title: "Page", ...more }, "stored", 5)).map(([k, v]) => [k, typeof v.value === "string" ? Buffer.from(v.value, "base64").toString() : v.value]));
+  const plain = (url: string) => ({ MinimumSupportedNotesVersion: 14, URLStringEncrypted: url, TitleEncrypted: "Page" });
+  expect(read("https://peaam.com/", { summary: "Notes", cover })).toEqual({ ...plain("https://peaam.com/"), SummaryEncrypted: "Notes", MetadataData: '{"small_icons":false}', PreviewImages: ["stored"], PreviewWidths: [1024], PreviewHeights: [538], PreviewScales: [1], PreviewScaleWhenDrawings: [1], PreviewAppearances: [0], PreviewUpdateDate: 5 });
+  expect(read("https://news.ycombinator.com")).toEqual({ ...plain("https://news.ycombinator.com"), MetadataData: '{"small_icons":true}' });
+  expect(read("https://maps.apple.com/?q=Lisbon")).toEqual(plain("https://maps.apple.com/?q=Lisbon"));
+});
+
+test("the reply names a line that reads differently, and not a file whose name lost its brackets", () => {
+  expect(differing('![Font [ licensed ].ttf](attachment:A "large")', '![Font [ licensed ].ttf](attachment:A "large")'.replace("attachment:A", "https://peaam.com/f.ttf"), [["https://peaam.com/f.ttf", "A"]])).toBe("");
+  expect(differing("![Font licensed .ttf](attachment:A)\ntotal = 80", "![Font [ licensed ].ttf](attachment:A)\ntotal = 70")).toEndWith(":\ntotal = 80");
 });
 
 test("a drawing reads back as drawn, and a changed shape leaves the others' strokes alone", () => {

@@ -99,6 +99,7 @@ A note is one markdown document, and each line break is a paragraph. Beyond stan
 | `![name](url "small\|large")` | Preview card |
 | `![name](attachment:id "small\|medium\|large")` | Resize, copy or bring back a file. `medium` is for PDFs and scans. |
 | `name = value`, one per line | Math with its result |
+| `12 + 30 = 42`, `name * 2 = 80`, also inside a sentence | A live answer. Over plain numbers it is live only when it is right. |
 | `<svg>` on its own lines | Drawing |
 
 - Two spaces before a line, plain or in a list, stand it one level in.

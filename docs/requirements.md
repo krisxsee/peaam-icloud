@@ -85,7 +85,7 @@ Read and write what Apple Notes has:
 - **Color and code:** five highlight colors, orange by default, code block that keeps its language.
 - **Tables:** inline styles in cells, rows and columns added and removed.
 - **Links:** plain, small or large preview, small by default. Note links follow renames. Hashtags are real tags, and #café and #cafe are one.
-- **Math:** written as an expression with its result.
+- **Math:** written as an expression with its result, live on its own line, in a list or inside a sentence.
 ## Files
 - Files of any type attach from the web by their own address, full size under their names, up to 25 MB. A page's main photo attaches from the page.
 - Files copy, move, leave and change preview size.

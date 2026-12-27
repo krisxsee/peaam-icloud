@@ -22,6 +22,10 @@
 - A line you type while AI works stays when AI rewrites the note or sends the same undo twice, also when another chat read the note in between.
 - When AI sends a change twice, a line you ticked, edited or moved in between isn't added again.
 - When you and AI move the same lines or change the same table at once, nothing is lost or doubled.
+- Every calculation AI writes with its answer is live, also without a name, inside a sentence, in a list or with units.
+- A bold total in a heading no longer shows stray asterisks.
+- Link cards AI adds show the page's picture and description, and AI sees each card at the size Notes shows it.
+- AI no longer hears that you changed a table, or that a link in it was lost, when nothing changed.
 - Links with no text show their address, and ``` typed as text stays text.
 ### Security
 - A note you lock closes its earlier versions to AI too.

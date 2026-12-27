@@ -11,7 +11,6 @@ import { applyTextEdit, buildInitialNoteDocument, computeSplices, encodeNoteDocu
 import { formatsRoundTripEqual, PLAIN_STYLE, type FormatParagraph } from "../apple/codec/noteFormat";
 import { codeScanner, HASHTAG_RE } from "../apple/codec/parseNoteMarkdown";
 import { compressNoteDocument, decompressNoteDocument } from "../apple/codec/noteText";
-import { renderNoteMarkdown } from "../apple/codec/renderNoteMarkdown";
 import { applyTableEdit } from "../apple/codec/tableEdit";
 import { buildTableDocument } from "../apple/codec/tableSeed";
 import { decodeViewSize, encodeViewSize, userSpecificRecordName, type ViewSize } from "../apple/codec/attachmentViewSize";
@@ -20,7 +19,7 @@ import { RETRY_MS } from "../config";
 import { calls, grants, kept, noteIndex, replicaId } from "../store";
 import { applyEdits, CARD_LINES, cardDisplay, drawingLine, EditRefused, Fault, fileDisplay, formatEmbedMarker, fromMarkdown, LIST_ITEM, normalize, ROW, SEPARATOR, svgId, toMarkdown, withDrawings, withSize, withSvgs, type Edit, type Unfit } from "./edit";
 import { asLink, draft, standing, linkPin, linkTitle, type Draft, type DraftContext, type Use } from "./draft";
-import { distance, INVISIBLE_RE, layoutNote, merge, readBy, tableRuns, type Kept, type Layout } from "./layout";
+import { distance, INVISIBLE_RE, merge, readBy, readLayout, tableRuns, type Kept, type Layout } from "./layout";
 import { DEFAULT_FOLDER, QUICK_NOTES, STILL_READING, UNPLACED, descendants, fixedFolder, isTrash, titleKey, titleOf, placement, stamp, embedText, folderPath, noteById, refreshFolders, refreshIndex, rememberFolder, sharedTitle, rememberMaps, rememberNote, rememberOwner, rememberPlacement, rememberTag, replicaMaps, syncIndex, type AccountIndex, type Embed, type NoteMeta, type ReplicaMaps, type Seen } from "./index";
 import { allowedFolders, defaultFolder } from "./scope";
 import { findFolder } from "./search";
@@ -29,7 +28,7 @@ import { gate, Late } from "./worker";
 import { away, type Block, download, downloads, draw, FAULT, type FileJob, FILES_URL, notLoaded, openFile, placedPicture } from "./files";
 import { alert } from "../alert";
 import { drawingPng } from "./preview";
-import { cardMetadataSize, dividerRecord, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, linkTargetId, newId, resultRecord, resultText, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
+import { dividerRecord, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, linkTargetId, newId, resultRecord, resultShown, resultText, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
 import { fetchAddress, type Fetched } from "./web";
 
 export class NotFound extends Error {}
@@ -132,9 +131,9 @@ const drawn = (accountId: string, job: DrawJob) => withLock(`${accountId}:draw`,
 // An address whose path ends like a file other than a web page is fetched even when the note already links it. A site's
 // own name doesn't count: obsidian.md serves a page.
 const fileNamed = (url: string) => { const uti = utiOfName(url.replace(/^https?:\/\/[^/?#]*|[?#].*/g, "")); return !!uti && mimeOf(uti) !== "text/html"; };
-// The size an embed shows: the stored one, else Apple's default, or a card's from its metadata.
-const shownSize = (uti: string, att: CloudKitRecord | undefined, stored?: ViewSize) =>
-  stored ?? (uti === URL_PREVIEW_UTI ? cardMetadataSize(decodeField(att?.fields.MetadataData?.value)) : sizesOf(uti).length ? defaultSizeOf(uti) : undefined);
+// The size an embed shows: the stored one, else Apple's, large for all.
+const APPLE_SIZE: ViewSize = "large";
+const shownSize = (uti: string, stored?: ViewSize) => stored ?? (sizesOf(uti).length ? APPLE_SIZE : undefined);
 
 // Each account's newest notes stay in memory, so the next read or write of one needs no fetch.
 const SEEN_LIMIT = 100;
@@ -248,9 +247,19 @@ function byText<T>(list: [string, T][]): (text: string) => T | undefined {
   return (text) => left.get(text)?.shift();
 }
 
+/** The cells of `grid` that stay as Apple stored them: a row that reads the same, wherever it moved, and in the other rows a cell. */
+export function storedCells(grid: FormattedCell[][], current: FormattedCell[][], embedText: (id: string) => string | undefined): (FormattedCell | undefined)[][] {
+  const shown = showCellEmbeds(current, (id) => embedText(id) ?? "");
+  const rowSeen = (row: FormattedCell[]) => row.map(cellSeen).join("\n");
+  const rowLeft = byText(shown.map((row, r): [string, FormattedCell[]] => [rowSeen(row), current[r]!]));
+  const rows = grid.map((row) => rowLeft(rowSeen(row)));
+  const cellLeft = byText(shown.flatMap((row, r) => (rows.includes(current[r]!) ? [] : row.map((cell, c): [string, FormattedCell] => [cellSeen(cell), current[r]![c]!]))));
+  return grid.map((row, r) => rows[r] ?? row.map((cell) => cellLeft(cellSeen(cell))));
+}
+
 // Turns #tags and [[note links]] in a cell's text into placeholders, shrinking each span. A link to no shared note becomes its title as plain text.
 const CELL_EMBED = new RegExp(`\\[\\[([^\\]\\n]+)\\]\\]|${HASHTAG_RE.source}`, "gu");
-function cellWithEmbeds(cell: FormattedCell, newTag: ((tag: string) => string) | null, newLink: (raw: string) => string | null): FormattedCell {
+export function cellWithEmbeds(cell: FormattedCell, newTag: ((tag: string) => string) | null, newLink: (raw: string) => string | null): FormattedCell {
   if (!cell.text.includes("#") && !cell.text.includes("[[")) return cell;
   const spans = cell.spans.length ? cell.spans : [{ ...PLAIN_STYLE, length: cell.text.length }];
   const starts = spans.map((_, i) => spans.slice(0, i).reduce((n, s) => n + s.length, 0));
@@ -319,10 +328,10 @@ async function decode(client: AppleClient, index: AccountIndex, record: CloudKit
     if (typeUti === HASHTAG_UTI) return decodeField(att?.fields.AltTextEncrypted?.value) || "#tag";
     if (typeUti === URL_PREVIEW_UTI) {
       const url = decodeField(att?.fields.URLStringEncrypted?.value);
-      return cardDisplay(decodeField(att?.fields.TitleEncrypted?.value) || url, url, shownSize(typeUti, att, storedSize)!);
+      return cardDisplay(decodeField(att?.fields.TitleEncrypted?.value) || url, url, shownSize(typeUti, storedSize)!);
     }
     if (typeUti === DIVIDER_UTI) return DIVIDER;
-    if (typeUti === MATH_RESULT_UTI) return decodeField(att?.fields.AltTextEncrypted?.value).replace(INVISIBLE_RE, "");
+    if (typeUti === MATH_RESULT_UTI) return resultShown(decodeField(att?.fields.AltTextEncrypted?.value)).replace(INVISIBLE_RE, "");
     if (typeUti === TABLE_UTI) {
       const bytes = tableBytes(att);
       try {
@@ -333,9 +342,9 @@ async function decode(client: AppleClient, index: AccountIndex, record: CloudKit
     const name = decodeAttachmentFilename(att?.fields.TitleEncrypted, id, typeUti);
     if (!attachments.some((a) => a.id === id)) attachments.push({ id, name, type: typeUti });
     const svg = alone.has(i) && svgs.get(id);
-    return svg ? drawingLine(svg) : fileDisplay(name, id, shownSize(typeUti, att, storedSize));
+    return svg ? drawingLine(svg) : fileDisplay(name, id, shownSize(typeUti, storedSize));
   });
-  const layout = classified.format ? layoutNote(classified.format, classified.markdownText, displays) : null;
+  const layout = classified.format ? readLayout(classified.format, displays) : null;
   const markdown = layout?.markdown ?? renderPlaceholders(classified.markdownText, displays).replace(INVISIBLE_RE, "");
   const readOnly = record.fields.TextDataAsset?.value != null ? "it stores its text as a separate asset" : classified.publishable ? undefined : classified.unpublishableReason ?? "its content has no markdown form";
   return { record, classified, layout, markdown, ...(readOnly ? { readOnly } : {}), displays, attachments, attachmentRecords, viewSizes, cellText };
@@ -721,17 +730,15 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
   const slots: EmbedSlot[] = [];
   const displays: string[] = [];
   const ops: (RecordUpdate | RecordCreate)[] = [];
-  // Note links typed in table cells resolve before any cell is built, as a line's do.
   const cellLinks = new Map<string, LinkTarget | null>();
-  for (const u of uses) if (u.kind === "table") for (const cell of u.grid.flat()) for (const m of cell.text.matchAll(/\[\[([^\]\n]+)\]\]/g)) {
-    if (cellLinks.has(m[1]!)) continue;
-    cellLinks.set(m[1]!, await ctx.link(m[1]!));
-  }
+  /** What each tag and note link made in a table cell reads as. */
+  const cellReads = new Map<string, string>();
   const newLink = (raw: string): string | null => {
     const target = cellLinks.get(raw);
     if (!target) return null;
     const id = newId();
     ops.push(linkRecord(id, noteId, target, now));
+    cellReads.set(id, wikilink(target.title, target.id));
     return id;
   };
   const uploads: Promise<(RecordCreate | RecordUpdate)[]>[] = [];
@@ -753,12 +760,12 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
   const resize = (id: string, uti: string, display: string, size?: ViewSize): string => {
     const want = size && fitSize(/^!\[([^\]]*)\]/.exec(display)?.[1] ?? id, uti, size);
     if (!want) return display;
-    if (want !== shownSize(uti, old?.attachmentRecords.get(id), old?.viewSizes.get(id))) sizes.set(id, want);
+    if (want !== shownSize(uti, old?.viewSizes.get(id))) sizes.set(id, want);
     return withSize(display, want);
   };
   const newFileSize = (id: string, name: string, uti: string, size?: ViewSize): ViewSize | undefined => {
     const want = fitSize(name, uti, size);
-    if (want && want !== defaultSizeOf(uti)) sizes.set(id, want);
+    if (want && want !== APPLE_SIZE) sizes.set(id, want);
     return want;
   };
 
@@ -775,7 +782,17 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
     return id;
   };
   // A new or changed cell gets its #tags and note links made real.
-  const cellFor = (cell: FormattedCell) => cellWithEmbeds(cell, index.ready ? newTag : null, newLink);
+  const cellTag = (tag: string) => { const id = newTag(tag); cellReads.set(id, `#${tag}`); return id; };
+  const cellFor = async (cell: FormattedCell) => {
+    for (const m of cell.text.matchAll(/\[\[([^\]\n]+)\]\]/g)) if (!cellLinks.has(m[1]!)) cellLinks.set(m[1]!, await ctx.link(m[1]!));
+    return cellWithEmbeds(cell, index.ready ? cellTag : null, newLink);
+  };
+  // Cells kept as stored stay; a link in any other is looked up, one after another, so a sync serves them all.
+  const cellsFor = async (grid: FormattedCell[][], stored: (FormattedCell | undefined)[][] = []) => {
+    const out: FormattedCell[][] = [];
+    for (const [r, row] of grid.entries()) { const cells: FormattedCell[] = []; for (const [c, cell] of row.entries()) cells.push(stored[r]?.[c] ?? (await cellFor(cell))); out.push(cells); }
+    return out;
+  };
 
   for (const u of uses) {
     switch (u.kind) {
@@ -786,18 +803,13 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
         break;
       }
       case "table": {
+        let grid: FormattedCell[][];
         if (u.slot !== undefined) {
           const s = oldSlots[u.slot]!;
           const att = s.kind === "attachment" ? old!.attachmentRecords.get(s.ref.attachmentIdentifier) : undefined;
           if (!att || att.deleted || !att.recordChangeTag) throw new Conflict("A table in this note is missing or unreadable. Read the note again.");
           const current = currentGrid(att);
-          const shown = showCellEmbeds(current, (id) => old!.cellText.get(id) ?? "");
-          // A row that reads the same stays as Apple stored it, wherever it moved; in the other rows, a cell does.
-          const rowSeen = (row: FormattedCell[]) => row.map(cellSeen).join("\n");
-          const rowLeft = byText(shown.map((row, r): [string, FormattedCell[]] => [rowSeen(row), current[r]!]));
-          const rows = u.grid.map((row) => rowLeft(rowSeen(row)));
-          const cellLeft = byText(shown.flatMap((row, r) => (rows.includes(current[r]!) ? [] : row.map((cell, c): [string, FormattedCell] => [cellSeen(cell), current[r]![c]!]))));
-          const grid = u.grid.map((row, r) => rows[r] ?? row.map((cell) => cellLeft(cellSeen(cell)) ?? cellFor(cell)));
+          grid = await cellsFor(u.grid, storedCells(u.grid, current, (id) => old!.cellText.get(id)));
           if (grid.some((row, r) => row.some((cell, c) => cell !== current[r]?.[c])) || grid.length !== current.length || grid[0]?.length !== current[0]?.length) {
             const table = updatedTable(att, grid, replica);
             if (table) {
@@ -807,10 +819,11 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
           slots.push(s);
         } else {
           const id = newId();
-          ops.push(tableRecord(id, noteId, buildTableDocument(u.grid.map((row) => row.map((cell) => cellFor(cell))), replica).toString("base64"), now, tableSummary(u.grid), versionMap));
+          grid = await cellsFor(u.grid);
+          ops.push(tableRecord(id, noteId, buildTableDocument(grid, replica).toString("base64"), now, tableSummary(u.grid), versionMap));
           slots.push(attachmentSlot(id, TABLE_UTI));
         }
-        displays.push(renderMarkdownTable(u.grid).replace(INVISIBLE_RE, ""));
+        displays.push(renderMarkdownTable(showCellEmbeds(grid, (id) => cellReads.get(id) ?? old?.cellText.get(id) ?? "")).replace(INVISIBLE_RE, ""));
         break;
       }
       case "file": {
@@ -820,7 +833,7 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
           if (s.kind !== "attachment") throw new Error("A file slot lost its reference.");
           slots.push(s);
           const id = s.ref.attachmentIdentifier;
-          const shown = shownSize(s.ref.typeUti, old!.attachmentRecords.get(id), old!.viewSizes.get(id));
+          const shown = shownSize(s.ref.typeUti, old!.viewSizes.get(id));
           displays.push(resize(id, s.ref.typeUti, fileDisplay(oldName(id), id, shown), u.size));
           break;
         }
@@ -900,8 +913,8 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
         if (got.kind === "page") {
           const title = u.alt.trim() || got.title || u.url;
           const size = fitSize(title, URL_PREVIEW_UTI, u.size)!;
-          ops.push(urlPreviewRecord(id, noteId, u.url, title, size, now, versionMap));
-          sizes.set(id, size);
+          uploads.push(urlPreviewRecord(client, id, noteId, { url: u.url, title, summary: got.summary, cover: got.cover }, now, versionMap).then((card) => [card]));
+          if (size !== APPLE_SIZE) sizes.set(id, size);
           slots.push(attachmentSlot(id, URL_PREVIEW_UTI));
           displays.push(cardDisplay(title, u.url, size));
         } else {
@@ -937,7 +950,7 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
         const id = newId();
         ops.push(resultRecord(id, noteId, u.value, now));
         slots.push(attachmentSlot(id, MATH_RESULT_UTI));
-        displays.push(resultText(u.value).replace(INVISIBLE_RE, ""));
+        displays.push(resultShown(resultText(u.value)));
         break;
       }
       case "unknown": {
@@ -971,7 +984,7 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
   const embeds = embedsOf(slots, written, (cell) => old?.cellText.get(cell) ?? (embedText("", written.get(cell)) || undefined));
 
   const paragraphs = standing(drafts);
-  const after = layoutNote(paragraphs, renderNoteMarkdown(paragraphs), displays).markdown;
+  const after = readLayout(paragraphs, displays).markdown;
   return { paragraphs, text: paragraphs.map((p) => p.text).join("\n"), slots, ops, sizes, after, embeds, newTags, warnings, sources: downloaded, keep, pictures: await Promise.all(pictures) };
 }
 
@@ -1158,11 +1171,11 @@ function rememberWrite(client: AppleClient, index: AccountIndex, noteId: string,
 }
 
 // A line's words alone, without markup or the names Notes gives files and links.
-const wordsOf = (line: string) => (/^\|[\s:|-]+\|$/.test(line.trim()) ? "" : line.replace(/!?\[[^\]\n]*\]\(([^\s)]+)[^)\n]*\)/g, "$1").replace(/\\?\|note:[\w-]+(?=\]\])/g, "").replace(/<\/?[a-z][^>]*>|[#*_~=`\\[\]\s]/g, ""));
+const wordsOf = (line: string) => (/^\|[\s:|-]+\|$/.test(line.trim()) ? "" : line.replace(/!?\[(?:[^[\]\n]|\[[^[\]\n]*\])*\]\(([^\s)]+)[^)\n]*\)/g, "$1").replace(/\\?\|note:[\w-]+(?=\]\])/g, "").replace(/<\/?[a-z][^>]*>|[#*_~=`\\[\]\s]/g, ""));
 // The lines that differ from what was sent, so the AI needs no read to check.
 const listed = (head: string, lines: string[], most = 8) => (lines.length ? `\n${head}\n${lines.slice(0, most).join("\n")}${lines.length > most ? `\n…and ${lines.length - most} more lines.` : ""}` : "");
 const AS_SENT = " The note reads as sent.";
-const differing = (after: string, sent: string, sources: [string, string][] = [], head = "Now reads differently from what was sent:") => {
+export const differing = (after: string, sent: string, sources: [string, string][] = [], head = "Now reads differently from what was sent:") => {
   // Only a file line turns its address into the attachment; a plain link stays as sent.
   const own = new Set(sent.split("\n").map((l) => wordsOf(l.startsWith("![") ? sources.reduce((t, [url, id]) => t.replaceAll(url, url.startsWith("http") ? `attachment:${id}` : id), l) : l)));
   // A drawing's picture in the reply shows it, so its lines stay out.
