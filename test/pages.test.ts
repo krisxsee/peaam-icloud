@@ -45,7 +45,8 @@ const until = async (js: string) => { for (let i = 0; i < 100; i++) { if (await 
 const go = (path: string) => view.navigate(site.url.origin + path);
 const box = (folder: string) => `label:has([value="${folder}"])`;
 const share = () => see<[string, boolean]>(`[share.textContent, share.disabled]`);
-const post = async () => { for (let i = 0; i < 100 && !sent; i++) await Bun.sleep(20); return sent; };
+// Waits for the page after the form too: opening the next one while it loads cancels that.
+const post = async () => { await until(`document.title === "Sent" && document.readyState === "complete"`); return sent; };
 
 test("ticking a folder ticks what is inside, the button counts, and exactly those are sent", async () => {
   await go("/folders");
