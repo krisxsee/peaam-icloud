@@ -1,6 +1,7 @@
 # Changelog
 ## Unreleased
 ### Changed
+- When your undo request fits several versions, AI restores the latest and offers the others.
 - Math AI writes is saved as text, and Apple Notes works out its answers on your device.
 - AI sees the time a note last changed.
 - AI checks your recent edits before it answers from your notes. The README has a line to paste into Claude's instructions.

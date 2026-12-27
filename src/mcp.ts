@@ -193,7 +193,7 @@ function historyText(ref: string, list: Awaited<ReturnType<typeof noteVersions>>
   const all = list.map((v, i) => [`${isoTime(v.at)}, ${ago(v.at)}, ${v.made}${i === list.length - 1 ? ", oldest kept" : ""}:`, ...some("-", v.removed), ...some("+", v.added)].join("\n"));
   let room = NOTE_PART;
   const fit = all.filter((v) => (room -= v.length) > 0), left = all.length - fit.length;
-  return [`${ref}, versions newest first, each with what it changed from the one below it. To go back to before a change, pass edit restore and the time of the version below it; later changes leave and stay here as versions. history with a time reads that version whole, with the files the note no longer has, so look there before you restore. When several fit the request, ask the user which, by when it was and what changed.`,
+  return [`${ref}, versions newest first, each with what it changed from the one below it. To go back to before a change, pass edit restore and the time of the version below it; later changes leave and stay here as versions. history with a time reads that version whole, with the files the note no longer has, so look there before you restore. When several fit the request, restore the latest, then name the others by when they were and what changed, and offer them.`,
     ...fit, ...(left ? [`${left} older version(s) not shown: ${list.slice(fit.length).map((v) => isoTime(v.at)).join(", ")}.`] : [])].join("\n");
 }
 // A version's age, since the user's time zone is unknown.

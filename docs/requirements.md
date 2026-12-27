@@ -6,7 +6,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - The Apple password stays in the browser.
 - One account never sees or changes another's data.
 - The user's AI sends a report only after the user says yes, with no note text or personal data.
-- Signing out all devices in Settings, or 30 idle days, deletes everything about the user. The notes stay in Apple as they are, and the screen says so first.
+- Signing out all devices in Settings, or 30 idle days, deletes everything Peaam keeps about the user. The notes stay in Apple as they are, and the screen says so first.
 - Settings lists each signed-in device by its kind and last visit, and any of them can be disconnected. That ends only that device: the account and its AI apps stay.
 - When the Apple password changes, the account starts fresh: folder choices stay, apps connect again.
 ## Speed
