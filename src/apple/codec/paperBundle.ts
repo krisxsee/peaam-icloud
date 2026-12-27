@@ -579,9 +579,20 @@ const heightOf = (drawing: Ref) => {
   return r ? new DataView(r.buffer, r.byteOffset, 32).getFloat64(24, false) : 0;
 };
 
+// Where a shape shows: its frame and its points, stored as parts of the frame, as a bubble's tail lies outside it. A line shows at its points alone.
+const reach = (type: Uint8Array | undefined, x: number, y: number, width: number, height: number) => {
+  const kind = field(type, 12), points = fields(field(field(kind, 2), 14), 2).flatMap((p): [number, number][] => { const at = field(p, 4); if (at?.length !== 16) return []; const v = new DataView(at.buffer, at.byteOffset, 16); return [[x + v.getFloat64(0, false) * width, y + v.getFloat64(8, false) * height]]; });
+  // A bent line's middle point lies on its curve, which can pass beyond all three.
+  const [from, mid, to] = points, bent = points.length === 3 ? Array.from({ length: 17 }, (_, i): [number, number] => { const t = i / 16, at = (k: 0 | 1) => (1 - t) * (1 - 2 * t) * from![k] + 4 * t * (1 - t) * mid![k] + t * (2 * t - 1) * to![k]; return [at(0), at(1)]; }) : points;
+  const all = values(kind, 1)[0] === 2 && points.length > 1 ? bent : [[x, y], [x + width, y + height], ...points], [xs, ys] = [all.map((p) => p[0]!), all.map((p) => p[1]!)], left = Math.min(...xs), top = Math.min(...ys);
+  return { x: left, y: top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
+};
+
 export type ReadText = { id: string; text: string; anchor: "start" | "middle" | "end"; x: number; y: number; width: number; size: number; color: [number, number, number, number] };
-/** A drawing back to front, by record id: canvas elements (a stroke, or strokes moved together) and text boxes. */
-export type PaperRead = { items: { id: string; strokes: StrokeInput[] }[]; texts: ReadText[]; height: number };
+/** A photo or shape placed on a device, which an edit keeps or removes whole. */
+export type Placed = { id: string; kind: "photo" | "shape"; x: number; y: number; width: number; height: number };
+/** A drawing back to front, by record id: canvas elements (a stroke, or strokes moved together), text boxes, and placed photos and shapes. */
+export type PaperRead = { items: { id: string; strokes: StrokeInput[] }[]; texts: ReadText[]; placed: Placed[]; height: number };
 /** A drawing's elements and text boxes in page order; none when its file holds no readable drawing. */
 export function readPaper(asset: Uint8Array): PaperRead | undefined {
   try {
@@ -656,7 +667,7 @@ export function readPaper(asset: Uint8Array): PaperRead | undefined {
       if (!strokes.length) { console.warn("[paper] unreadable drawing: a listed element holds no readable stroke"); return; }
       items.push({ id: hex(id), strokes });
     }
-    const texts: ReadText[] = [];
+    const texts: ReadText[] = [], placed: Placed[] = [];
     for (const id of listed(rows.get(hex(drawing.Id)))) {
       // Text box parts are found by key, since a device may reorder them. An unreadable part makes the whole drawing unreadable, so an edit never drops it.
       const box = row(id), byKey = new Map(box ? keyed(box.body).map(({ key, e }) => [key, e]) : []);
@@ -664,8 +675,9 @@ export function readPaper(asset: Uint8Array): PaperRead | undefined {
       const inner = field(byKey.get("secondaryProperties"), 4), names = box ? box.keys : [];
       const body = field(fields(inner, 2)[packed(field(inner, 1)).findIndex((k) => names[k] === "text")], 5);
       const words = field(body, 1);
-      if (!box || !frame || frame.length < 32 || !words) { console.warn("[paper] unreadable drawing: a listed text box the reader cannot read"); return; }
-      const f = new DataView(frame.buffer, frame.byteOffset, 32), [x, y, width] = [0, 8, 16].map((o) => f.getFloat64(o, false)) as [number, number, number];
+      if (!box || !frame || frame.length < 32) { console.warn("[paper] unreadable drawing: a listed element without a place"); return; }
+      const f = new DataView(frame.buffer, frame.byteOffset, 32), [x, y, width, height] = [0, 8, 16, 24].map((o) => f.getFloat64(o, false)) as [number, number, number, number];
+      if (!words?.length) { placed.push({ id: hex(id), ...(byKey.has("image") ? { kind: "photo", x, y, width, height } : { kind: "shape", ...reach(field(field(byKey.get("type"), 1), 2), x, y, width, height) }) }); continue; }
       let size = 18, anchor: ReadText["anchor"] = "start", color: ReadText["color"] = [0, 0, 0, 1];
       const runs = fields(field(body, 6), 2);
       for (const run of runs) {
@@ -676,19 +688,19 @@ export function readPaper(asset: Uint8Array): PaperRead | undefined {
       }
       texts.push({ id: hex(id), text: text(words), anchor, x, y, width, size, color });
     }
-    if (!items.length && !texts.length) console.warn(`[paper] nothing on the page among ${rows.size} records`);
+    if (!items.length && !texts.length && !placed.length) console.warn(`[paper] nothing on the page among ${rows.size} records`);
     // A file with strokes but none found on the page is unreadable, so an edit never loses them.
     const filed = [...rows.values()].filter((r) => pointsOf(r.body)).length;
     if (filed && !items.length) { console.warn(`[paper] unreadable drawing: ${filed} strokes in the file, none on the page, canvas ${canvas ? "list empty" : "missing"}`); return; }
-    return { items, texts, height: heightOf(drawing) };
+    return { items, texts, placed, height: heightOf(drawing) };
   } catch (e) {
     console.warn("[paper] unreadable drawing:", e instanceof Error ? e.message : e);
     return undefined;
   }
 }
 
-/** A drawing after an edit, back to front: elements and text boxes kept by record id, or new ones. The page grows to `height`. */
-export type PaperEdit = { items: (string | StrokeInput)[]; texts: (string | TextInput)[]; height: number };
+/** A drawing after an edit, back to front: elements and text boxes kept by record id, or new ones, and the placed photos and shapes that stay. The page grows to `height`. */
+export type PaperEdit = { items: (string | StrokeInput)[]; texts: (string | TextInput)[]; placed: string[]; height: number };
 
 /**
  * Edits the drawing in place, as a device does: kept records stay byte for byte, a dropped element leaves its list and
@@ -759,13 +771,13 @@ export function editPaper(asset: Uint8Array, edit: PaperEdit, replica: Uint8Arra
     const oldTexts = childIds(drawing).filter((id) => !same(id, canvas.Id));
     // A drawing with no text boxes gets its list only when one is added.
     const textIds: string[] = [];
-    const texts = !edit.texts.length && !listOf(bodyOf(drawing)) ? [] : apply(drawing, "subelements", edit.texts.map((t) => {
+    const texts = !edit.texts.length && !listOf(bodyOf(drawing)) ? [] : apply(drawing, "subelements", [...edit.placed, ...edit.texts.map((t) => {
       if (typeof t === "string") return textIds.push(t), t;
       const id = objectId(uuid());
       textIds.push(hex(id));
       fresh.push({ Id: id, Version: version(clocks([clock++, 1]), replica), RetainCount: 1, ChildRetainCounts: null, Data: textRow(t) });
       return len(12, concat(vi(1, 5), len(2, ref(id))));
-    }));
+    })]);
     // The drawing lists its text boxes and canvas as before, without the erased and with the new at the end.
     const kids = childIds(drawing).filter((id) => same(id, canvas.Id) || texts.some((t) => same(t, id)));
     drawing.ChildRetainCounts = childCounts([...kids, ...texts.filter((t) => !oldTexts.some((o) => same(o, t)))]);

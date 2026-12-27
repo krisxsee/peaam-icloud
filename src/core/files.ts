@@ -1,9 +1,9 @@
 import { ICLOUD } from "../apple/session";
 import { extOf, isReadable } from "../apple/codec/uti";
 import { alert } from "../alert";
-import type { DrawJob, DrawReply } from "./drawing";
+import { withPlaced, type DrawJob, type DrawReply, type Paper } from "./drawing";
 import { EditRefused } from "./edit";
-import { sizeOf } from "./preview";
+import { drawingPng, sizeOf } from "./preview";
 import { gate, inWorker, Late } from "./worker";
 
 // Opens files that anyone may have made. Nothing here touches accounts or the database, so src/files.ts runs it on servers of its own.
@@ -66,6 +66,12 @@ export const pack = (value: unknown) => JSON.stringify(value, function (this: an
 export const unpack = (json: string) => JSON.parse(json, (_, v) => (typeof v?.base64 === "string" ? Uint8Array.fromBase64(v.base64) : v));
 /** Reads or writes a drawing. One already in the note opens on a file server; a new one is all ours. */
 export const draw = async (job: DrawJob): Promise<DrawReply> => (FILES_URL && job.bytes ? unpack(await (await away("/draw", pack(job), AbortSignal.timeout(20_000))).text()) : drawing(() => drawn(job)));
+/** An edited drawing's picture, its photos and shapes cut from Apple's picture `before` the edit, which opens on a file server. */
+export const placedPicture = async (paper: Paper, before: Uint8Array): Promise<Uint8Array> => {
+  if (FILES_URL) return new Uint8Array(await (await away("/picture", pack({ paper: { ...paper, bytes: new Uint8Array() }, before }), AbortSignal.timeout(20_000))).arrayBuffer());
+  const size = await sizeOf(before);
+  return drawingPng(size ? withPlaced(paper, { bytes: before, ...size }) : paper.picture);
+};
 /** A picture's size as shown; none when it is damaged. */
 export const pictureSize = async (bytes: Uint8Array): ReturnType<typeof sizeOf> => (FILES_URL ? await (await away("/size", bytes as Uint8Array<ArrayBuffer>, AbortSignal.timeout(20_000))).json() as Awaited<ReturnType<typeof sizeOf>> : sizeOf(bytes));
 

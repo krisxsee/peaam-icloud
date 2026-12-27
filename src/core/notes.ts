@@ -26,7 +26,7 @@ import { allowedFolders, defaultFolder } from "./scope";
 import { findFolder } from "./search";
 import type { DrawJob, DrawReply, KeptDrawing } from "./drawing";
 import { gate, Late } from "./worker";
-import { away, type Block, download, downloads, draw, FAULT, type FileJob, FILES_URL, notLoaded, openFile } from "./files";
+import { away, type Block, download, downloads, draw, FAULT, type FileJob, FILES_URL, notLoaded, openFile, placedPicture } from "./files";
 import { alert } from "../alert";
 import { drawingPng } from "./preview";
 import { cardMetadataSize, dividerRecord, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, linkTargetId, newId, resultRecord, resultText, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
@@ -106,14 +106,17 @@ const fileKey = (fields: Record<string, unknown> | undefined) => {
   const sum = ((fields?.PaperDatabase as { value?: { fileChecksum?: unknown } } | undefined)?.value)?.fileChecksum;
   return typeof sum === "string" ? `paperfile:${sum}` : undefined;
 };
+// Download links expire, so the record in memory is asked for again.
+const fileIn = async (client: AppleClient, att: CloudKitRecord, field: "PaperDatabase" | "FallbackImage") => {
+  const [fresh] = await client.lookup([att.recordName]), asset = parseAssetField(fresh?.fields[field]);
+  const bytes = asset ? await download(asset.downloadURL) : undefined;
+  if (asset) calls.apple(client.accountId, "download", bytes ? "ok" : "none");
+  return bytes;
+};
 const strokeFile = async (client: AppleClient, att: CloudKitRecord | undefined) => {
   const key = fileKey(att?.fields), known = key ? kept.get<string>(client.accountId, key) : null;
   if (known) return new Uint8Array(Buffer.from(known, "base64"));
-  // Download links expire, so the record in memory is asked for again.
-  const [fresh] = att ? await client.lookup([att.recordName]) : [];
-  const asset = parseAssetField(fresh?.fields.PaperDatabase);
-  const bytes = asset ? await download(asset.downloadURL) : undefined;
-  if (asset) calls.apple(client.accountId, "download", bytes ? "ok" : "none");
+  const bytes = att && (await fileIn(client, att, "PaperDatabase"));
   if (bytes && key) kept.put(client.accountId, key, Buffer.from(bytes).toString("base64"));
   return bytes;
 };
@@ -878,9 +881,10 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
         if (!("made" in reply)) throw new Fault("The drawing did not draw.");
         const { paper, kept: parts, svg, left } = reply.made;
         if (left.length) warnings.push(`The drawing leaves out what ink can't draw: ${left.join(", ")}.`);
-        const png = drawingPng(paper.picture);
+        // Photos and shapes show in the picture until a device draws its own; without Apple's picture they are only missing there.
+        const png = paper.placed.length && att ? fileIn(client, att, "FallbackImage").then((before) => (before ? placedPicture(paper, before) : drawingPng(paper.picture))).catch((e) => { console.warn(`[paper] ${id} picture without its photos:`, e instanceof Error ? e.message : e); return drawingPng(paper.picture); }) : drawingPng(paper.picture);
         pictures.push(png);
-        uploads.push(paperRecord(client, id, paper, png, noteId, now, versionMap).then((record) => {
+        uploads.push(paperRecord(client, id, paper, png, noteId, now, versionMap, att).then((record) => {
           const file = fileKey(record.fields);
           keep.push([partsKey(id), parts], ...(file ? [[file, Buffer.from(paper.bytes).toString("base64")] as [string, string]] : []));
           return [record];

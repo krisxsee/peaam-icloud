@@ -104,8 +104,8 @@ A note is one markdown document, and each line break is a paragraph. Beyond stan
 - Two spaces before a line, plain or in a list, stand it one level in.
 - Headings deeper than ### land as ###.
 - A `[[Title]]` with no matching note stays text.
-- Table column alignment is left out, and the reply says so.
 - Inline code lands as plain words, as Notes has no such style. A `#` or `[[` in it stays text.
+- Table column alignment is left out, and the reply says so.
 - Where markdown would misread a style, it reads as `<b>`, `<i>` or `<s>`.
 ## Drawing
 The guide in `src/mcp.ts` teaches the AI to draw. This is the contract:
@@ -117,4 +117,5 @@ The guide in `src/mcp.ts` teaches the AI to draw. This is the contract:
 - Create and edit reply with a picture of each new drawing.
 - It reads as a file, with its picture, as code with `svg`. The AI's own shapes read as written until a device changes them, a person's strokes as paths.
 - An edit lands in the same spot under a new id, and unchanged elements keep their strokes. A person's stroke stays whole under a shape drawn over it.
+- Photos and shapes placed on a device read as `<image id alt="photo|shape">` with their place. An edit keeps each one whole or, when left out, removes it. Moving one is refused.
 - A drawing with strokes the service can't place reads as a file and stays untouched.

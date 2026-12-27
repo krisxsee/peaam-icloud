@@ -1,9 +1,9 @@
-import { buildPaperAsset, editPaper, INKS, nibWidth, readPaper, type Ink, type PaperRead, type StrokeInput, type TextInput } from "../apple/codec/paperBundle";
+import { buildPaperAsset, editPaper, INKS, nibWidth, readPaper, type Ink, type PaperRead, type Placed, type StrokeInput, type TextInput } from "../apple/codec/paperBundle";
 import { EditRefused } from "./edit";
 import { decodeEntities } from "./web";
 
-/** A drawing ready to attach: stroke file, canvas size, the box around its strokes, and an svg picture. */
-export type Paper = { bytes: Uint8Array; width: number; height: number; bounds: { x: number; y: number; width: number; height: number }; picture: string };
+/** A drawing ready to attach: stroke file, canvas size, the box around its strokes, an svg picture, and the photos and shapes that picture lacks. */
+export type Paper = { bytes: Uint8Array; width: number; height: number; bounds: { x: number; y: number; width: number; height: number }; picture: string; placed: Placed[] };
 
 type Point = [number, number];
 type Matrix = [number, number, number, number, number, number];
@@ -778,8 +778,8 @@ const normal = (fragment: string) => fragment.replace(/\s+/g, " ").replace(/\s*(
 type Box = { text: string; anchor: "start" | "middle" | "end"; x: number; y: number; width: number; size: number; color: Color };
 
 /** A drawing ready to attach: its stroke file, size and picture. In the picture a stroke in one place is a dot and text lies under strokes, as Notes paints it. */
-function paperOf(bytes: Uint8Array, strokes: StrokeInput[], texts: Box[], height: number): Paper {
-  const boxes = texts.map((t): Point[] => [[t.x, t.y], [t.x + t.width, t.y + t.size * 1.2]]);
+function paperOf(bytes: Uint8Array, strokes: StrokeInput[], texts: Box[], height: number, placed: Placed[] = []): Paper {
+  const boxes = [...texts.map((t): Point[] => [[t.x, t.y], [t.x + t.width, t.y + t.size * 1.2]]), ...placed.map((p): Point[] => [[p.x, p.y], [p.x + p.width, p.y + p.height]])];
   // Notes shows the drawing cut to this box, so it takes in each line's width.
   const { minX, minY, maxX, maxY } = boundsOf([...strokes.map((s) => around([s.points], s.width / 2 + EDGE)), ...boxes]);
   const tall = Math.ceil(height);
@@ -787,9 +787,14 @@ function paperOf(bytes: Uint8Array, strokes: StrokeInput[], texts: Box[], height
   return {
     bytes, width: CANVAS, height: tall,
     bounds: { x: Math.floor(minX), y: Math.floor(minY), width: Math.ceil(maxX - minX), height: Math.ceil(maxY - minY) },
-    picture,
+    picture, placed,
   };
 }
+// Room around a shape for its line's width and arrowhead.
+const OUTLINE = 12;
+/** The drawing's picture with its photos and shapes cut from Apple's picture of the drawing before the edit, which shows the page at its full width. */
+export const withPlaced = ({ picture, placed }: Paper, before: { bytes: Uint8Array; width: number; height: number }): string =>
+  picture.replace('fill="white"/>', (page) => `${page}<clipPath id="placed">${placed.map((p) => { const room = p.kind === "shape" ? OUTLINE : 0; return `<rect x="${p.x - room}" y="${p.y - room}" width="${p.width + room * 2}" height="${p.height + room * 2}"/>`; }).join("")}</clipPath><image clip-path="url(#placed)" width="${CANVAS}" height="${(CANVAS / before.width) * before.height}" href="data:image/png;base64,${Buffer.from(before.bytes).toString("base64")}"/>`);
 
 /** An element the agent drew, with the records drawing it made, kept under the drawing's id. `seen` is how they looked then. */
 type KeptPart = { id: string; fragment: string; records: string[]; seen?: Look };
@@ -852,7 +857,7 @@ export function newDrawing(svg: string, id: string): Made {
 /**
  * A drawing as the agent reads it, in canvas points with its id on the svg: the agent's own elements as written while
  * all their records remain as they were drawn, other strokes as paths, strokes moved together as a group, text boxes as
- * text. Returns the svg, the records behind each element id, and which ids are the agent's own.
+ * text, placed photos and shapes as images. Returns the svg, the records behind each element id, and which ids are the agent's own.
  */
 export function drawingSvg(id: string, read: PaperRead, kept: KeptDrawing | null): { svg: string; records: Map<string, string[]>; own: Set<string> } {
   const present = new Set([...read.items.map((i) => i.id), ...read.texts.map((t) => t.id)]);
@@ -863,7 +868,7 @@ export function drawingSvg(id: string, read: PaperRead, kept: KeptDrawing | null
   // A device's move, recolor or retyped label shows as it is now. Apple rounds places, so 2 points off still counts as unmoved.
   const unmoved = ({ records, seen }: KeptPart) => { const now = seen && look(records); return !now || (now.words === seen.words && now.at.every((v, i) => Math.abs(v - seen.at[i]!) <= 2)); };
   for (const p of kept?.parts ?? []) if (p.records.every((r) => present.has(r)) && unmoved(p)) { order.set(p, order.size); for (const r of p.records) owner.set(r, p); }
-  const lines: { text: string; place?: number }[] = [], records = new Map<string, string[]>();
+  const lines: { text: string; place?: number }[] = read.placed.map((p) => ({ text: placedTag(p) })), records = new Map<string, string[]>();
   // The file lists text boxes apart from strokes, so the agent's go back in the order it wrote them.
   const show = (record: string, line: (id: string) => string, box = false) => {
     const p = owner.get(record);
@@ -878,8 +883,25 @@ export function drawingSvg(id: string, read: PaperRead, kept: KeptDrawing | null
   const path = (s: StrokeInput, id?: string) => `<path${id ? ` id="${id}"` : ""} d="${pathOf(s.points)}" fill="none" stroke="${hex(seen(s.color))}" stroke-width="${round(s.width)}"${s.color[3] < 1 ? ` stroke-opacity="${round(s.color[3])}"` : ""} ink="${s.ink}"/>`;
   for (const item of read.items) show(item.id, (sid) => (item.strokes.length === 1 ? path(item.strokes[0]!, sid) : `<g id="${sid}">${item.strokes.map((s) => path(s)).join("")}</g>`));
   for (const t of read.texts) show(t.id, (sid) => `<text id="${sid}" x="${round(t.x + anchorShift(t.anchor, t.width))}" y="${round(t.y + t.size * 0.95)}" font-size="${round(t.size)}" text-anchor="${t.anchor}" fill="${hex(seen(t.color))}">${escape(t.text)}</text>`, true);
-  const bottom = Math.max(read.height, ...read.items.flatMap((i) => i.strokes.flatMap((s) => s.points.map((p) => p[1] + s.width / 2))), ...read.texts.map((t) => t.y + t.size * 1.2));
+  const bottom = Math.max(read.height, ...read.items.flatMap((i) => i.strokes.flatMap((s) => s.points.map((p) => p[1] + s.width / 2))), ...read.texts.map((t) => t.y + t.size * 1.2), ...read.placed.map((p) => p.y + p.height));
   return { svg: [`<svg xmlns="http://www.w3.org/2000/svg" id="${id}"${kept?.dark ? ' mode="dark"' : ""}${kept?.look ?? ""} viewBox="0 0 ${CANVAS} ${Math.ceil(bottom)}">`, ...(kept?.brief ? [kept.brief] : []), ...nest(lines.flatMap((l) => top(l.text))), "</svg>"].join("\n"), records, own: new Set([...order.keys()].map((p) => p.id)) };
+}
+
+const placedTag = (p: Placed) => `<image id="${short(p.id)}" alt="${p.kind}" x="${round(p.x)}" y="${round(p.y)}" width="${round(p.width)}" height="${round(p.height)}"/>`;
+// An svg without the tags of placed photos and shapes, and the records of those it holds.
+function liftPlaced(svg: string, placed: Placed[]): { svg: string; stay: string[] } {
+  const stay: string[] = [];
+  let out = "", at = 0;
+  for (const n of below(parse(svg))) {
+    const p = n.tag === "image" && placed.find((q) => short(q.id) === n.a.id);
+    if (!p) continue;
+    const was = parse(placedTag(p))[0]!.a;
+    if (["x", "y", "width", "height"].some((k) => Number(n.a[k]) !== Number(was[k])) || n.a.transform) throw new EditRefused(`The ${p.kind} "${n.a.id}" was placed by the user and can only stay where it is or be left out. The user can move it in Notes.`);
+    out += svg.slice(at, n.from);
+    at = n.to;
+    stay.push(p.id);
+  }
+  return { svg: out + svg.slice(at), stay };
 }
 
 // An svg's top-level elements, each with all it holds.
@@ -915,10 +937,11 @@ export function redraw(asset: Uint8Array, id: string, svg: string, kept: KeptDra
   const read = readPaper(asset);
   if (!read) throw new EditRefused("This drawing holds strokes the service cannot read, so it stays as it is. To add to it, draw a new <svg> with no id.");
   const now = drawingSvg(id, read, kept);
-  const next = fitted(svg), said = saidById(next.parts), paints = paintById(next);
+  const { svg: drawnOver, stay } = liftPlaced(svg, read.placed);
+  const next = fitted(drawnOver), said = saidById(next.parts), paints = paintById(next);
   // An empty drawing draws nothing before.
   let was: Drawn | undefined;
-  try { was = inked(readSvg(now.svg, false), false, next.coarse); } catch (e) { if (!(e instanceof EditRefused)) throw e; }
+  try { was = inked(readSvg(liftPlaced(now.svg, read.placed).svg, false), false, next.coarse); } catch (e) { if (!(e instanceof EditRefused)) throw e; }
   const saidBefore = saidById(was?.parts ?? []), paintsBefore = was ? paintById(was) : saidBefore;
   // The user's strokes stay unless their own text changed. One of the agent's shapes also counts as changed when another
   // moves on or off it, and is drawn whole again.
@@ -935,12 +958,12 @@ export function redraw(asset: Uint8Array, id: string, svg: string, kept: KeptDra
   hidden(next.parts.length);
   const texts: (string | TextInput)[] = [], textAt: number[] = [];
   next.texts.forEach((t, i) => { const pid = next.parts[t.part]!.id; if (same(pid)) texts.push(...once(pid, "texts")); else { textAt[i] = texts.length; const { part: _, ...box } = t; texts.push(box); } });
-  const done = editPaper(asset, { items, texts, height: next.height }, replica, id);
+  const done = editPaper(asset, { items, texts, placed: stay, height: next.height }, replica, id);
   const left = new Map((kept?.parts ?? []).filter((p) => now.own.has(p.id) && same(p.id) && (placed.strokes.has(p.id) || placed.texts.has(p.id))).map((p) => [p.id, p]));
   const brief = next.brief ?? kept?.brief;
   const { read: after, ...made } = readBack(id, done.bytes, next, (after) => ({
     parts: keepParts(next, after, next.strokes.map((_, i) => (at[i] === undefined ? undefined : done.items[at[i]!])), next.texts.map((_, i) => (textAt[i] === undefined ? undefined : done.texts[textAt[i]!])), left),
     ...(next.dark && { dark: true }), ...(next.look && { look: next.look }), ...(brief && { brief }),
   }));
-  return { paper: paperOf(done.bytes, after.items.flatMap((i) => i.strokes), after.texts, Math.max(after.height, next.height)), ...made };
+  return { paper: paperOf(done.bytes, after.items.flatMap((i) => i.strokes), after.texts, Math.max(after.height, next.height), after.placed), ...made };
 }

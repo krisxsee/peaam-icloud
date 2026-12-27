@@ -210,6 +210,7 @@ const DRAWING_GUIDE = `Draw as a skilled illustrator: bold, expressive and finis
 - Inks: pencil (grainy, the default), pen, fountain, marker (see-through), monoline (one even width), crayon, watercolor (see-through washes, drawn as wide strokes). ink="..." and weight="thin|medium|thick" on the svg or any element set the tool and width.
 - Lines sway like a hand; sway="false" straightens them.
 - A gradient paints as its first color; a <pattern> fill repeats its tile inside the shape; filters, style blocks and images draw nothing.
+- An <image> that a drawing reads with is the user's own photo or shape: keep it as it is, or leave it out to remove it.
 - Text at least 14 tall. Notes paints text under all ink and a <mask> can't cut letters, so leave a shape that holds words, as a button, an outline.
 - Notes inverts lightness in dark mode, so vivid colors near 50% lightness stay put, and light or dark ones swap ends. When colors must stay as drawn, ask the user's theme; for dark put mode="dark" on the svg.`;
 

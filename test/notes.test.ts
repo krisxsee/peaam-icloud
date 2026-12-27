@@ -7,7 +7,7 @@ import { reconcileNoteFormat } from "../src/apple/codec/formatReconcile";
 import { findMarkdownTableBlocks } from "../src/apple/codec/markdownTable";
 import { applyTextEdit, buildInitialNoteDocument, encodeNoteDocument, parseNoteDocument, putStyles, type NoteDocument } from "../src/apple/codec/noteDocument";
 import { compressNoteDocument, decompressNoteDocument } from "../src/apple/codec/noteText";
-import { readPaper } from "../src/apple/codec/paperBundle";
+import { buildPaperAsset, readPaper } from "../src/apple/codec/paperBundle";
 import { applyTableEdit } from "../src/apple/codec/tableEdit";
 import { buildTableDocument } from "../src/apple/codec/tableSeed";
 import { draft, standing, type DraftContext } from "../src/core/draft";
@@ -192,6 +192,17 @@ test("a drawing reads back as drawn, and a changed shape leaves the others' stro
   expect([is.get("rail"), is.get("label")]).toEqual([was.get("rail"), was.get("label")]);
   expect(is.get("sun")).not.toEqual(was.get("sun"));
   expect(redraw(next.paper.bytes, "D", svg([moved[0]!], ' id="D"'), next.kept, OTHER).kept.parts.map((p) => p.id)).toEqual(["rail"]);
+});
+
+test("a photo or shape placed on a device stays through an edit, goes when left out, and is never moved", () => {
+  const box = { text: "", anchor: "start" as const, x: 100, y: 120, width: 160, height: 90, font: "Helvetica", family: "Helvetica", size: 18, color: [0, 0, 0, 1] as [number, number, number, number] };
+  const paper = buildPaperAsset({ id: "D", width: 768, height: 300, strokes: [{ points: [[10, 10], [60, 60], [90, 20]], ink: "pen", color: [0, 0, 0, 1], width: 4 }], texts: [box] }).bytes;
+  const was = readPaper(paper)!, svg = drawingSvg("D", was, null).svg, image = /<image [^>]*>/.exec(svg)![0];
+  expect(image).toContain('x="100" y="120" width="160" height="90"');
+  const over = redraw(paper, "D", svg.replace("</svg>", '<circle id="mine" cx="300" cy="200" r="40" fill="none" stroke="#ff0066"/></svg>'), null, OTHER), now = readPaper(over.paper.bytes)!;
+  expect([now.placed, now.items.length, now.items[0], over.left, over.svg.includes(image)]).toEqual([was.placed, 2, was.items[0]!, [], true]);
+  expect(readPaper(redraw(paper, "D", svg.replace(image, ""), null, OTHER).paper.bytes)!.placed).toEqual([]);
+  expect(() => redraw(paper, "D", svg.replace('x="100"', 'x="5"'), null, OTHER)).toThrow("only stay");
 });
 
 rule("a random drawing reads back as drawn, a change redraws that shape alone, and the user's own strokes stay", 60, (r, size) => {

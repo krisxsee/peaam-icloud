@@ -67,6 +67,7 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - `MinimumSupportedNotesVersion` follows the newest ink in `MetadataData`: 9 enhanced canvas only, 10 `hasNewInksKey`, 13 `hasNewInks2023Key`, 14 `hasNewInksSpring2024Key`, 15 `hasMathKey`.
 - Canvas: its record id is 0x02 plus the attachment's id. With another id, a device starts an empty canvas and keeps only the text boxes.
 - Root: the record `ff` names the drawing record in field 3, `default` or an id of its own.
+- Photos and shapes sit in the drawing's `subelements` list beside text boxes, each with a `frame`. A photo's file is not in the database: `PaperAssets` on the attachment lists it.
 - Only the drawing's listed children are on the page. An erased stroke keeps its record but leaves the list, or stays with retain count 0.
 - A device's pen stores no width and its marker width 0: both keep their size as the ink's weight.
 - An ink record may carry a `transform`, six big-endian doubles a, b, c, d, x, y, which moves and scales the stored points and width. Ink may sit down a chain of inherited styles.

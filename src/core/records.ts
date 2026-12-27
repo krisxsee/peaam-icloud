@@ -106,9 +106,13 @@ export function urlPreviewRecord(id: string, noteId: string, url: string, title:
 }
 
 // A drawing keeps its stroke file and picture on the Attachment itself, with no Media record. Reads see the picture until a device opens the note and renders its own.
-export async function paperRecord(client: AppleClient, id: string, paper: Paper, png: Promise<Uint8Array>, noteId: string, now: number, versionMap: VersionMap): Promise<RecordCreate> {
-  // Its new inks need Notes 10, the version a device writes for them.
-  return attachment(id, noteId, PAPER_UTI, now, { ...(await paperFields(client, id, paper, png)), PaperAssets: { value: [] }, MinimumSupportedNotesVersion: { value: 10 } }, versionMap);
+export async function paperRecord(client: AppleClient, id: string, paper: Paper, png: Promise<Uint8Array>, noteId: string, now: number, versionMap: VersionMap, before?: CloudKitRecord): Promise<RecordCreate> {
+  // The photos on an edited drawing are files Apple already stores, listed on its record.
+  const photos = ((before?.fields.PaperAssets?.value as unknown[] | undefined) ?? []).map((_, listIndex) => ({ recordName: before!.recordName, fieldName: "PaperAssets", listIndex }));
+  const [fields, assets] = await Promise.all([paperFields(client, id, paper, png), photos.length ? client.reuseAssets(photos) : []]);
+  // Its new inks need Notes 10, the version a device writes for them; what a device drew before may need a later one.
+  const version = Math.max(10, Number(before?.fields.MinimumSupportedNotesVersion?.value ?? 0));
+  return attachment(id, noteId, PAPER_UTI, now, { ...fields, PaperAssets: { value: assets }, MinimumSupportedNotesVersion: { value: version } }, versionMap);
 }
 // A drawing's stroke file, picture, size and the canvas metadata a device writes. Devices draw the thumbnails on open.
 async function paperFields(client: AppleClient, id: string, paper: Paper, png: Promise<Uint8Array>) {
