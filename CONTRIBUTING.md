@@ -9,9 +9,9 @@
 ## Pull requests
 - One topic per pull request, from a branch in your fork.
 - Run `bun run typecheck` and `bun test` before you push.
-- Commit messages are all lowercase, `type: what was done in 1-7 words`. Types: feat, fix, refactor, perf, docs, chore.
+- Commit messages are all lowercase, `type(scope): what was done in 1-7 words`. Types: feat, fix, refactor, perf, docs, test, build, ci, revert, chore.
 - A change users notice adds one line to [CHANGELOG.md](CHANGELOG.md) under Unreleased.
-- [CLAUDE.md](CLAUDE.md) holds the full rules for code, docs and tests.
+- [CLAUDE.md](CLAUDE.md) holds the rules for specs, tools, test design and the changelog.
 ## License and CLA
 - Peaam is AGPL-3.0, and its maintainer also runs a hosted version.
 - Before your first pull request merges, accept the [Contributor License Agreement](CLA.md) by writing in the pull request: `I have read CLA.md and agree to it.`
