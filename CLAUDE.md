@@ -15,6 +15,15 @@ Tests are designed based on docs before implementation. A passing test must mean
 - Fix a weak result in the service. Tool text never teaches a workaround.
 - A new capability is one more case in the markdown-to-Apple pipeline. Add no tool, field or special function for what markdown already says.
 - When a note the service wrote misbehaves, read the same thing from a note made on a device, find the difference in the record and write it the device's way. Add no field, order or value a device does not write. Record the finding in apple.md.
+### Commit scopes
+- `search`: finding and reading notes.
+- `notes`: writing, editing, merging, undo, moving, deleting.
+- `files`: drawings, pictures, PDFs, web links.
+- `account`: sign-in, shared folders, connected apps, settings.
+- `server`: storage, memory, speed, the connection to Apple, deploys.
+- `test`: all tests, regression included.
+- Leave the scope out when a commit covers several parts.
+- A test commit is `test: …`. The `test` scope goes with other types, like `docs(test)`.
 ### Changelog
 - CHANGELOG.md follows Keep a Changelog 2.0.0 and SemVer: newest first, `## x.y.z - YYYY-MM-DD`.
 - Every user-visible change adds one line under Unreleased, in the same commit.
