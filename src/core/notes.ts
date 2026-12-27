@@ -1637,6 +1637,7 @@ async function writeFolder(client: AppleClient, folderId: string, fields: Record
 
 export async function renameFolder(client: AppleClient, index: AccountIndex, folderInput: string, name: string, allowed: Set<string>, tell?: Tell): Promise<WriteResult> {
   if (name.includes("/")) throw new EditRefused("A folder name has no slashes. To put the folder elsewhere, pass folder.");
+  await syncAllowed(client, index, allowed, refreshFolders);
   const folderId = resolveFolder(index, allowed, folderInput);
   const answer: WriteResult = { id: folderId, changed: true, summary: `Renamed to "${name}".`, title: name };
   await writeFolder(client, folderId, buildFolderRenameFields(name, Date.now()), undefined, () => tell?.(answer));
@@ -1645,6 +1646,7 @@ export async function renameFolder(client: AppleClient, index: AccountIndex, fol
 }
 
 export async function moveFolder(client: AppleClient, index: AccountIndex, folderInput: string, targetInput: string, allowed: Set<string>, tell?: Tell): Promise<WriteResult> {
+  await syncAllowed(client, index, allowed, refreshFolders);
   const folderId = resolveFolder(index, allowed, folderInput);
   const inside = new EditRefused("Nothing was changed: a folder can't move into itself. Name a folder outside it.");
   // Checked along the path first, so a refused move makes no folder.
