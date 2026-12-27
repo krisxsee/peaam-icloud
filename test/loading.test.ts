@@ -11,10 +11,12 @@ const put = (r: Pick<Stored, "recordName" | "recordType" | "fields">) => { const
 const folder = (name: string, parent?: string) => put({ recordName: name, recordType: "Folder", fields: { TitleEncrypted: { value: Buffer.from(name).toString("base64") }, ...(parent && { ParentFolder: { value: { recordName: parent } } }) } });
 // The feed's first page comes at once and empty, the last one when the test lets it.
 let rest = Promise.withResolvers<void>();
+// While true, Apple refuses every write, as when the user's iCloud storage is full.
+let full = false;
 async function apple(operation: string, body: any): Promise<unknown> {
   asked.push(operation);
   if (operation === "records/lookup") return { records: body.records.map(({ recordName }: Stored) => zone.get(recordName) ?? { recordName, serverErrorCode: "NOT_FOUND" }) };
-  if (operation === "records/modify") return { records: body.operations.map(({ record }: { record: Stored }) => put(record)) };
+  if (operation === "records/modify") return { records: body.operations.map(({ record }: { record: Stored }) => full ? { recordName: record.recordName, serverErrorCode: "QUOTA_EXCEEDED", reason: "quota exceeded" } : put(record)) };
   if (!body.zones[0].syncToken) return { zones: [{ records: [], syncToken: "1", moreComing: true }] };
   await rest.promise;
   return { zones: [{ records: body.zones[0].syncToken === "1" ? [...zone.values()] : [], syncToken: "2", moreComing: false }] };
@@ -126,5 +128,34 @@ test("while Apple is down, search still finds notes, a new note is not made and 
     for (const doubt of ["may or may not be in", "on the service", "Apple is saving this now"]) expect(made).not.toContain(doubt);
     for (const reply of [found, made]) expect(reply).not.toContain("/settings");
     expect(await call(id, "search", { query: "boat trip" })).not.toContain("Boat trip");
+  } finally { globalThis.fetch = online; }
+}, 30_000);
+
+test("when iCloud storage is full, nothing is saved, and the next reply says so and how to free space (59.1)", async () => {
+  const id = signedIn("full");
+  grants.replace(id, [{ folder_id: "Ideas", include_children: true }]);
+  noteIndex.upsertFolder(id, { id: "Ideas", title: "Ideas", parentId: null });
+  noteIndex.saveSyncToken(id, "s", true);
+  full = true;
+  try {
+    const made = await call(id, "create", { folder: "Ideas", markdown: "# Ski trip\nBoots" });
+    const next = made.includes("storage is full") ? made : await call(id, "search", { query: "ski" });
+    for (const said of ["iCloud storage is full", "Nothing was changed", "free space"]) expect(next).toContain(said);
+    expect(await call(id, "search", { query: "ski trip" })).not.toContain("Ski trip");
+  } finally { full = false; }
+}, 30_000);
+
+test("\"yesterday\" is the user's own day when the AI passes their offset (8.3)", async () => {
+  const id = signedIn("zone"), online = globalThis.fetch;
+  grants.replace(id, [{ folder_id: "Ideas", include_children: true }]);
+  noteIndex.upsertFolder(id, { id: "Ideas", title: "Ideas", parentId: null });
+  // Written at 00:30 on Dec 28 in Kyiv, still Dec 27 in UTC.
+  noteIndex.upsertNote(id, { id: "L", title: "Late idea", snippet: "Soup", ...packText("Late idea\nSoup", []), folderId: "Ideas", modified: Date.parse("2026-12-27T22:30:00Z"), created: 1, tag: "1", textTag: "1" });
+  noteIndex.saveSyncToken(id, "s", true);
+  globalThis.fetch = Object.assign(async () => { throw new TypeError("Unable to connect. Is the computer able to access the url?"); }, { preconnect: online.preconnect });
+  try {
+    expect(await call(id, "search", { after: "2026-12-28+02:00" })).toContain("Late idea");
+    expect(await call(id, "search", { after: "2026-12-28" })).not.toContain("Late idea");
+    expect(await call(id, "search", { after: "2026-12-28+2" })).toContain("must be a real day");
   } finally { globalThis.fetch = online; }
 }, 30_000);

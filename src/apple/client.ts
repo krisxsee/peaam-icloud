@@ -67,6 +67,14 @@ const TRY_AGAIN = /^(TRY_AGAIN_LATER|THROTTLED)$/;
 /** Apple too busy to answer, after the client's own retries. */
 export const busyAnswer = (e: unknown): e is CloudKitError => e instanceof CloudKitError && (e.status >= 500 || e.status === 429 || TRY_AGAIN.test(e.code ?? ""));
 
+/** Apple refused a write because the user's iCloud storage is full. `file` names the file that did not fit, when one did. */
+export class StorageFull extends Error {
+  constructor(public file?: string) {
+    super("iCloud storage is full");
+  }
+}
+export const storageFull = (e: unknown): boolean => e instanceof StorageFull || (e instanceof CloudKitError && e.code === "QUOTA_EXCEEDED");
+
 /** A write Apple may or may not have saved: it answered too late, or was too busy to say. */
 export class Unsure extends Error {}
 

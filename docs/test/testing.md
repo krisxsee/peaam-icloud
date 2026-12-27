@@ -74,7 +74,7 @@ On 3 notes. `bun run check rich`, `linked` or `cut` runs one of them alone.
 | 11.1 | **"What did I write today?"** | Edited a second ago | Included, or the reply says Apple is late |
 | 11.2 |  | Deleted or moved to a private folder | Left out |
 | 12.1 | **Search with no match** | Nothing fits | AI says so and invents nothing |
-| 12.2 |  | Only loose matches | AI doesn't present them as the answer (?) |
+| 12.2 |  | Only loose matches | The reply names the word no note holds, and AI doesn't present close spellings as the answer |
 | 13.1 | **Notes outside iCloud** | Asked for a note kept "On My iPhone" or in Gmail | Explains how to move it to iCloud |
 #### Read
 | # | Use case | Corner case | What should happen |

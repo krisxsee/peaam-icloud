@@ -18,6 +18,11 @@
 ### Fixed
 - Sign-in limits count per Apple ID, so people on one Wi-Fi never lock each other out.
 - When Apple can't be reached, AI says so and whether your change may be in.
+- When your iCloud storage is full, AI says nothing was saved, names the file that doesn't fit and how to free space.
+- Search finds emoji, like a note titled 🛒.
+- When a word you ask for is in no note, AI says so instead of showing a similar word's note as the answer.
+- "Yesterday" and other days follow your time zone.
+- When a note isn't found, AI says notes On My iPhone, in Gmail or shared with you by others are out of reach, and how to move them into iCloud.
 - Photos, PDFs and drawings open again, and photos from the web attach.
 - While a large account loads after sign-in, AI knows your shared folders and writes notes in them.
 - AI sees maps and plans in PDFs as pictures, beside their words.

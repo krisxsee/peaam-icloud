@@ -375,12 +375,21 @@ describe("search", () => {
   add("bangkok", "เที่ยว", "เราไปกินข้าวที่ตลาดน้ำ");
   add("delhi", "दिल्ली", "वहाँ किताब खरीदी।");
   add("angkor", "អង្គរ", "យើងញ៉ាំបាយនៅផ្សារ");
+  add("shop", "🛒 Groceries", "Oat milk and bread.");
   add("yoga", "Йога", "Заняття йогою щосереди.".normalize("NFD"));
   for (let i = 0; i < 20; i++) add(`other${i}`, `Bill ${i}`, `Electricity invoice number ${i}, paid by card.`);
   noteIndex.saveSyncToken(id, "s", true);
   const first = async (query: string) => { const index = loadIndex(id); return (await rank([...index.notes.values()], index, query)).hits[0]?.note.id; };
   test("finds a note by a word, a typo, a tag, a word in a file, and in any language (7.2)", async () => {
     for (const [query, want] of [["zefirka", "japan"], ["zefrika", "japan"], ["huose", "home"], ["purchsae", "home"], ["licecne", "home"], ["#family", "japan"], ["reservations", "japan"], ["springs", "onsen"], ["храм", "kyiv"], ["温泉", "kyoto"], ["회의", "seoul"], ["엄마", "seoul"], ["预算", "beijing"], ["金额", "beijing"], ["项目预算表", "beijing"], ["ข้าว", "bangkok"], ["किताब", "delhi"], ["किताम", "delhi"], ["បាយ", "angkor"], ["йогою", "yoga"], ["nothinglikeit", undefined]] as const) expect([query, await first(query)]).toEqual([query, want]);
+  });
+  test("a word no note holds, found only by a close spelling, is named so the AI doesn't present it as the answer (12.2)", async () => {
+    const index = loadIndex(id), near = async (query: string) => (await rank([...index.notes.values()], index, query)).near;
+    expect(await near("hakona onsen")).toEqual([{ asked: "hakona", matched: ["hakone"] }]);
+    for (const query of ["hakone", "hak", "onsen garden"]) expect([query, await near(query)]).toEqual([query, undefined]);
+  });
+  test("a note with an emoji in its title is found by the emoji and by its words (7.3)", async () => {
+    for (const query of ["🛒", "groceries", "🛒 groceries"]) expect([query, await first(query)]).toEqual([query, "shop"]);
   });
   test("an excerpt shows the note's own text around a word found inside a run of letters", async () => {
     const index = loadIndex(id), [hit] = (await rank([...index.notes.values()], index, "金额")).hits;
@@ -432,7 +441,6 @@ test("the browser's proof of a password holds by the standard's own math, and a 
   }
 });
 
-test.todo("Search by words. Emoji in the title: found (?) (7.3)", () => {});
 test.todo("Search by words. Very common words: the right note comes first (7.4)", () => {});
 test.todo("Search by folder, tag, date, file type. #café and #cafe: one tag (8.2)", () => {});
 test.todo("Read a note. Empty or without a title: opens (14.2)", () => {});

@@ -1,4 +1,4 @@
-import type { AppleClient, RecordCreate } from "../apple/client";
+import { type AppleClient, type RecordCreate, StorageFull, storageFull } from "../apple/client";
 import type { CloudKitRecord, RecordUpdate } from "../apple/codec/cloudkit";
 import { classifyNoteRecord } from "../apple/codec/decodeNoteRecord";
 import { showCellEmbeds, type FormattedCell } from "../apple/codec/decodeTableRecord";
@@ -205,6 +205,7 @@ async function gather(client: AppleClient, index: AccountIndex, noteId: string, 
   const probes = Promise.all(addresses.map((same) => loading(async () => {
     // Each file goes to Apple as soon as it is here, once for each place it takes.
     const got = await fetchAddress<Upload[]>(same[0]!.url, same[0]!.alt.trim() || undefined, !!same[0]!.photo, (file) => Promise.all(same.map(() => uploadFile(client, file)))).catch((e): Fetched<Upload[]> => {
+      if (storageFull(e)) throw new StorageFull(same[0]!.alt.trim() || same[0]!.url);
       // One too slow stays a link, so the rest of the note lands.
       if (!(e instanceof Error && e.name === "TimeoutError")) throw e;
       return { kind: "page", title: "", unreachable: "Apple took too long to save this file; a smaller one attaches" };

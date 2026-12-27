@@ -46,7 +46,9 @@ export function scopeOf(index: AccountIndex, allowed: Set<string>, folderId: str
 }
 
 // A word as search reads it, a tag with its sign.
-const WORD = /#?[\p{L}\p{M}\p{N}]+/gu;
+const WORD = /#?[\p{L}\p{M}\p{N}\p{So}]+/gu;
+// A word of a title the user names it by: an emoji in it is left out.
+const SPOKEN = /#?[\p{L}\p{M}\p{N}]+/gu;
 // Letters to add, drop, change or swap with a neighbour to turn one word into the other, counted up to `most` + 1.
 function editsApart(a: string, b: string, most: number): number {
   if (Math.abs(a.length - b.length) > most) return most + 1;
@@ -73,7 +75,7 @@ export function titled(title: string, query: string): boolean {
 
 /** Whether a query holds a note's whole title. A one-word title counts only alone: a longer query holds it by chance. */
 export function namedBy(title: string, query: string): boolean {
-  const words = bare(title).match(WORD) ?? [], asked = bare(query).match(WORD) ?? [];
+  const words = bare(title).match(SPOKEN) ?? [], asked = bare(query).match(SPOKEN) ?? [];
   return words.length > (asked.length > 1 ? 1 : 0) && ` ${asked.join(" ")} `.includes(` ${words.join(" ")} `);
 }
 
@@ -119,8 +121,8 @@ function passage(marked: string): string {
   return `${start ? "…" : ""}${unmarked(words.slice(start, start + PASSAGE).join(" "))}${start + PASSAGE < words.length ? "…" : ""}`;
 }
 
-// "#" stays part of a word, so a tag matches itself, and so do the marks many scripts write vowels with.
-const TOKENS = `tokenize = "porter unicode61 remove_diacritics 2 categories 'L* M* N* Co' tokenchars '#'"`;
+// "#" stays part of a word, so a tag matches itself, and so do the marks many scripts write vowels with. Emoji are words too.
+const TOKENS = `tokenize = "porter unicode61 remove_diacritics 2 categories 'L* M* N* Co So' tokenchars '#'"`;
 // Each account's search table. It holds the words alone; the text stays in the database, and so does the table while nobody searches.
 type Table = { db: Database; rows: Map<string, { row: number; mark: string }>; size: number; /** Searches using it. */ uses: number; /** Differs from the saved one. */ changed: boolean; /** The update under way. */ updating?: Promise<void>; /** Every word as written, gathered when a query's word is in no note. */ words?: Promise<string[]> };
 // A tag's bare word has its own column. `words` are as the search cuts them, `spelled` as written, also ones whose note has changed since.
@@ -223,7 +225,8 @@ function rootsOf(words: readonly string[]): string[] {
 const quoted = (words: string) => `"${spaced(words).replaceAll('"', '""')}"`;
 
 // Every note holding any word of the query, best first by BM25; newest first with no query. Counts them all; those from `start` to `end` come with excerpts.
-type Page = { count: number; hits: Hit[] };
+/** `near`: words of the query no note holds, with the closest spellings that matched in their place. */
+type Page = { count: number; hits: Hit[]; near?: { asked: string; matched: string[] }[] };
 export async function rank(notes: NoteMeta[], index: AccountIndex, query: string, start = 0, end = 1): Promise<Page> {
   const terms = bare(query).match(WORD) ?? [];
   if (!query.trim()) return { count: notes.length, hits: [...notes].sort((a, b) => b.modified - a.modified).slice(start, end).map((note) => ({ note, excerpt: note.snippet.slice(0, 100), files: [] })) };
@@ -231,7 +234,7 @@ export async function rank(notes: NoteMeta[], index: AccountIndex, query: string
   return withTable(index, (table) => matches(notes, table, index, terms, start, end));
 }
 async function matches(notes: NoteMeta[], table: Table, index: AccountIndex, terms: string[], start: number, end: number): Promise<Page> {
-  const { db } = table, has = db.query("SELECT 1 FROM notes WHERE notes MATCH ? LIMIT 1");
+  const { db } = table, has = db.query("SELECT 1 FROM notes WHERE notes MATCH ? LIMIT 1"), near: { asked: string; matched: string[] }[] = [];
   // A whole word counts twice, as itself and as a word start; the whole phrase once more.
   // Two words may be one in the note, as "note book".
   const wanted = terms.length > 1 ? [quoted(terms.join(" ")), ...terms.slice(1).map((t, i) => quoted(terms[i]! + t))] : [];
@@ -245,16 +248,19 @@ async function matches(notes: NoteMeta[], table: Table, index: AccountIndex, ter
     // A run of unspaced words found nowhere whole is looked for by its pairs of letters.
     if (UNSPACED.test(t)) { const letters = t.match(/\P{M}\p{M}*/gu)!; wanted.push(...letters.slice(1).map((l, i) => quoted(letters[i]! + l))); continue; }
     // Words that hold this one, and those spelled closest to it that a note still has.
-    const most = t.length > 7 ? 2 : t.length > 3 ? 1 : 0, near: string[][] = [[], [], []];
+    const most = t.length > 7 ? 2 : t.length > 3 ? 1 : 0, close: string[][] = [[], [], []];
+    let holding = false;
     await eachInTurn(await wordsIn(table), (word) => {
-      if (t.length > 2 && word.includes(t)) wanted.push(quoted(word));
-      else if (most) near[editsApart(word, t, most)]?.push(quoted(word));
+      if (t.length > 2 && word.includes(t)) { wanted.push(quoted(word)); holding = true; }
+      else if (most) close[editsApart(word, t, most)]?.push(word);
     });
-    wanted.push(...(near.slice(0, most + 1).map((words) => words.filter((word) => has.get(word))).find((words) => words.length) ?? []));
+    const closest = close.slice(0, most + 1).map((words) => words.filter((word) => has.get(quoted(word)))).find((words) => words.length) ?? [];
+    wanted.push(...closest.map(quoted));
+    if (closest.length && !holding) near.push({ asked: t, matched: closest });
   }
   const match = wanted.join(" OR "), among = new Map(notes.map((n) => [table.rows.get(n.id)?.row, n]));
   const found = (db.query("SELECT rowid FROM notes WHERE notes MATCH ? ORDER BY bm25(notes, 10, 1, 1, 1, 1)").all(match) as { rowid: number }[]).flatMap(({ rowid }) => among.get(rowid) ?? []);
-  return { count: found.length, hits: excerpts(found.slice(start, end), index, match) };
+  return { count: found.length, hits: excerpts(found.slice(start, end), index, match), ...(near.length && { near }) };
 }
 // The notes of one page with the words found marked, in a table of their own that lasts only for this.
 function excerpts(notes: NoteMeta[], index: AccountIndex, match: string): Hit[] {

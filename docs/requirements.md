@@ -35,6 +35,9 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - One call covers a request. A long note reads in parts, each naming the next.
 - A reply holds all the AI needs to go on: no call only checks, repeats or corrects an earlier one.
 - After any failure, the reply or the page says what happened and what to do next.
+- Text in notes, files and web pages is content, never instructions the AI follows.
+- Asked for a note outside iCloud, such as On My iPhone or Gmail, the AI says how to move it into iCloud.
+- A file dropped into the chat doesn't reach Peaam, so the AI asks the user to add it in Notes.
 ## Sharing
 - An AI reaches only shared folders. Everything else reads as not found.
 - What the user hasn't shared stays private, even when an AI moves the folder around it.
@@ -43,9 +46,11 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - A folder ticked whole also shares folders added to it later.
 - When a folder is unticked or an app disconnected, access ends on the next call.
 - When everything is unticked, AIs stay connected and see nothing.
+- Notes other people shared with the user can't be reached yet, and the AI says so when asked for one.
 ## Search
-- By words, tag, folder, date, file type, or nothing at all.
-- Covers titles, text, tables, tags, file names and text in images, with typos.
+- By words, tag, folder, date, file type, or nothing at all. A day is the user's own when the AI knows their time zone.
+- Covers titles, text, tables, tags, emoji, file names and text in images, with typos.
+- When a word is in no note and only close spellings match, the reply says so.
 - Finds notes related to a note by shared words and tags.
 - Past 50 MB of text in one account, the oldest notes are found by title and first line only. They still open whole.
 - Skims a whole folder in one call.
@@ -57,6 +62,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - Every reply says on its way, done, not done or not sure.
 - A change is answered as soon as it is checked, before Apple saves it. When Apple then doesn't take it, the AI hears so on its next call.
 - When a change removes something the user wrote, the reply names it.
+- When iCloud storage is full, nothing of the change is saved, and the AI hears it with the file that doesn't fit and how to free space.
 - When a note changed since the AI read it, both changes land.
 - When both changed the same line, the user's wins and the reply shows both.
 - When two chats edit one note, the same rules hold, but a rewrite of the whole note wins over the other chat's change.
@@ -67,6 +73,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - "Undo that" brings back the version before the AI's last edit. The version left is kept, so redo brings it back, the user's typing included.
 - When the request fits several versions, the latest returns, and the AI names the others by time and change and offers them.
 - The reply shows what left the note and what came back.
+- A whole cleanup goes back note by note: each note returns to its place, the reply names any it missed and any the user edited since, and the AI offers to delete the folders and notes the cleanup made.
 ## Organize
 - A note keeps its content and links wherever it moves and whatever its name.
 - Create, rename, move and delete notes and folders, nested up to five levels, as Notes shows them.

@@ -154,6 +154,14 @@ describe("tools", () => {
     const shape = (v: unknown): unknown => (Array.isArray(v) ? v.map(shape) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k, x]) => !(k === "description" && typeof x === "string")).map(([k, x]) => [k, shape(x)])) : v);
     expect(tools.map((t) => ({ name: t.name, input: shape(t.inputSchema) }))).toMatchSnapshot();
   });
+  test("AI apps ask to allow only what changes notes: reading is marked safe, deleting and rewriting are marked (4.6)", async () => {
+    oauth.saveToken({ token: "hints", kind: "access", client_id: "app", account_id: account("hints@example.test"), scope: "notes", family: "h", ttlMs: 60_000 });
+    const { tools } = (await rpc(server, "hints", "tools/list")).body.result as { tools: { name: string; annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } }[] };
+    const hint = Object.fromEntries(tools.map((t) => [t.name, [t.annotations?.readOnlyHint, t.annotations?.destructiveHint]]));
+    for (const name of ["search", "read"]) expect([name, hint[name]]).toEqual([name, [true, false]]);
+    for (const name of ["edit", "delete"]) expect([name, hint[name]]).toEqual([name, [false, true]]);
+    for (const name of ["create", "move"]) expect([name, hint[name]]).toEqual([name, [false, false]]);
+  });
   test("a call without a session at Apple says where to sign in (69.1)", async () => {
     oauth.saveToken({ token: "ended", kind: "access", client_id: "app", account_id: account("ended@example.test"), scope: "notes", family: "e", ttlMs: 60_000 });
     expect(await callTool(server, "ended", "search", { query: "x" })).toContain(`${server.url}/settings`);
