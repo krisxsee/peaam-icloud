@@ -428,7 +428,7 @@ function buildServer(account: string | null, fits = true): McpServer {
         if (!index.ready && allowed.size === 0) return fail(STILL_READING);
         if (allowed.size === 0) return fail(notShared(index, allowed));
         const scope = scopeIn(index, allowed);
-        if (!scope) return fail(`No shared folder "${folder}". ${notShared(index, allowed)}`);
+        if (!scope) return fail(index.ready ? `No shared folder "${folder}". ${notShared(index, allowed)}` : STILL_READING);
         // The sync may end while the best matches load; this list is from before.
         const candidates = among(index, scope), late = index.behind;
         if (related) {
@@ -437,11 +437,11 @@ function buildServer(account: string | null, fits = true): McpServer {
           try { ref = parseRef(related, index, allowed); }
           catch (e) {
             const best = e instanceof NotFound ? (await rank(candidates, index, related)).hits[0] : undefined;
-            if (!best) throw e;
+            if (!best) throw index.ready ? e : new EditRefused(STILL_READING);
             ref = { kind: "note", id: best.note.id };
           }
           const target = ref.kind === "note" ? index.notes.get(ref.id) : undefined;
-          if (!target || !allowed.has(target.folderId)) return fail(`No shared note "${related}". Search for it first.`);
+          if (!target || !allowed.has(target.folderId)) return fail(index.ready ? `No shared note "${related}". Search for it first.` : STILL_READING);
           const found = await relatedNotes(target, candidates.filter((n) => n.text.size || n.snippet), index);
           const lines = found.map(({ note: n, shared }) => `- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${timeOf(n.modified)} · shares: ${shared.join(", ")}`);
           const partial = textPending(index, scope) ? "Some notes are still being fetched; search again in a moment for the rest.\n" : "";
@@ -503,7 +503,7 @@ function buildServer(account: string | null, fits = true): McpServer {
   const skimFolder = async ({ client, index }: Ctx, id: string, cursor?: string): Promise<ToolResult> => {
     await refreshIndex(client, true);
     const now = allowedFolders(accountId, index), scope = scopeOf(index, now, id);
-    if (!scope.size) return fail(notShared(index, now));
+    if (!scope.size) return fail(index.ready ? notShared(index, now) : STILL_READING);
     const notes = [...index.notes.values()].filter((n) => scope.has(n.folderId)).sort((a, b) => b.created - a.created || (a.id < b.id ? -1 : 1));
     const [at, last = ""] = (cursor ?? "").split(":"), next = notes.findIndex((n) => !cursor || n.created < Number(at) || (n.created === Number(at) && n.id > last));
     const start = next < 0 ? notes.length : next, page = notes.slice(start, start + SKIM_PAGE);
@@ -654,6 +654,7 @@ function buildServer(account: string | null, fits = true): McpServer {
       for (const id of allowedFolders(accountId, index)) allowed.add(id);
       try { return parseRef(reference, index, allowed); }
       catch (e) {
+        if (e instanceof NotFound && !index.ready) throw new EditRefused(STILL_READING);
         if (e instanceof NotFound && index.behind) e.message += ` ${NOT_YET}`;
         throw e;
       }

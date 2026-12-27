@@ -13,7 +13,7 @@ import { calls, kept } from "../store";
 import { cardDisplay, drawingLine, EditRefused, Fault, fileDisplay, formatEmbedMarker, type Edit } from "./edit";
 import { linkTitle } from "./draft";
 import { INVISIBLE_RE, readLayout, type Layout } from "./layout";
-import { DEFAULT_FOLDER, STILL_READING, UNPLACED, placement, noteById, refreshFolders, sharedTitle, rememberMaps, rememberOwner, type AccountIndex, type Seen } from "./index";
+import { STILL_READING, placement, noteById, refreshFolders, sharedTitle, rememberMaps, rememberOwner, type AccountIndex, type Seen } from "./index";
 import { allowedFolders } from "./scope";
 import type { DrawJob, DrawReply, KeptDrawing } from "./drawing";
 import { download, draw } from "./files";
@@ -140,8 +140,9 @@ export async function fill(client: AppleClient, related: Map<string, CloudKitRec
 // A live note's folder inside the grant as it stands now; anything else reads as not found.
 export function visibleFolder(client: AppleClient, index: AccountIndex, record: CloudKitRecord): string {
   const folderId = placement(index, record.recordName, refName(record.fields.Folder));
-  if (folderId === UNPLACED && allowedFolders(client.accountId, index).has(DEFAULT_FOLDER)) throw new EditRefused(STILL_READING);
-  if (isGone(record) || !allowedFolders(client.accountId, index).has(folderId)) throw new Gone("Note not found.");
+  const shared = !isGone(record) && allowedFolders(client.accountId, index).has(folderId);
+  // Until every folder has arrived, one that is missing may be shared.
+  if (!shared) throw index.ready || isDeleted(record) ? new Gone("Note not found.") : new EditRefused(STILL_READING);
   return folderId;
 }
 

@@ -25,6 +25,7 @@
 - When you and AI move the same lines or change the same table or numbered list at once, nothing is lost or doubled.
 - A drawing that repeats its shapes too often is refused at once and no longer slows Peaam for everyone.
 - The device limit message says how to free a place.
+- Right after sign-in, AI hears that your folders are still on their way, and no longer makes a second copy of one or says it isn't shared.
 - A bold total in a heading no longer shows stray asterisks.
 - Link cards AI adds show the page's picture and description, and AI sees each card at the size Notes shows it.
 - AI no longer hears that you changed a table, or that a link in it was lost, when nothing changed.
