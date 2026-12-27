@@ -196,6 +196,21 @@ rule("a table keeps every cell and style while rows and columns come, go and cha
   }
 });
 
+// Signs a user types in a cell, which markdown reads as styles, borders or lines of its own.
+const TYPED = ["*stars*", "5 * 3 * 2", "**x**", "a|b", "C:\\new", "\\|", "`code`", "<b>t</b>", "<br>", "a_b_c", "~~no~~", "==eq==", "# title", "- item", "[x](y)", "[[Note]]", "&amp;", "", "two\nlines", "שלום עולם", "مرحبا (١)", "👨‍👩‍👧", "||", "**"];
+rule("a table with typed signs, equal rows or one cell reads as typed, and AI and the user each change only their own row", 500, (r, size) => {
+  const width = 1 + r.n(3), plain = (text: string) => ({ text, spans: [] }), row = (first: string) => [first, ...r.times(width - 1, () => "y")];
+  const grid = r.times(1 + r.n(size + 1), () => r.times(width, () => r.pick(TYPED))), texts = (g: { text: string }[][]) => g.map((c) => c.map((x) => x.text));
+  if (r.n(2)) grid.push([...grid[0]!]);
+  const cellsIn = (note: string) => findMarkdownTableBlocks(note)[0]!.grid, stored = grid.map((c) => c.map(plain)), bytes = buildTableDocument(stored, PEAAM), lines = ["Trip", ...decodeTableMarkdown(bytes).split("\n"), "End"];
+  expect(cellsIn(normalize(lines.join("\n"), new Set(lines)))).toEqual(stored);
+  // The line under the header holds no cells.
+  const changed = (at: number, first: string) => lines.with(at ? at + 2 : 1, `| ${row(first).join(" | ")} |`), ai = r.n(grid.length), user = (ai + 1) % grid.length;
+  const text = grid.length > 1 ? merge(lines, changed(user, "User"), changed(ai, "AI"), []).markdown : changed(ai, "AI").join("\n"), wanted = cellsIn(text), kept = storedCells(wanted, stored, () => undefined), doc = parseTableDocument(bytes);
+  applyTableEdit(doc, wanted.map((c, i) => c.map((cell, j) => kept[i]![j] ?? cell)), OTHER);
+  expect(texts(cellsIn(decodeTableMarkdown(encodeTableDocument(doc))))).toEqual(grid.map((c, i) => (i === ai ? row("AI") : i === user ? row("User") : c)));
+});
+
 test("a resent row keeps its note links without looking them up, and a new link to no shared note reads as its title", () => {
   const grid = (text: string) => findMarkdownTableBlocks(text)[0]!.grid, titles = new Map([["A", "[[Trip]]"], ["B", "[[Food|note:B]]"]]);
   const stored = grid("| Day | Note |\n| - | - |\n| 1 | [[Trip]] |\n| 2 | see [[Food]] |").map((row) => row.map((cell) => cellWithEmbeds(cell, null, (raw) => (raw === "Trip" ? "A" : "B"))));

@@ -179,7 +179,7 @@ export function versionOf(text: string, from: readonly string[], start: number):
 
 // What `to` changes in `from`, block by block: in a stretch that grew or shrank, each new block meets the old one it is a version of.
 function changes(from: string[], to: string[]): Change[] {
-  return diff(from, to).filter((p) => !p.same).flatMap(({ at: offset, olds, news }) => {
+  return inPlace(from, diff(from, to).filter((p) => !p.same).flatMap(({ at: offset, olds, news }) => {
     const out: Change[] = [];
     let i = 0, j = 0;
     const until = (oldEnd: number, newEnd: number) => {
@@ -193,7 +193,21 @@ function changes(from: string[], to: string[]): Change[] {
     });
     until(olds.length, news.length);
     return out;
-  });
+  }));
+}
+
+// Among equal lines, one rewritten can read as one added and another removed. It is a rewrite of the line in its place, so both sides see the others as untouched.
+function inPlace(from: string[], list: Change[]): Change[] {
+  const out: Change[] = [];
+  for (const c of list) {
+    const last = out.at(-1), [put, cut] = last?.to.length ? [last, c] : [c, last], size = put.to.length;
+    if (last && cut && size && put.start === put.end && !cut.to.length && cut.end - cut.start === size) {
+      const start = Math.min(put.start, cut.start), end = Math.max(put.start, cut.end);
+      if (from.slice(start, end - size).every((line, i) => line === from[start + i + size])) { out[out.length - 1] = put === last ? { start, end: start + size, to: put.to } : { start: end - size, end, to: put.to }; continue; }
+    }
+    out.push(c);
+  }
+  return out;
 }
 
 const flat = (list: string[]) => list.flatMap((b) => b.split("\n"));
