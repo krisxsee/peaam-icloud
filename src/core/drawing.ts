@@ -1,6 +1,6 @@
 import { buildPaperAsset, editPaper, INKS, nibWidth, readPaper, type Ink, type PaperRead, type Placed, type StrokeInput, type TextInput } from "../apple/codec/paperBundle";
 import { EditRefused } from "./edit";
-import { decodeEntities } from "./web";
+import { decodeEntities } from "./text";
 
 /** A drawing ready to attach: stroke file, canvas size, the box around its strokes, an svg picture, and the photos and shapes that picture lacks. */
 export type Paper = { bytes: Uint8Array; width: number; height: number; bounds: { x: number; y: number; width: number; height: number }; picture: string; placed: Placed[] };

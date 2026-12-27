@@ -13,9 +13,9 @@ import { packText } from "../src/core/text";
 
 const root = join(import.meta.dir, "..");
 const freePort = () => { const s = Bun.serve({ port: 0, fetch: () => new Response() }), { port } = s; s.stop(true); return port!; };
-async function start(script: string, data: string) {
-  const port = freePort(), log = join(data, `server-${port}.log`), { FILES_URL: _, BASE_URL: __, ...env } = process.env;
-  const child = Bun.spawn(["bun", script], { cwd: root, env: { ...env, DATA_DIR: data, DATA_KEY: KEY, PORT: String(port) }, stdout: Bun.file(log), stderr: Bun.file(log) }), url = `http://localhost:${port}`;
+async function start(script: string, data: string, settings: Record<string, string> = { DATA_DIR: data, DATA_KEY: KEY }) {
+  const port = freePort(), log = join(data, `server-${port}.log`), { FILES_URL: _, BASE_URL: __, DATA_KEY: ___, ...env } = process.env;
+  const child = Bun.spawn(["bun", script], { cwd: root, env: { ...env, ...settings, PORT: String(port) }, stdout: Bun.file(log), stderr: Bun.file(log) }), url = `http://localhost:${port}`;
   process.on("exit", () => child.kill());
   while (!(await fetch(`${url}/healthz`).catch(() => null))?.ok) { if (child.exitCode !== null) throw new Error(`It did not start: ${readFileSync(log, "utf8")}`); await Bun.sleep(30); }
   return { url, child, log: () => readFileSync(log, "utf8"), stop: () => { child.kill(); return child.exited; } };
@@ -195,6 +195,7 @@ test("many large accounts at once: no call gets stuck", async () => {
   } finally { await many.stop(); }
 }, 60_000);
 
+// The file server runs as Fly runs it: in production, with none of the main server's settings.
 test("damaged, locked and huge files get a clear answer, and the next file opens", async () => {
   const files = join(dir, "files");
   mkdirSync(files);
@@ -211,7 +212,7 @@ test("damaged, locked and huge files get a clear answer, and the next file opens
   writeFileSync(join(files, "empty.pdf"), "");
   writeFileSync(join(files, "broken.png"), Buffer.from("89504e470d0a1a0a00000000", "hex"));
   await sharp({ create: { width: 16_000, height: 16_000, channels: 3, background: "#fff" } }).png().toFile(join(files, "huge.png"));
-  const web = Bun.serve({ port: 0, fetch: (req) => new Response(Bun.file(join(files, new URL(req.url).pathname))) }), opener = await start("src/files.ts", dir);
+  const web = Bun.serve({ port: 0, fetch: (req) => new Response(Bun.file(join(files, new URL(req.url).pathname))) }), opener = await start("src/files.ts", dir, { NODE_ENV: "production" });
   const open = async (name: string) => {
     const res = await fetch(opener.url, { method: "POST", body: JSON.stringify({ url: `http://localhost:${web.port}/${name}`, id: "X", name, type: name.endsWith("pdf") ? "com.adobe.pdf" : "public.png", own: true, at: "File 1 of 1", room: 50_000, from: 1 }) });
     return (await res.json() as { type: string; text?: string }[]).map((b) => b.text ?? b.type).join(" ");

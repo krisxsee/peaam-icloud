@@ -9,6 +9,7 @@ import { extOfMime, isImage, utiOfName } from "../apple/codec/uti";
 import { EditRefused } from "./edit";
 import { holding, pictureSize } from "./files";
 import { cardPicture, type Cover } from "./preview";
+import { decodeEntities } from "./text";
 
 const FILE_LIMIT = 25 * 1024 * 1024;
 const PAGE_LIMIT = 2 * 1024 * 1024;
@@ -148,16 +149,6 @@ async function answer(raw: string): Promise<Answer & { url: URL }> {
   }
   throw new EditRefused("That address redirects too many times.");
 }
-
-// HTML and svg text with entities turned into characters; an invalid number stays as written.
-export const decodeEntities = (s: string): string => s.replace(/&(#x[\da-f]+|#\d+|amp|quot|apos|lt|gt|nbsp);/gi, (raw, entity: string) => {
-  const key = entity.toLowerCase();
-  if (key[0] === "#") {
-    const point = key[1] === "x" ? parseInt(key.slice(2), 16) : parseInt(key.slice(1), 10);
-    return point <= 0x10ffff ? String.fromCodePoint(point) : raw;
-  }
-  return ({ amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " } as Record<string, string>)[key]!;
-});
 
 // What a page's head says of itself: its <title>, and what it declares for link previews under each name.
 function readHead(html: string): { title: string; declared: Map<string, string> } {
