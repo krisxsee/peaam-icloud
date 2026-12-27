@@ -10,6 +10,7 @@
 - Creating, moving and deleting notes no longer wait for everything that changed during a break.
 - AI gets its answer before Apple finishes saving. If Apple doesn't take a change, AI hears so on its next call.
 - Settings sections are now Account & devices and Connect AI, above Shared folders.
+- Words AI sends as inline code land as plain text, as Notes has no such style.
 - Unslopped the copy.
 ### Fixed
 - Undoing a picture's size no longer gives a false warning.

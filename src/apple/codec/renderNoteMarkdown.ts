@@ -173,25 +173,7 @@ const escaped = (text: string) => text.replace(SYNTAX, "\\$&");
 const SPELLED = /&#x(?!20;|9;)/i;
 const STYLE_TAGS = { bold: "b", italic: "i", strikethrough: "s", underline: "u" } as const;
 
-/** Inline code holds no children, so bold and italic go outside the backticks. */
-function leafPhrasing(pieces: readonly StyledText[], tagged: boolean): PhrasingContent[] {
-  const out: PhrasingContent[] = [];
-  let i = 0;
-  while (i < pieces.length) {
-    if (!pieces[i]!.span.code) {
-      out.push(tagged ? { type: "html", value: escaped(pieces[i]!.text) } : { type: "text", value: pieces[i]!.text });
-      i += 1;
-      continue;
-    }
-    let value = "";
-    while (i < pieces.length && pieces[i]!.span.code) {
-      value += pieces[i]!.text;
-      i += 1;
-    }
-    out.push(tagged ? { type: "html", value: `<code>${escaped(value)}</code>` } : { type: "inlineCode", value });
-  }
-  return out;
-}
+const leafPhrasing = (pieces: readonly StyledText[], tagged: boolean): PhrasingContent[] => pieces.map(({ text }) => (tagged ? { type: "html", value: escaped(text) } : { type: "text", value: text }));
 
 /**
  * Wraps pieces in inline constructs, the style with the fewest groups outermost and of those the longest, so delimiters never pile up

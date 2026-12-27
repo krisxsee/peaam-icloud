@@ -257,7 +257,7 @@ function cellWithEmbeds(cell: FormattedCell, newTag: ((tag: string) => string) |
   const text = cell.text.replace(CELL_EMBED, (whole, link: string | undefined, tag: string | undefined, at: number) => {
     const i = spanAt(at);
     const span = spans[i]!;
-    if (span.code || span.link || spanAt(at + whole.length - 1) !== i) return whole;
+    if (span.literal || span.link || spanAt(at + whole.length - 1) !== i) return whole;
     const id = link !== undefined ? newLink(link) : newTag ? newTag(tag!) : null;
     const out = id ? FFFC : link !== undefined ? linkTitle(link) : whole;
     if (id) embeds.push({ id, uti: link !== undefined ? LINK_UTI : HASHTAG_UTI });

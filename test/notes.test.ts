@@ -23,7 +23,7 @@ import { rule, type Random } from "./random";
 
 const [PEAAM, OTHER] = [new Uint8Array(16).fill(3), new Uint8Array(16).fill(4)];
 const WORDS = "temple garden river market lantern вулиця храм сніданок 温泉 神社 marché Straße mañana 👨‍👩‍👧 🍜 🇺🇦 שלום مرحبا नमस्ते cafe\u0301 100% C++ a_b 5€ (soon) half/half".split(" ");
-const STYLES = ["**#**", "*#*", "~~#~~", "<u>#</u>", "==#==", "`#`", '<mark color="purple">#</mark>', '<mark color="blue">#</mark>', "[#](https://peaam.com/?a=1)"];
+const STYLES = ["**#**", "*#*", "~~#~~", "<u>#</u>", "==#==", '<mark color="purple">#</mark>', '<mark color="blue">#</mark>', "[#](https://peaam.com/?a=1)"];
 const words = (r: Random, n: number) => r.times(n, () => (r.n(5) ? r.pick(WORDS) : r.pick(STYLES).replace("#", r.pick(WORDS)))).join(" ");
 const line = (r: Random) => `${r.pick(["", "", "> ", "- ", "  - ", "+ ", "- [ ] ", "- [x] ", "### "])}Line ${r.n(1e9)} ${words(r, 1 + r.n(6))}`;
 const note = (r: Random, size: number) => ["# Trip", ...r.times(size, (i) => [`## Day ${i}`, ...r.times(r.n(6), () => line(r)), ...r.times(r.n(4), (n) => `${n + 1}. Step ${words(r, 2)}`), ...(r.n(3) ? [] : ["### Code", "```ts", `const day = ${i}; # not a title`, "", "```"]), ...(r.n(4) ? [] : ["", "Next"])]).flat()].join("\n");
@@ -109,6 +109,12 @@ describe("notes", () => {
     const named: string[] = [], bytes = await write(`Title\nLine 1\n${mess}`, context({ link: async (raw) => (named.push(raw), null) })), seen = open(bytes).markdown, all = (text: string) => [...text.matchAll(/kept\d+x/g)].map((m) => m[0]);
     for (const word of all(mess)) if (!all(seen).includes(word) && !named.some((n) => n.includes(word))) throw new Error(`${word} is lost:\n${mess}\nreads\n${seen}`);
     expect([mess, open(await edit(bytes, [{ old: "Line 1", new: "Line 1\nLine 2" }], OTHER)).markdown]).toEqual([mess, seen.replace("Line 1", "Line 1\nLine 2")]);
+  });
+  test("inline code lands as plain words, and a # or [[ in it makes no tag or link", async () => {
+    const asked: string[] = [], ctx = context({ tagsReady: true, link: async (raw) => (asked.push(raw), null) }), bytes = await write("Trip\nRun `npm test`, not **`#build`** or <code>[[Home]]</code>", ctx);
+    expect(read(bytes)).toBe("Trip\nRun npm test, not **#build** or [[Home]]");
+    expect(asked).toEqual([]);
+    expect(unpack(bytes).attributeRuns.some((run) => run.font || run.emphasis || run.attachmentInfo)).toBe(false);
   });
   test("``` typed as text stays text when another line changes, [[|name]] keeps its words, and a link with no words shows its address", async () => {
     const bytes = await write("Trip\nHotel\n[[|see you]]\n[](https://peaam.com/a)\n\u200b```\nFood"), was = open(bytes).markdown;

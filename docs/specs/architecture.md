@@ -81,4 +81,4 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 - A file doesn't load or its server fails: the read names it, and the note still arrives. A failed server, or a file that fails or takes too long to open, also reaches the host as a fault.
 - Round-trip check fails: the write stops and nothing changes.
 ## Codec
-Vendored from icloud-md `a5160cc` (MIT), plus highlights, inline code, dashed lists, native links and hashtags. The byte round-trip checks stay.
+Vendored from icloud-md `a5160cc` (MIT), plus highlights, dashed lists, native links and hashtags. The byte round-trip checks stay.

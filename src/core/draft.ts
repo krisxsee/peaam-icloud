@@ -252,10 +252,10 @@ function replaceText(para: FormatParagraph, start: number, end: number, text: st
     const before = Math.max(0, Math.min(e, start) - s);
     const after = Math.max(0, e - Math.max(s, end));
     if (before) spans.push({ ...span, length: before });
-    if (!placed && start < e && start >= s) { spans.push({ ...span, ...(embed ? { link: link ?? "", code: false } : {}), length: text.length }); placed = true; }
+    if (!placed && start < e && start >= s) { spans.push({ ...span, ...(embed ? { link: link ?? "", literal: undefined } : {}), length: text.length }); placed = true; }
     if (after) spans.push({ ...span, length: after });
   }
-  if (!placed) spans.push({ ...(para.spans[para.spans.length - 1] ?? PLAIN_STYLE), link: link ?? "", code: false, length: text.length });
+  if (!placed) spans.push({ ...(para.spans[para.spans.length - 1] ?? PLAIN_STYLE), link: link ?? "", literal: undefined, length: text.length });
   para.text = para.text.slice(0, start) + text + para.text.slice(end);
   para.spans = spans;
 }

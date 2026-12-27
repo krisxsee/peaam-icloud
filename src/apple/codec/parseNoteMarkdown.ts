@@ -199,7 +199,7 @@ export const HASHTAG_RE = /(?<![\p{L}\p{M}\p{N}_&/#:.])#((?=[\p{L}\p{M}\p{N}_\-/
 export function plainAt(paragraph: FormatParagraph, offset: number): boolean {
   let at = 0;
   for (const span of paragraph.spans) {
-    if (offset < at + span.length) return !span.code && span.link === "";
+    if (offset < at + span.length) return !span.literal && span.link === "";
     at += span.length;
   }
   return true;
@@ -208,7 +208,7 @@ export function plainAt(paragraph: FormatParagraph, offset: number): boolean {
 /** A run of same-styled text; a line break is a "\n" of its own. */
 type InlinePiece = { text: string; style: InlineStyle };
 
-const TAGS: Record<string, "bold" | "italic" | "strikethrough" | "underline" | "code"> = { b: "bold", strong: "bold", i: "italic", em: "italic", s: "strikethrough", del: "strikethrough", strike: "strikethrough", u: "underline", code: "code" };
+const TAGS: Record<string, "bold" | "italic" | "strikethrough" | "underline" | "literal"> = { b: "bold", strong: "bold", i: "italic", em: "italic", s: "strikethrough", del: "strikethrough", strike: "strikethrough", u: "underline", code: "literal" };
 
 /**
  * Flattens inline markdown into styled pieces, in notes and table cells alike. Tags are sibling open and close
@@ -216,9 +216,9 @@ const TAGS: Record<string, "bold" | "italic" | "strikethrough" | "underline" | "
  * whose address differs from its text, stays plain. A line break, `<br>` included, is a "\n"; anything else Apple Notes
  * has no form for keeps its source text.
  */
-export function flattenInline(children: readonly PhrasingContent[], source: string, style: InlineStyle = PLAIN_STYLE, state = { code: 0, bold: 0, italic: 0, strikethrough: 0, underline: 0, highlight: [] as number[], marked: false, paired: pairedMarks(children) }): InlinePiece[] {
+export function flattenInline(children: readonly PhrasingContent[], source: string, style: InlineStyle = PLAIN_STYLE, state = { literal: 0, bold: 0, italic: 0, strikethrough: 0, underline: 0, highlight: [] as number[], marked: false, paired: pairedMarks(children) }): InlinePiece[] {
   const out: InlinePiece[] = [];
-  const styled = (code = state.code > 0): InlineStyle => ({ ...style, code, bold: style.bold || state.bold > 0, italic: style.italic || state.italic > 0, strikethrough: style.strikethrough || state.strikethrough > 0, underline: state.underline > 0, highlight: code ? 0 : state.marked ? highlightIndex(undefined) : state.highlight[state.highlight.length - 1] ?? 0 });
+  const styled = (literal = state.literal > 0): InlineStyle => ({ ...style, ...(literal ? { literal } : {}), bold: style.bold || state.bold > 0, italic: style.italic || state.italic > 0, strikethrough: style.strikethrough || state.strikethrough > 0, underline: state.underline > 0, highlight: state.marked ? highlightIndex(undefined) : state.highlight[state.highlight.length - 1] ?? 0 });
   for (const child of children) {
     switch (child.type) {
       case "text":

@@ -82,7 +82,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 Read and write what Apple Notes has:
 - **Text:** headings H1 to H3, **bold**, *italic*, ~~strikethrough~~, <u>underline</u>, quote, divider (iOS 27+), indented lines.
 - **Lists:** bullet, dashed, numbered, checklist with done state.
-- **Color and code:** five highlight colors, orange by default, code block that keeps its language, inline code.
+- **Color and code:** five highlight colors, orange by default, code block that keeps its language.
 - **Tables:** inline styles in cells, rows and columns added and removed.
 - **Links:** plain, small or large preview, small by default. Note links follow renames. Hashtags are real tags, and #café and #cafe are one.
 - **Math:** written as an expression with its result.

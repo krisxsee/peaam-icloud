@@ -206,7 +206,7 @@ hotels = 7 × 38,000 = 266,000
 <svg viewBox="0 0 768 300" ink="pen">
 ${drawing}
 </svg>`;
-const READ = EVERYTHING.replace(/<svg[^]*<\/svg>/, "![Drawing](attachment:*)").replace(`[[${BAGS}]]`, `[[${BAGS}|note:*]]`).replace(`(${PAGE} "photo small")`, '(attachment:* "small")').replace(`(${PDF})`, "(attachment:*)").replace(`(${SOUND})`, "(attachment:*)").replace("![Gone.jpg]", "[Gone.jpg]");
+const READ = EVERYTHING.replace(/<svg[^]*<\/svg>/, "![Drawing](attachment:*)").replace(`[[${BAGS}]]`, `[[${BAGS}|note:*]]`).replace(`(${PAGE} "photo small")`, '(attachment:* "small")').replace(`(${PDF})`, "(attachment:*)").replace(`(${SOUND})`, "(attachment:*)").replace("![Gone.jpg]", "[Gone.jpg]").replace("`code`", "code");
 // The docs leave open a document's preview size, the ending of a page photo's name and the title of a card.
 const masked = (note: string) => note.replace(/(attachment:|note:)[0-9A-F-]{36}/g, "$1*").replace(/(!\[Paper\.pdf\]\(attachment:\*) "\w+"\)/, "$1)").replace(/!\[Cover\.\w+\]/, "![Cover]").replace(/!\[[^\]]*\]\(https:\/\/peaam\.com\/(\w+)/g, "![$1](https://peaam.com/$1");
 /** The lines two notes don't share. */

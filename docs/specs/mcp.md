@@ -104,7 +104,8 @@ A note is one markdown document, and each line break is a paragraph. Beyond stan
 - Headings deeper than ### land as ###.
 - A `[[Title]]` with no matching note stays text.
 - Table column alignment is left out, and the reply says so.
-- Where markdown would misread a style, it reads as `<b>`, `<i>`, `<s>` or `<code>`.
+- Inline code lands as plain words, as Notes has no such style. A `#` or `[[` in it stays text.
+- Where markdown would misread a style, it reads as `<b>`, `<i>` or `<s>`.
 ## Drawing
 The guide in `src/mcp.ts` teaches the AI to draw. This is the contract:
 - An svg becomes a native drawing: one unit a point, 768 wide, as tall as written, growing down to fit. A wider svg shrinks to fit.

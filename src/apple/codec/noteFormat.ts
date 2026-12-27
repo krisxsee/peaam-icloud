@@ -1,12 +1,12 @@
 /**
  * The formatting this tool renders, between Apple's attribute runs and markdown: paragraph kind, list depth, quote
- * level, todo state, and inline bold, italic, strikethrough, underline, link, highlight and code. Everything else stays
+ * level, todo state, and inline bold, italic, strikethrough, underline, link and highlight. Everything else stays
  * on untouched runs. Wire values: style 0 Title, 1 Heading, 2 Subheading, 3 Body (also when absent), 4 Monospaced,
  * 100 bullet, 101 dash, 102 numbered, 103 checklist; fontHints bit 1 bold, bit 2 italic.
  */
 
-import { create, isFieldSet } from "@bufbuild/protobuf";
-import { FontSchema, ParagraphStyleSchema, type AttributeRun, type ParagraphStyle } from "./gen/topotext_pb.js";
+import { isFieldSet } from "@bufbuild/protobuf";
+import { ParagraphStyleSchema, type AttributeRun, type ParagraphStyle } from "./gen/topotext_pb.js";
 
 export type ParagraphKind =
   | "title"
@@ -42,8 +42,8 @@ export interface InlineStyle {
   link: string;
   /** Highlight colour from `emphasis`: 0 none, 1 purple, 2 pink, 3 orange, 4 mint, 5 blue. */
   highlight: number;
-  /** Inline code: Apple has no style for it; Notes users get Courier plus a mint highlight. */
-  code: boolean;
+  /** On words an AI wrote as inline code: Notes has no such style, so they land plain, and a # or [[ in them makes no tag or link. */
+  literal?: true;
 }
 
 export const HIGHLIGHT_NAMES = ["", "purple", "pink", "orange", "mint", "blue"] as const;
@@ -59,8 +59,6 @@ export function highlightIndex(color: string | undefined): number {
   const index = HIGHLIGHT_NAMES.indexOf(name as (typeof HIGHLIGHT_NAMES)[number]);
   return index > 0 ? index : (HIGHLIGHT_NEAREST[name] ?? 3);
 }
-const CODE_FONT = "Courier";
-const CODE_HIGHLIGHT = 4;
 
 export interface InlineSpan extends InlineStyle {
   /** UTF-16 length; a paragraph's spans cover its text exactly, in order. */
@@ -87,10 +85,9 @@ type DecodeNoteFormatResult =
   | { status: "ok"; paragraphs: FormatParagraph[] }
   | { status: "unsupported"; reason: string };
 
-export const PLAIN_STYLE: InlineStyle = { bold: false, italic: false, strikethrough: false, underline: false, link: "", highlight: 0, code: false };
+export const PLAIN_STYLE: InlineStyle = { bold: false, italic: false, strikethrough: false, underline: false, link: "", highlight: 0 };
 
 export function inlineStyleOfRun(run: AttributeRun): InlineStyle {
-  const code = run.font?.name === CODE_FONT;
   const emphasis = run.emphasis ?? 0;
   return {
     bold: (run.fontHints & 1) !== 0,
@@ -98,8 +95,7 @@ export function inlineStyleOfRun(run: AttributeRun): InlineStyle {
     strikethrough: run.strikethrough === 1,
     underline: run.underline === 1,
     link: run.link,
-    highlight: code || emphasis > 5 ? 0 : emphasis,
-    code,
+    highlight: emphasis > 5 ? 0 : emphasis,
   };
 }
 
@@ -110,8 +106,8 @@ export function overlayInlineStyle(piece: AttributeRun, current: InlineStyle, de
     const hints = (desired.bold ? 1 : 0) | (desired.italic ? 2 : 0);
     if (hints) piece.fontHints = hints;
     else delete (piece as { fontHints?: number }).fontHints;
-    // A named weight would contradict the new hints; the code font stays.
-    if (piece.font?.name !== CODE_FONT) piece.font = undefined;
+    // A named weight would contradict the new hints.
+    piece.font = undefined;
   }
   if (current.strikethrough !== desired.strikethrough) {
     if (desired.strikethrough) piece.strikethrough = 1;
@@ -124,15 +120,7 @@ export function overlayInlineStyle(piece: AttributeRun, current: InlineStyle, de
   // No link clears the field, as Apple's apps do: an empty one still shows as a link on a Mac.
   if (desired.link) piece.link = desired.link;
   else delete (piece as { link?: string }).link;
-  if (current.code !== desired.code) {
-    if (desired.code) {
-      piece.font = create(FontSchema, { name: CODE_FONT });
-      piece.emphasis = CODE_HIGHLIGHT;
-    } else {
-      piece.font = piece.font?.name === CODE_FONT ? undefined : piece.font;
-      piece.emphasis = desired.highlight;
-    }
-  } else if (!desired.code && current.highlight !== desired.highlight) {
+  if (current.highlight !== desired.highlight) {
     piece.emphasis = desired.highlight;
   }
 }
@@ -140,7 +128,7 @@ export function overlayInlineStyle(piece: AttributeRun, current: InlineStyle, de
 /** Appends a span, extending the previous one when the style matches. */
 export function pushSpan(spans: InlineSpan[], style: InlineStyle, length: number): void {
   const previous = spans[spans.length - 1];
-  if (previous && inlineStylesEqual(previous, style)) {
+  if (previous && previous.literal === style.literal && inlineStylesEqual(previous, style)) {
     previous.length += length;
   } else {
     spans.push({ ...style, length });
@@ -154,8 +142,7 @@ export function inlineStylesEqual(a: InlineStyle, b: InlineStyle): boolean {
     a.strikethrough === b.strikethrough &&
     a.underline === b.underline &&
     a.link === b.link &&
-    a.highlight === b.highlight &&
-    a.code === b.code
+    a.highlight === b.highlight
   );
 }
 
@@ -265,7 +252,7 @@ export function normalizeSpans(paragraph: FormatParagraph, selfLinks = false): I
   for (const span of paragraph.spans) {
     const coveredText = paragraph.text.slice(at, at + span.length);
     at += span.length;
-    pushSpan(out, { ...span, link: !selfLinks && span.link === coveredText ? "" : span.link }, span.length);
+    pushSpan(out, { ...span, literal: undefined, link: !selfLinks && span.link === coveredText ? "" : span.link }, span.length);
   }
   // Merged spans may now cover exactly their link text.
   let start = 0;

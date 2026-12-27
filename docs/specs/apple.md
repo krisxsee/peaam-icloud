@@ -42,7 +42,7 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - Folder: title, optional `ParentFolder`. A Mac shows five levels and lists deeper folders side by side. One deleted while a device still syncs it can come back empty.
 - Folder order: `AccountData.MergeableDataEncrypted` for top folders, the parent's `Folder.MergeableDataEncrypted` for subfolders: ids with sort keys, smallest first. Unlisted folders sit above, by name.
 ## Text
-- Highlight: `AttributeRun.emphasis` 1 purple, 2 pink, 3 orange, 4 mint, 5 blue. Inline code is Courier plus mint.
+- Highlight: `AttributeRun.emphasis` 1 purple, 2 pink, 3 orange, 4 mint, 5 blue.
 - Bold and italic: `fontHints` alone, 1 bold, 2 italic, with no font name. Omit it to clear, since 0 renders a heading thin.
 - Devices style a line by its first character and treat a shared paragraph id as one line, so give each line one style and its own id.
 - An embed is its placeholder character. Another record needs a new one.
