@@ -164,10 +164,7 @@ async function visibleNote(client: AppleClient, index: AccountIndex, noteId: str
   const seen = index.seen.get(noteId), meta = index.notes.get(noteId);
   if (seen && index.ready && !index.behind && seen.record.recordChangeTag === meta?.tag) return { ...seen, folderId: openFolder(client, index, seen.record) };
   const asked = [...new Set([...(seen?.related.keys() ?? []), ...(meta?.embeds ?? []).flatMap((e) => [e.id, ...(index.owner ? [userSpecificRecordName(index.owner, e.id)] : [])])])];
-  // Apple answers a lookup record by record, so small parallel lookups beat one large one.
-  const batches = [[noteId], ...Array.from({ length: Math.ceil(asked.length / 10) }, (_, i) => asked.slice(i * 10, i * 10 + 10))];
-  const [answers] = await Promise.all([Promise.all(batches.map((b) => client.lookup(b))), synced]);
-  const found = new Map(answers.flat().map((r) => [r.recordName, r]));
+  const [found] = await Promise.all([lookupMap(client, [...new Set([noteId, ...asked])]), synced]);
   const record = found.get(noteId);
   if (!record || record.recordType !== "Note") throw new Gone("Note not found.");
   const fresh: Seen = { record, related: new Map(asked.map((id) => [id, found.get(id) ?? null])) };

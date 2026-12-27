@@ -36,7 +36,7 @@ An account and all of this lives until the user signs out all devices or 30 idle
 The note decodes into markdown, and each line maps to its place in the note.
 - A note that unpacks to over 10 MB is not opened, nor a drawing over 50 MB.
 - A note read before comes from memory once the change feed says nothing in it changed, files included. Edits start the same way.
-- A first read asks for the note and its files together, by the ids the index keeps.
+- A first read asks for the note and its files in one request, by the ids the index keeps, and in one more for each 200 records past the first 200.
 - With `FILES_URL` set, files open on servers running `src/files.ts`, sent only Apple's short-lived link. A drawing being read or changed goes there with its bytes, and a picture from the web to be measured. Fly starts and stops them with demand, per `fly.files.toml`. Without it they open here. Either way in a worker, ended with the file after 20 seconds.
 ## Write
 One path for every change. Create edits an empty note. Moves and deletes fetch the notes and sync the folders first.
