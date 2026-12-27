@@ -50,7 +50,6 @@ On 3 notes. `bun run check rich`, `linked` or `cut` runs one of them alone.
 - The notes stay in one folder until the next run, to open in Notes on Mac, iPhone and iPad.
 ## User test plan
 76 use cases, 270 corner cases, from the landing page, README, terms, privacy page, requirements and tools.
-- (?) has no rule in Peaam yet, so the result is a proposal to agree on.
 - Tables by type. User tests: an agent chats with an AI in Chrome, in [user journays](<user journays.md>). Auto tests run the local service with made-up accounts and no Apple. Unit tests check one piece of code, with no Apple. Regression is `bun run check` on real Apple Notes. By a person: one step only the user can do, such as Apple's code or looking at a note on the iPhone.
 ### User tests
 #### Start
@@ -68,7 +67,7 @@ On 3 notes. `bun run check rich`, `linked` or `cut` runs one of them alone.
 | 8.3 |  | "Yesterday" | The user's day, when the AI knows their time zone |
 | 9.1 | **Find words inside files** | A word only in a photo, scan or PDF | Found, and the file is named |
 | 9.3 |  | Handwriting | Found when Apple read it, else AI looks at the page |
-| 9.4 |  | A note described by what its drawing or photo shows | Found, and the file is named (?) |
+| 9.4 |  | A note described by what its drawing or photo shows | Found by the text in the picture, and the file is named |
 | 10.1 | **Find related notes** | Only a shared tag | Found |
 | 10.2 |  | Nothing in common | Says there are none |
 | 11.1 | **"What did I write today?"** | Edited a second ago | Included, or the reply says Apple is late |
@@ -302,12 +301,12 @@ On 3 notes. `bun run check rich`, `linked` or `cut` runs one of them alone.
 #### Launch and recovery
 | # | Use case | Corner case | What should happen |
 |---|---|---|---|
-| 67.1 | **Many sign-ins on launch day** | 50 people sign in within an hour | Each gets in, or sees when to try again (?) |
+| 67.1 | **Many sign-ins on launch day** | 50 people sign in within an hour | Each gets in: limits count per Apple ID, never for everyone |
 | 67.2 |  | Several people on one Wi-Fi | Each gets in, or sees when to try again |
 | 67.3 |  | Many new accounts load notes at once | Chats already open stay fast |
 | 69.1 | **Apple ends the sign-in** | In the middle of a chat | AI gives the settings link |
 | 69.2 |  | The user signs in again | Same folders and apps, the chat goes on |
-| 74.1 | **A bad release or a lost disk** | Return to the version before | Accounts, plans and undo history stay (?) |
+| 74.1 | **A bad release or a lost disk** | Return to the version before | Sign-ins, AI apps and folder choices stay |
 | 74.2 |  | Restore yesterday's copy of the disk | Browsers stay signed in, AI apps sign in again once, notes made since are found |
 | 74.3 |  | Someone paid after that copy was made | Choose plan finds their payment at Stripe: the plan opens, and nobody pays twice |
 #### Account and money
@@ -444,9 +443,9 @@ On 3 notes. `bun run check rich`, `linked` or `cut` runs one of them alone.
 | ---- | -------------------------------- | --------------------------------------------- | ---------------------------------------------------- |
 | 71.1 | **A stranger starts on a phone** | From the post to the first note               | Done without help                                    |
 | 71.2 |                                  | Apple's code arrives on the same phone        | The sign-in page is still there after switching apps |
-| 71.3 |                                  | Opened inside a social app's browser          | Sign-in works, or the page says to open Safari (?)   |
+| 71.3 |                                  | Opened inside a social app's browser          | Sign-in works                                        |
 | 72.1 | **One real payment**             | A real card pays                              | The plan opens at once and a receipt arrives         |
 | 72.2 |                                  | The bank asks to confirm                      | The user confirms and the plan opens                 |
 | 72.3 |                                  | Refund                                        | The money returns and the plan ends                  |
-| 73.1 | **Older iPhones and Macs**       | A divider before iOS 27                       | The note opens and stays editable (?)                |
-| 73.2 |                                  | Drawings, tables and math on an older version | The note opens and nothing is lost (?)               |
+| 73.1 | **Older iPhones and Macs**       | A divider before iOS 27                       | The note opens and stays editable                    |
+| 73.2 |                                  | Drawings, tables and math on an older version | The note opens and nothing is lost                   |

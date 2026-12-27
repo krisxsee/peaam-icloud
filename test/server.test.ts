@@ -138,7 +138,7 @@ test("forms from other sites are refused, and sign-in returns only here", async 
   expect(await (await visit(server, "/?next=//evil.test")).text()).not.toContain("evil.test");
 });
 
-test("wrong passwords and too many starts pause only that Apple ID, never others on the same Wi-Fi (1.2, 67.2)", async () => {
+test("wrong passwords and too many starts pause only that Apple ID, never others on the same Wi-Fi (1.2, 67.1, 67.2)", async () => {
   const start = async (accountName?: string) => { const res = await visit(server, "/auth/start", undefined, { method: "POST", body: JSON.stringify({ accountName }), headers: { Origin: server.url, "Content-Type": "application/json" } }); return { status: res.status, error: (await res.json() as { error: string }).error }; };
   signinFails.put(lookupHash("id:paused@example.test"), { count: 0, strikes: 1, until: Date.now() + 15 * 60_000, last: Date.now() });
   expect(await start("Paused@example.test")).toEqual({ status: 429, error: "Too many wrong attempts. Try again in 15 minutes." });
@@ -317,5 +317,4 @@ test.todo("Turn on iCloud web access. Access is off: A screen shows how to turn 
 test.todo("Connect an AI app. Signed in already: only Allow is asked (4.2)", () => {});
 test.todo("\"Do it to all my notes\". The call limit is reached: says how long to wait, then goes on (47.3)", () => {});
 test.todo("Always on. A scheduled task at night: done while devices sleep (48.1)", () => {});
-test.todo("Many sign-ins on launch day ★. 50 people sign in within an hour: each gets in, or sees when to try again (?) (67.1)", () => {});
 test.todo("A bad release or a lost disk. Restore yesterday's copy of the disk: browsers stay signed in, AI apps sign in again once, notes made since are found (74.2)", () => {});
