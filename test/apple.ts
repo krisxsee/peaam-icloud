@@ -1,5 +1,5 @@
 // What only real Apple Notes can prove, by docs/test/testing.md: one note with every kind of content, the user on a phone while the AI works, a service that stops mid-write, and notes that must stay closed. Run: bun run check
-// Three services run on copies of data/, each with its own database: one serves the AI, one writes as a phone would, one is stopped mid-write, with nothing in common but Apple. The copies hold the Apple sign-in, so they go when the run ends.
+// Three services run on copies of data/, each with its own database: one serves the AI, one writes as a phone would, one is stopped mid-write, with nothing in common but Apple. A fourth on data/ itself first asks Apple for what changed since the last run, so the copies and the next run don't ask again. The copies hold the Apple sign-in, so they go when the run ends.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Database } from "bun:sqlite";
@@ -19,42 +19,76 @@ let calls = 0;
 const failures: string[] = [], open = new Set<string>();
 // How a reply says that Apple, and not the service, kept a call from working.
 const APPLE = /Apple (is busy right now|did not answer in time|did not confirm this change|hasn't sent the latest changes)/;
-/** Reports and ends. A run where only Apple failed says nothing about Peaam. */
-function finish(cut = false) {
+/** Reports and ends, once the services have sent and counted what was on its way, within the minute. A run where only Apple failed says nothing about Peaam. */
+async function finish(cut = false) {
+  clearTimeout(limit);
   if (cut) failures.push(`stopped at 1 minute, before the end of: ${[...open].join(", ") || "the first sync"}`);
+  servers.forEach((s) => s.kill());
+  await Promise.race([Promise.all(servers.map((s) => s.exited)), Bun.sleep(Math.max(0, 60_000 - performance.now()))]);
   const apples = failures.length > 0 && failures.every((f) => APPLE.test(f));
   for (const f of failures) console.log(`\n[${APPLE.test(f) ? "Apple's" : "Peaam's"}] ${f}`);
-  console.log(`${apples ? "\nNo verdict: Apple did not take part." : failures.length ? `\n${failures.length} failed` : "Everything holds"} in ${calls} calls and ${Math.round(performance.now() / 1000)} s. The notes stay in ${HOME} until the next run.`);
+  console.log(`${apples ? "\nNo verdict: Apple did not take part." : failures.length ? `\n${failures.length} failed` : "Everything holds"} in ${calls} calls, ${logged()} requests to Apple and ${Math.round(performance.now() / 1000)} s. The notes stay in ${HOME} until the next run.`);
   process.exit(apples ? 2 : failures.length ? 1 : 0);
 }
 // The whole run takes 1 minute at most, its start included.
-setTimeout(() => finish(true), 59_000 - performance.now());
+const limit = setTimeout(() => finish(true), 59_000 - performance.now());
 
 const root = join(import.meta.dir, ".."), from = process.env.DATA_DIR ?? join(root, "data"), base = mkdtempSync(join(tmpdir(), "peaam-devices-"));
-const servers: Bun.Subprocess[] = [];
-process.on("exit", () => { servers.forEach((s) => s.kill()); rmSync(base, { recursive: true, force: true }); });
+// Each save holds up the user's own devices, so a run starts only when tests were light in the last hour.
+const MOST = 1_700, log = new Database(join(from, "app.db"), { readonly: true });
+const lately = log.query("SELECT 1 FROM sqlite_master WHERE name = 'apple_requests'").get() ? log.query<{ n: number }, [number]>("SELECT coalesce(sum(count), 0) n FROM apple_requests WHERE at > ?").get(Date.now() - 3_600_000)!.n : 0;
+log.close();
+if (lately > MOST) { console.log(`No verdict: ${lately} requests went to Apple in the last hour, and a run starts below ${MOST}. Try again later.`); process.exit(2); }
+const servers: Bun.Subprocess[] = [], copies: string[] = [];
+let requests: number | undefined, caughtUp = () => 0;
+/** Requests to Apple in the log of the local data. */
+const sent = () => { const db = new Database(join(from, "app.db"), { readonly: true }); try { return db.query<{ n: number }, []>("SELECT coalesce(sum(count), 0) n FROM apple_requests").get()!.n; } finally { db.close(); } };
+/** Adds the run's calls and requests to Apple to the log of the data it copied, once, and says how many requests there were. */
+function logged(): number {
+  if (requests !== undefined) return requests;
+  requests = 0;
+  try {
+    requests = caughtUp();
+    const log = new Database(join(from, "app.db"));
+    log.run("PRAGMA busy_timeout = 5000");
+    for (const dir of copies) {
+      log.run("ATTACH ? AS run", [join(dir, "app.db")]);
+      log.run("INSERT INTO main.calls (account_id, at, tool, ms, ok, why) SELECT account_id, at, tool, ms, ok, why FROM run.calls");
+      log.run("INSERT INTO main.apple_requests SELECT * FROM run.apple_requests WHERE true ON CONFLICT DO UPDATE SET count = count + excluded.count");
+      requests += log.query<{ n: number }, []>("SELECT coalesce(sum(count), 0) n FROM run.apple_requests").get()!.n;
+      log.run("DETACH run");
+    }
+    log.close();
+  } catch (e) { console.error("The run's calls did not reach the log:", e); }
+  return requests;
+}
+process.on("exit", () => { servers.forEach((s) => s.kill()); logged(); rmSync(base, { recursive: true, force: true }); });
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(1));
-function copy(name: string) {
-  const dir = join(base, name), db = new Database(join(from, "app.db"));
-  mkdirSync(dir, { mode: 0o700 });
+const [aiData, phoneData, cutData] = ["ai", "phone", "cut"].map((name) => join(base, name)) as [string, string, string];
+for (const dir of [aiData, phoneData, cutData]) { mkdirSync(dir, { mode: 0o700 }); if (!process.env.DATA_KEY) copyFileSync(join(from, "dev.key"), join(dir, "dev.key")); }
+function copy(dir: string) {
+  const db = new Database(join(from, "app.db"));
   db.run("VACUUM INTO ?", [join(dir, "app.db")]);
   db.close();
-  if (!process.env.DATA_KEY) copyFileSync(join(from, "dev.key"), join(dir, "dev.key"));
-  return dir;
+  // The copy logs this run alone.
+  const own = new Database(join(dir, "app.db"));
+  own.run("DELETE FROM calls");
+  own.run("DELETE FROM apple_requests");
+  // The local service is fetching the text of notes that changed, so the copies leave them.
+  own.run("UPDATE idx_notes SET text_tag = tag WHERE text_tag <> tag");
+  if (dir === phoneData) {
+    // A phone writes under an identity of its own, knows none of the AI's notes on versions, and sees Recently Deleted.
+    own.run("DELETE FROM meta WHERE key = 'replica_id'");
+    own.run("DELETE FROM kept WHERE key LIKE '%:%'");
+    own.run("INSERT OR REPLACE INTO grants (account_id, folder_id, include_children) SELECT id, 'TrashFolder-CloudKit', 1 FROM accounts");
+    // The notes already in there stay unread: fetching their text takes Apple a minute.
+    own.run("UPDATE idx_notes SET text_tag = tag WHERE text_tag IS NULL");
+  }
+  own.close();
+  copies.push(dir);
 }
-const [aiData, phoneData, cutData] = [copy("ai"), copy("phone"), copy("cut")];
-// A phone writes under an identity of its own, knows none of the AI's notes on versions, and sees Recently Deleted.
-const phoneDb = new Database(join(phoneData, "app.db"));
-phoneDb.run("DELETE FROM meta WHERE key = 'replica_id'");
-phoneDb.run("DELETE FROM kept WHERE key LIKE '%:%'");
-phoneDb.run("INSERT OR REPLACE INTO grants (account_id, folder_id, include_children) SELECT id, 'TrashFolder-CloudKit', 1 FROM accounts");
-// The notes already in there stay unread: fetching their text takes Apple a minute.
-phoneDb.run("UPDATE idx_notes SET text_tag = tag WHERE text_tag IS NULL");
-phoneDb.close();
-
 process.env.DATA_DIR = aiData;
-const { sign } = await import("../src/crypto"), { bearerAccountId } = await import("../src/oauth"), { grants } = await import("../src/store");
-const { loadIndex } = await import("../src/core/index"), { allowedFolders, folderTree, grantsFromSelection } = await import("../src/core/scope");
+const { sign } = await import("../src/crypto");
 const headers = { Authorization: `Bearer ${sign("dev-mcp")}` };
 
 async function serve(dir: string, port: number) {
@@ -68,9 +102,8 @@ async function serve(dir: string, port: number) {
 const connected = async (port: number) => { const to = new Client({ name: "check", version }); await to.connect(new StreamableHTTPClientTransport(new URL(`http://localhost:${port}/mcp`), { requestInit: { headers } })); return to; };
 const free = () => { const s = Bun.serve({ port: 0, fetch: () => new Response() }), { port } = s; s.stop(true); return port!; };
 const [aiPort, phonePort, cutPort] = [free(), free(), free()];
-const [service, , first] = await Promise.all([serve(aiData, aiPort), serve(phoneData, phonePort), serve(cutData, cutPort)]);
-const logs = [service.said, first.said];
-const [ai, phone, stopping] = await Promise.all([aiPort, phonePort, cutPort].map(connected)) as [Client, Client, Client];
+const logs: string[][] = [], localPort = free();
+let ai!: Client, phone!: Client, stopping!: Client;
 
 // Stands in every title and text here, and in no log line.
 const WORD = `Quokka${stamp}`;
@@ -180,18 +213,26 @@ const masked = (note: string) => note.replace(/(attachment:|note:)[0-9A-F-]{36}/
 const differs = (got: string, want: string) => { const [a, b] = [got.split("\n"), want.split("\n")]; return [...b.filter((l) => !a.includes(l)).map((l) => `\n  want ${l}`), ...a.filter((l) => !b.includes(l)).map((l) => `\n  got  ${l}`)].slice(0, 12).join("") || " the order of lines"; };
 const undoOf = (text: string) => /to undo: (\S+)\. /.exec(text)?.[1];
 
-// After a release that stores things in a new way, both first read every note from Apple again.
-const whole = (dir: string) => { const db = new Database(join(dir, "app.db"), { readonly: true }); try { return !!db.query<{ complete: number }, []>("SELECT complete FROM idx_sync").get()?.complete; } finally { db.close(); } };
-await Promise.all(([[ai, aiData], [phone, phoneData]] as const).map(async ([to, dir]) => { for (let i = 0; !whole(dir); i++) { if (i === 300) throw new Error("Apple took over 5 minutes to give all notes."); await call(to, "search", {}); await Bun.sleep(1000); } }));
-
 try {
+  logs.push((await serve(from, localPort)).said);
+  const local = await connected(localPort), before = sent();
+  // After a release that stores things in a new way, it reads every note from Apple again.
+  const whole = () => { const db = new Database(join(from, "app.db"), { readonly: true }); try { return !!db.query<{ complete: number }, []>("SELECT complete FROM idx_sync").get()?.complete; } finally { db.close(); } };
+  for (let i = 0; !whole(); i++) { if (i === 300) throw new Error("Apple took over 5 minutes to give all notes."); await call(local, "search", {}); await Bun.sleep(1000); }
+  // A new folder waits for everything that changed, so the copies made after it have all of it.
+  await must(local, "create", { folder: `${HOME}/Private` });
+  caughtUp = () => sent() - before;
+  for (const dir of [aiData, phoneData, cutData]) copy(dir);
+  const { bearerAccountId } = await import("../src/oauth"), { grants } = await import("../src/store"), { loadIndex } = await import("../src/core/index"), { allowedFolders, folderTree, grantsFromSelection } = await import("../src/core/scope");
+  const [service, , first] = await Promise.all([serve(aiData, aiPort), serve(phoneData, phonePort), serve(cutData, cutPort)]);
+  logs.push(service.said, first.said);
+  [ai, phone, stopping] = await Promise.all([aiPort, phonePort, cutPort].map(connected)) as [Client, Client, Client];
   // What earlier runs left goes while the rest begins.
   void ask(phone, "search", {}).then(({ text }) => {
     const left = [...text.matchAll(/- (?:Devices (\d+)(?: gone)?|Last run) \((folder:[0-9A-F-]{36})/g)].filter((m) => m[1] !== stamp).map((m) => m[2]!);
     if (left.length) return ask(phone, "delete", { references: left });
   }).catch(() => {});
   // Private is unticked for the AI, as the user does in Settings. The phone sees it.
-  await must(ai, "create", { folder: `${HOME}/Private` });
   const account = bearerAccountId(new Request("http://localhost", { headers }))!, index = loadIndex(account), ticked = allowedFolders(account, index);
   const closed = [...index.folders.values()].find((f) => f.title === "Private" && index.folders.get(f.parentId ?? "")?.title === `Devices ${stamp}`);
   if (!closed) throw new Error("The folder to untick isn't there.");
