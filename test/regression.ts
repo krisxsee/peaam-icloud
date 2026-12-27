@@ -102,7 +102,7 @@ async function must(to: Client, name: string, args: Record<string, unknown>) {
   return reply.text;
 }
 /** The note alone: from its title to what the reply adds after it. A service trusts its last sync for a second, so the other's change is given that long. */
-const read = async (to: Client, reference: string) => { await Bun.sleep(1000); const ask = () => must(to, "read", { reference, attachments: false }); let text = await ask(); if (text.includes("Apple hasn't sent the latest changes yet")) text = await ask(); return text.slice(Math.max(0, text.search(/^# /m))).split(/\n+---\n+Newest edits|\n+In your next turn, /)[0]!.trimEnd(); };
+const read = async (to: Client, reference: string) => { await Bun.sleep(1000); const ask = () => must(to, "read", { reference, attachments: false }); let text = await ask(); if (text.includes("Apple hasn't sent the latest changes yet")) text = await ask(); return text.slice(Math.max(0, text.search(/^# /m))).split(/\n+---\n+Newest edits|\n+Notes given in full are as they stand/)[0]!.trimEnd(); };
 // Words after the command pick the notes: bun run check rich, linked or cut.
 const wanted = process.argv.slice(2);
 /** One check with its note. The three run side by side. */

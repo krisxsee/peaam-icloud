@@ -21,7 +21,7 @@ import { grants, kept, noteIndex, replicaId } from "../store";
 import { applyEdits, CARD_LINES, cardDisplay, drawingLine, EditRefused, Fault, fileDisplay, formatEmbedMarker, fromMarkdown, LIST_ITEM, normalize, ROW, SEPARATOR, svgId, toMarkdown, withDrawings, withSize, withSvgs, type Edit, type Unfit } from "./edit";
 import { asLink, draft, standing, linkPin, linkTitle, type Draft, type DraftContext, type Use } from "./draft";
 import { distance, INVISIBLE_RE, layoutNote, merge, tableRuns, type Kept, type Layout } from "./layout";
-import { DEFAULT_FOLDER, QUICK_NOTES, STILL_READING, UNPLACED, descendants, fixedFolder, isTrash, titleKey, titleOf, placement, stamp, embedText, folderPath, noteById, refreshFolders, refreshIndex, rememberFolder, sharedTitle, rememberMaps, rememberNote, rememberPlacement, rememberTag, replicaMaps, syncIndex, type AccountIndex, type Embed, type NoteMeta, type ReplicaMaps, type Seen } from "./index";
+import { DEFAULT_FOLDER, QUICK_NOTES, STILL_READING, UNPLACED, descendants, fixedFolder, isTrash, titleKey, titleOf, placement, stamp, embedText, folderPath, noteById, refreshFolders, refreshIndex, rememberFolder, sharedTitle, rememberMaps, rememberNote, rememberOwner, rememberPlacement, rememberTag, replicaMaps, syncIndex, type AccountIndex, type Embed, type NoteMeta, type ReplicaMaps, type Seen } from "./index";
 import { allowedFolders, defaultFolder } from "./scope";
 import { findFolder } from "./search";
 import type { DrawJob, DrawReply, KeptDrawing } from "./drawing";
@@ -183,7 +183,7 @@ const zoneOwner = (record: CloudKitRecord): string | undefined => (record.fields
 // The owner of the account's zone, from any note; it names note links and preview sizes.
 async function accountOwner(client: AppleClient, index: AccountIndex): Promise<string | undefined> {
   const any = index.owner ? undefined : index.notes.keys().next().value;
-  if (any) { const [r] = await client.lookup([any]); index.owner = r && zoneOwner(r); }
+  if (any) { const [r] = await client.lookup([any]); rememberOwner(index, r && zoneOwner(r)); }
   return index.owner;
 }
 
@@ -279,7 +279,7 @@ async function decode(client: AppleClient, index: AccountIndex, record: CloudKit
   }
 
   const ids = classified.embedSlots.flatMap((s) => (s.kind === "attachment" ? [s.ref.attachmentIdentifier] : []));
-  index.owner ??= zoneOwner(record);
+  rememberOwner(index, zoneOwner(record));
   const owner = index.owner;
   const usIds = owner ? ids.map((id) => userSpecificRecordName(owner, id)) : [];
   await fill(client, related, [...ids, ...usIds]);
@@ -602,8 +602,8 @@ function draftContext(client: AppleClient, index: AccountIndex, allowed: Set<str
           return byTitle;
         };
         let hits = (byTitle ?? build()).get(titleKey(title)) ?? [];
-        // None or several: a device may have just made or deleted one. Sync once, then look again.
-        if (hits.length !== 1 && !synced) { synced = true; await refreshIndex(client); hits = build().get(titleKey(title)) ?? []; }
+        // None or several: a device may have just made or deleted one. Sync once, whole, then look again.
+        if (hits.length !== 1 && !synced) { synced = true; await (index.ready ? syncIndex(client).catch(() => {}) : refreshIndex(client)); hits = build().get(titleKey(title)) ?? []; }
         if (hits.length > 1) throw new EditRefused(`${hits.length} shared notes are titled "${title}". Pick one: ${hits.map((n) => `[[${title}|note:${n.id}]] (${folderPath(index, n.folderId)}, ${new Date(n.modified).toISOString().replace("T", " ").slice(0, 16)})`).join(", ")}.`);
         target = hits[0];
         if (!target && self && titleKey(title) === titleKey(self.title)) target = self;
@@ -1229,6 +1229,7 @@ const attempt = (client: AppleClient, index: AccountIndex, input: EditInput, all
     if (!(e instanceof Conflict || e instanceof Unsure)) throw e;
     // The copy at hand is old, so the next look asks Apple again.
     index.syncedAt = 0;
+    index.seen.delete(input.noteId);
     return recheck(e, () => edit(client, index, input, sent, allowed));
   });
 };
@@ -1567,7 +1568,7 @@ function stayShared(accountId: string, index: AccountIndex, folderId: string) {
 }
 
 // Every folder Apple has now, and which of them are shared.
-async function syncAllowed(client: AppleClient, index: AccountIndex, allowed: Set<string>, sync = syncIndex) {
+export async function syncAllowed(client: AppleClient, index: AccountIndex, allowed: Set<string>, sync = syncIndex) {
   await sync(client);
   allowed.clear();
   for (const id of allowedFolders(client.accountId, index)) allowed.add(id);

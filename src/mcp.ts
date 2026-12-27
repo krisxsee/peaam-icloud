@@ -10,9 +10,9 @@ import { isReadable, kindOf } from "./apple/codec/uti";
 import { codeScanner } from "./apple/codec/parseNoteMarkdown";
 import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit";
 import { CANVAS } from "./core/drawing";
-import { BEHIND, changed, STILL_READING, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, withRoom, type AccountIndex, type NoteMeta } from "./core/index";
+import { BEHIND, DEFAULT_FOLDER, NOT_YET, changed, STILL_READING, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshFolders, refreshIndex, textPending, withRoom, type AccountIndex, type NoteMeta } from "./core/index";
 import { findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote, timeOf, titled } from "./core/search";
-import { brief, Conflict, createNote, reserveNotes, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersions, type Tell, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, Partly, readFiles, readNote } from "./core/notes";
+import { brief, Conflict, createNote, reserveNotes, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersions, type Tell, isoTime, renameFolder, resolveOrCreateFolder, syncAllowed, trashNotes, NotFound, Partly, readFiles, readNote } from "./core/notes";
 import { PICTURE } from "./core/files";
 import { previewImages } from "./core/preview";
 import { allowedFolders, defaultFolder, folderTree, type FolderNode } from "./core/scope";
@@ -39,7 +39,10 @@ const lenient = (shape: Record<string, z.ZodTypeAny>) => Object.fromEntries(Obje
 const PAGE = 25;
 const SKIM_PAGE = 100;
 // The first matches of a search come whole, up to this many and about this many characters together.
-const WHOLE = 3, WHOLE_TEXT = 10_000;
+const WHOLE = 12, WHOLE_TEXT = 10_000;
+/** What a read put in its reply: the notes, whether each came to its end, and what to count as seen once the reply goes out. */
+type Shown = { ids: Set<string>; whole: boolean; count: (() => void)[] };
+type ReadInput = { reference?: string; references?: string[]; section?: string[]; attachments?: false | string[]; svg?: boolean; history?: true | string; cursor?: string };
 const MANAGE = `${BASE_URL}/folders`;
 const GONE = "It may have been deleted, or it sits outside the shared folders.";
 const PASS_REFS = "Pass reference, or references for several.";
@@ -286,7 +289,7 @@ const needsOf = (tool: string, input: Record<string, unknown>): Needs => {
   return { named: ids.filter((id) => id !== undefined), others: tool === "search" || ids.includes(undefined) || JSON.stringify(input).includes("[[") ? "all" : input.folder ? "folders" : null };
 };
 const ON_ITS_WAY = "Apple is saving this now. If it fails, the reply to your next call says so.";
-const AGAIN = "In your next turn, before you write anything that rests on these notes, read them again, even for a quick follow-up, a sum or a note you just wrote: the user edits in between. The reply also lists the newest edits in other notes.";
+const AGAIN = "Notes given in full are as they stand now, so answer from them. When the user writes next, call again before you answer, even for a quick follow-up, a sum or a note you just wrote: the user edits in between.";
 
 /** Without an account the tools are listed and each asks to sign in. Without room in memory each asks to try again. */
 function buildServer(account: string | null, fits = true): McpServer {
@@ -400,12 +403,16 @@ function buildServer(account: string | null, fits = true): McpServer {
       const bestOf = (hits: { note: NoteMeta }[]) => {
         let room = WHOLE_TEXT;
         return !query || start ? [] : hits.slice(0, WHOLE).map((h) => h.note).filter((n, i) => {
-          const fits = n.text.size <= room || (!i && titled(n.title, query));
+          // A note whose text isn't at hand has no size to go by.
+          const fits = (n.text.size > 0 && n.text.size <= room) || (!i && titled(n.title, query));
           if (fits) room -= n.text.size;
           return fits;
         });
       };
-      const bring = (notes: NoteMeta[]) => (notes.length ? handlers.get("read")!({ references: notes.map((n) => noteRef(n.id)), attachments: false }) : undefined);
+      const bring = (notes: NoteMeta[]) => {
+        const shown: Shown = { ids: new Set(), whole: true, count: [] };
+        return notes.length ? { shown, reply: openNotes({ references: notes.map((n) => noteRef(n.id)), attachments: false }, shown) } : undefined;
+      };
       const same = (a: NoteMeta[], b: NoteMeta[]) => a.map((n) => n.id).join() === b.map((n) => n.id).join();
       // The best matches as known load while Apple's latest changes arrive; when those change which are best, they load anew.
       const ahead = query && !related && !start ? (async () => {
@@ -418,7 +425,8 @@ function buildServer(account: string | null, fits = true): McpServer {
         if (allowed.size === 0) return fail(notShared(index, allowed));
         const scope = scopeIn(index, allowed);
         if (!scope) return fail(`No shared folder "${folder}". ${notShared(index, allowed)}`);
-        const candidates = among(index, scope);
+        // The sync may end while the best matches load; this list is from before.
+        const candidates = among(index, scope), late = index.behind;
         if (related) {
           // A loosely remembered title falls back to the best match among the shared notes.
           let ref: Target;
@@ -433,7 +441,7 @@ function buildServer(account: string | null, fits = true): McpServer {
           const found = relatedNotes(target, candidates.filter((n) => n.text.size || n.snippet), index);
           const lines = found.map(({ note: n, shared }) => `- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${timeOf(n.modified)} · shares: ${shared.join(", ")}`);
           const partial = textPending(index, scope) ? "Some notes are still being fetched; search again in a moment for the rest.\n" : "";
-          return { content: [{ type: "text", text: found.length ? `${partial}${found.length} note(s) related to "${target.title}":\n${lines.join("\n")}` : `${partial}No shared note shares telling words with "${target.title}".` }] };
+          return { content: [{ type: "text", text: `${partial}${found.length ? `${found.length} note(s) related to "${target.title}":\n${lines.join("\n")}` : `No shared note shares telling words with "${target.title}".`}${late ? `\n${BEHIND}` : ""}` }] };
         }
         const overview = !query && !cursor && !folder && !type && !after && !before, end = start + (query || overview ? PAGE : SKIM_PAGE);
         const { count, hits: page } = await rank(candidates, index, query ?? "", start, end);
@@ -450,16 +458,17 @@ function buildServer(account: string | null, fits = true): McpServer {
             ? `Index build paused: ${index.blocked ? reasonText(index.blocked) : err} Results below are partial.`
             : `Still finding the user's folders in Apple (${index.progress?.pages ?? 0} pages so far). Results are partial; search again in a few minutes for the rest.`);
         }
-        const best = bestOf(page), early = await ahead, read = await (early && same(early.best, best) ? early.read : bring(best));
-        const whole = read && !read.isError ? new Set(best.map((n) => n.id)) : undefined, others = page.filter((h) => !whole?.has(h.note.id));
+        const best = bestOf(page), early = await ahead, brought = early && same(early.best, best) ? early.read : bring(best), read = await brought?.reply;
+        const shown = read && !read.isError && brought!.shown.ids.size ? brought!.shown : undefined, others = page.filter((h) => !shown?.ids.has(h.note.id));
+        for (const count of shown?.count ?? []) count();
         const found = `${count} note(s)${query ? ` matching "${query}"` : ""}${start ? `, from ${start + 1}` : ""}`;
-        if (whole) lines.push(`${found}. The best ${whole.size} as they are now, in full:\n\n${read!.content.map((c) => c.text).join("")}\n\n---\n`);
-        if (others.length || !whole) lines.push(`${whole ? "Other matches" : found}${others.length ? ", excerpts only; read a note for the rest:" : "."}`);
+        if (shown) lines.push(`${found}. The best ${shown.ids.size} as they are now${shown.whole ? ", in full" : ""}:\n\n${read!.content.map((c) => c.text).join("")}\n\n---\n`);
+        if (others.length || !shown) lines.push(`${shown ? "Other matches" : found}${others.length ? ", excerpts only; read a note for the rest:" : "."}`);
         for (const { note: n, excerpt, files } of others) {
           lines.push(`${listed(index, n, excerpt)}${files.length ? ` · matching files: ${files.join("; ")}` : ""}`);
         }
         if (next) lines.push(`More: pass cursor "${next}".`);
-        if (index.behind) lines.push(BEHIND);
+        if (late) lines.push(BEHIND);
         if (loading) lines.push(`Some notes are still being fetched, so this list may be partial.${page.length ? "" : " Search again in a moment."}`);
         return { content: [{ type: "text", text: lines.join("\n") }] };
       }, true)();
@@ -482,7 +491,9 @@ function buildServer(account: string | null, fits = true): McpServer {
       },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
-    ({ reference, references, section, attachments: chosen, svg, history, cursor }) => {
+    (input) => openNotes(input),
+  );
+  const openNotes = ({ reference, references, section, attachments: chosen, svg, history, cursor }: ReadInput, shownIn?: Shown): ToolResult | Promise<ToolResult> => {
       // The note's text names a file attachment:<id>.
       const attachments = Array.isArray(chosen) ? (chosen.length ? chosen.map((id) => id.replace(/^attachment:/, "")) : undefined) : chosen;
       const refs = refsOf(reference, references), guides = refs.map((r) => (r.trim().toLowerCase() === GUIDE ? DRAWING_GUIDE : undefined));
@@ -537,11 +548,14 @@ function buildServer(account: string | null, fits = true): McpServer {
             return { r, error: describeError(e) };
           }
         };
-        const blocks: any[][] = [], left: string[] = [];
-        let room = NOTE_PART;
+        const blocks: any[][] = [], left: string[] = [], open = new Set<string>();
+        // A search reads ahead, and what it leaves out was never seen.
+        const count = (seen: () => void) => (shownIn ? void shownIn.count.push(seen) : seen());
+        let room = NOTE_PART, whole = true;
         const holding: { note: Awaited<ReturnType<typeof readNote>>; files: string[]; block: any[] }[] = [];
-        // Notes load a few at a time until the reply is full; the rest are named to read next.
-        for (let i = 0; i < refs.length; i += BATCH) for (const got of left.length ? refs.slice(i, i + BATCH).map((r) => ({ r, later: true as const })) : await Promise.all(refs.slice(i, i + BATCH).map(load))) {
+        // Notes load a few at a time until the reply is full; the rest are named to read next. A search picked notes that fit, so they load together.
+        const step = shownIn ? refs.length : BATCH;
+        for (let i = 0; i < refs.length; i += step) for (const got of left.length ? refs.slice(i, i + step).map((r) => ({ r, later: true as const })) : await Promise.all(refs.slice(i, i + step).map(load))) {
           if ("later" in got) { left.push(got.r); continue; }
           // Clients join text blocks as they come, so a rule separates one note from the next.
           const block: any[] = blocks.length ? [{ type: "text", text: "\n\n---\n\n" }] : [];
@@ -576,7 +590,8 @@ function buildServer(account: string | null, fits = true): McpServer {
             const { shown, next } = partOf(body, start);
             const same = [...(history ? [`history "${history}"`] : []), ...(section?.length ? [`section ${JSON.stringify(section)}`] : []), ...(svg ? ["svg true"] : []), ...(attachments === undefined ? [] : [`attachments ${JSON.stringify(attachments)}`])];
             const more = next === undefined ? "" : `\n\nMore: read ${noteRef(note.id)} with ${[...same, `cursor "${next}"`].join(", ")}.`;
-            if (!svg && !history && body === note.markdown) noteShown(client.accountId, note, start, next ?? body.length);
+            if (!svg && !history && body === note.markdown) count(() => noteShown(client.accountId, note, start, next ?? body.length));
+            if (start || next !== undefined) whole = false;
             const files = filesIn(shown);
             room -= shown.length + (attachments === false ? 0 : files.length * PICTURE);
             if (files.length && attachments === false) head.push(`files: ${files.length}, contents left out.`);
@@ -584,6 +599,7 @@ function buildServer(account: string | null, fits = true): McpServer {
             if (attachments !== false) holding.push({ note, files, block });
           }
           blocks.push(block);
+          open.add(note.id);
         }
         // Every file comes with its note: the more there are, the smaller the pictures and the shorter each document's first part. Documents share what the text and pictures leave.
         const kinds = holding.flatMap(({ note, files }) => note.attachments.filter((a) => files.includes(a.id)).map((a) => kindOf(a.type)));
@@ -599,13 +615,14 @@ function buildServer(account: string | null, fits = true): McpServer {
         const content = blocks.flat();
         if (left.length) content.push({ type: "text", text: `\n\n---\n\nThis reply is full. Not shown, read next: ${left.join(", ")}.` });
         await synced;
-        const shown = new Set(holding.map((h) => h.note.id)), shared = allowedFolders(accountId, index);
-        const newest = [...index.notes.values()].filter((n) => shared.has(n.folderId) && !shown.has(n.id)).sort((a, b) => b.modified - a.modified).slice(0, NEWEST);
+        // A search lists its other matches instead of the newest edits.
+        if (shownIn) { Object.assign(shownIn, { ids: open, whole }); return { content }; }
+        const shared = allowedFolders(accountId, index);
+        const newest = [...index.notes.values()].filter((n) => shared.has(n.folderId) && !open.has(n.id)).sort((a, b) => b.modified - a.modified).slice(0, NEWEST);
         if (newest.length) content.push({ type: "text", text: `\n\n---\n\nNewest edits in other notes:\n${newest.map((n) => listed(index, n, n.snippet.slice(0, 100))).join("\n")}` });
         return { content };
       })();
-    },
-  );
+  };
 
   // A title or path not found may have just been made on a device: sync once and look again.
   const resolve = async ({ client, index, allowed }: Ctx, reference: string) => {
@@ -615,7 +632,11 @@ function buildServer(account: string | null, fits = true): McpServer {
       if (!(e instanceof NotFound)) throw e;
       await refreshIndex(client);
       for (const id of allowedFolders(accountId, index)) allowed.add(id);
-      return parseRef(reference, index, allowed);
+      try { return parseRef(reference, index, allowed); }
+      catch (e) {
+        if (e instanceof NotFound && index.behind) e.message += ` ${NOT_YET}`;
+        throw e;
+      }
     }
   };
   // The first line says what happened to which note or folder, then what the user changed meanwhile.
@@ -733,7 +754,7 @@ function buildServer(account: string | null, fits = true): McpServer {
           const { id, made } = await resolveOrCreateFolder(client, index, folder!, allowed);
           return reply(line({ id, changed: made, summary: `${made ? "Made" : "Already there"}: ${folderPath(index, id)}.`, title: index.folders.get(id)?.title ?? folder! }, "folder"));
         }
-        const folderId = folder ? (await resolveOrCreateFolder(client, index, folder, allowed)).id : defaultFolder(index, allowed);
+        const folderId = folder ? (await resolveOrCreateFolder(client, index, folder, allowed)).id : (allowed.has(DEFAULT_FOLDER) || await syncAllowed(client, index, allowed, refreshFolders), defaultFolder(index, allowed));
         if (!folderId) return fail(`Pass a shared folder:\n${treeText(index, allowed)}`);
         const requests = docs.map((md) => ({ requestId: requestIdOf(md), markdown: md }));
         // Notes made together know each other's ids before any is written, so their links land in the first write.

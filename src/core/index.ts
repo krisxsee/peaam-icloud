@@ -76,7 +76,7 @@ export type AccountIndex = {
   /** Notes recently read or written, newest last, so the next call on one needs no lookup. */
   seen: Map<string, Seen>;
   /** The zone owner, which names note links and preview sizes. */
-  owner?: string;
+  owner: string | undefined;
 };
 
 // The walk carries structure only: folders, and which folder each note is in.
@@ -486,6 +486,13 @@ export function rememberPlacement(accountId: string, index: AccountIndex, noteId
   noteIndex.upsertNote(accountId, meta);
 }
 
+/** Keeps the zone owner, so after a break a note's preview sizes are asked for along with the note. */
+export function rememberOwner(index: AccountIndex, owner: string | undefined) {
+  if (!owner || index.owner) return;
+  index.owner = owner;
+  kept.put(index.accountId, "owner", owner);
+}
+
 // A folder Apple no longer holds, with everything under it, leaves the index and the database.
 function forgetFolder(accountId: string, index: AccountIndex, folderId: string) {
   for (const id of descendants(index, folderId)) { index.folders.delete(id); noteIndex.deleteFolder(accountId, id); }
@@ -558,7 +565,7 @@ async function walk(client: AppleClient, index: AccountIndex, fromScratch: boole
 export function loadIndex(accountId: string): AccountIndex {
   let index = cache.get(accountId);
   if (!index) {
-    index = { accountId, folders: new Map(), notes: new Map(), syncToken: undefined, ready: false, syncedAt: 0, askedAt: 0, behind: false, foldersAsked: null, retryAt: 0, usedAt: 0, size: 0, inflight: null, tags: new Map(Object.entries(kept.get<Record<string, string>>(accountId, "tags") ?? {})), paper: new Set(kept.get<string[]>(accountId, "paper") ?? []), order: new Map(Object.entries(kept.get<Record<string, string[]>>(accountId, "order") ?? {})), blocked: null, hydrating: null, hydrateAgain: false, recent: [], progress: null, seen: new Map() };
+    index = { accountId, folders: new Map(), notes: new Map(), syncToken: undefined, ready: false, syncedAt: 0, askedAt: 0, behind: false, foldersAsked: null, retryAt: 0, usedAt: 0, size: 0, inflight: null, tags: new Map(Object.entries(kept.get<Record<string, string>>(accountId, "tags") ?? {})), paper: new Set(kept.get<string[]>(accountId, "paper") ?? []), order: new Map(Object.entries(kept.get<Record<string, string[]>>(accountId, "order") ?? {})), blocked: null, hydrating: null, hydrateAgain: false, recent: [], progress: null, seen: new Map(), owner: kept.get<string>(accountId, "owner") ?? undefined };
     const stored = noteIndex.syncState(accountId);
     if (stored) {
       for (const f of noteIndex.loadFolders(accountId)) index.folders.set(f.id, f);
@@ -619,6 +626,7 @@ function buildInBackground(client: AppleClient, index: AccountIndex) {
 // when they didn't come. `text` spends what is left of the wait on notes with no text yet, which search and folder lists need.
 const WAIT_MS = 1_000;
 export const BEHIND = "Apple hasn't sent the latest changes yet, so this list may miss a note just added, changed or deleted on a device.";
+export const NOT_YET = "Apple hasn't sent the latest changes yet, so one just made or renamed on a device may be missing. Try again in a moment.";
 export async function refreshIndex(client: AppleClient, text = false): Promise<AccountIndex> {
   const index = loadIndex(client.accountId);
   if (!index.ready) {
@@ -631,7 +639,7 @@ export async function refreshIndex(client: AppleClient, text = false): Promise<A
     const run = sync(client, index);
     run.catch((e) => failed(client.accountId, "sync", e));
     // Folders are asked for ahead, so a late sync adds little to the wait.
-    await wait(run, WAIT_MS / 4);
+    await wait(run, WAIT_MS * 0.6);
     if (stale()) askFolders(client, index).catch(() => {});
     await wait(run);
   }

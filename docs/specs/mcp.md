@@ -18,7 +18,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - A write answers once it is about to go to Apple, and says it is on its way. A move with a rename, or a new folder, answers when done.
 - The next call waits for earlier changes, so it sees them: up to 40 seconds for a note it names by id, 10 for any other. Past that, the reply names the change still on its way.
 - A change that failed after its answer, or went in differently, is told once, in the reply to the next call.
-- A refusal names the fix. Every other reply ends by asking the AI to read the notes again before its next answer.
+- A refusal names the fix. Every other reply ends by telling the AI to answer from the notes given in full, and to call again when the user writes next.
 - Every tool sets a title, `readOnlyHint` and `destructiveHint`. `openWorldHint` is true for create and edit, which fetch web pages and files, and for report_problem. search and read only read. edit and delete are destructive.
 - Server instructions name what the tools do, the shared folders and the settings link, ask to read a note again before answering about it, and to delete only what the user asks.
 ## Limits
@@ -33,7 +33,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 `{query?, folder?, after?, before?, type?, related?, cursor?}`
 - `query` takes up to 1,000 characters.
 - 25 notes per page, 100 when no words are given, best first, each with an excerpt and up to 3 files that match, by kind, name and the words found in them.
-- The first page brings the text of up to 3 best matches, about 10,000 characters together, as `read` with `attachments: false`. A best match whose title holds every word comes at any length, up to one part.
+- The first page brings the whole text of the best matches, about 10,000 characters and at most 12 notes together, as `read` with `attachments: false`. A best match whose title holds every word comes at any length, up to one part. One that can't be opened stays in the list with its excerpt.
 - `query` finds a note with any of its words, so one search covers several topics.
 - `type`: image, drawing, scan, pdf, audio, video, link, file.
 - `related` lists notes that share words and tags with one note.

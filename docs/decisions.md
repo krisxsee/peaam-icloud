@@ -23,6 +23,7 @@ The choice, then why.
 - When the user and the AI change one note, both changes are merged, and the user's wins on the same line: refusing would make the AI read and send again.
 - A full rewrite replaces the whole note, so a line another chat just added can disappear. Undo restores it.
 - A change is answered before Apple saves it: Apple takes about a second, and the user feels every one. The next call waits for the save, so the AI never reads old text.
+- Search fills its reply by text length, not by a few notes: with 3 or 8 notes AIs read more or answered without the one that mattered, and all of them load together, so later searches take as long as with 3.
 - The reminder to read again ends each reply: in tests, AIs skipped it in the server instructions and answered from memory.
 - A read names the newest edits in other notes: news often lands in another note, and the AI checks one call, not two.
 - Merge first, then parse the whole note: parsed in pieces, tables turn into text.
