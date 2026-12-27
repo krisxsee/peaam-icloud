@@ -18,7 +18,8 @@ import { loadIndex } from "../src/core/index";
 import { layoutNote, merge, readLayout, type Line } from "../src/core/layout";
 import { cellWithEmbeds, changedLines, differing, storedCells } from "../src/core/notes";
 import { cardPicture } from "../src/core/preview";
-import { cardFields, resultRecord, resultShown } from "../src/core/records";
+import { cardFields, resultShown } from "../src/core/records";
+import type { FormatParagraph } from "../src/apple/codec/noteFormat";
 import { rank, relatedNotes } from "../src/core/search";
 import { packText } from "../src/core/text";
 import { accounts, noteIndex } from "../src/store";
@@ -33,7 +34,7 @@ const note = (r: Random, size: number) => ["# Trip", ...r.times(size, (i) => [`#
 // Marks that open nothing, close nothing or cross each other, as an AI or a page may send them.
 const MESS = ["**", "*", "_", "~~", "==", "`", "```", "<u>", "</u>", "<mark>", "</mark>", "[", "](", ")", "[[", "]]", "|", "| - |", "\\", "#", "# ", "- ", "> ", "1. ", "- [ ] ", "    ", "\t", "\n", "\n\n", "&amp;", "<", ">", "---", "![", "<svg", "\u200b", "\u00a0", "=", "$", "0.", "a", "word", "слово", "温泉", "🍜"];
 
-const context = (over: Partial<DraftContext> = {}): DraftContext => ({ paragraphs: [], slotsOf: () => [], cardsByUrl: new Map(), claimed: new Set(), link: async () => null, unlinked: new Set(), results: new Map(), answers: { live: [], plain: [], old: [] }, tagsReady: false, ...over });
+const context = (over: Partial<DraftContext> = {}): DraftContext => ({ paragraphs: [], slotsOf: () => [], cardsByUrl: new Map(), claimed: new Set(), link: async () => null, unlinked: new Set(), tagsReady: false, ...over });
 const drafted = async (markdown: string, old: readonly Line[] = [], ctx = context()) => standing(await draft(old, normalize(markdown, new Set(old.map((l) => l.text))).split("\n"), ctx));
 const textOf = (paragraphs: { text: string }[]) => paragraphs.map((p) => p.text).join("\n");
 const pack = (doc: NoteDocument) => compressNoteDocument(encodeNoteDocument(doc));
@@ -131,89 +132,38 @@ describe("notes", () => {
     expect(was).toContain("https://peaam.com/a");
     expect(open(await edit(bytes, [{ old: "Hotel", new: "Hotel, 2 nights" }])).markdown).toBe(was.replace("Hotel", "Hotel, 2 nights"));
   });
-  rule("a changed number changes every total that hangs on it, checked by math of its own", 400, async (r, size) => {
-    // Each name with its value worked out here, apart from Peaam.
-    const names: { name: string; value: () => number; text: string; sum: boolean; number: number }[] = [], money = r.pick(["", "€"]);
-    const input = () => 1 + r.n(5000);
-    for (let i = 0; i < 2; i++) { const it = { name: `in${"abcdefgh"[i]}`, number: input(), text: "", sum: false, value: () => it.number }; names.push(it); }
-    for (let i = 0; i < size; i++) {
-      const [a, b] = [r.pick(names), r.pick(names)], n = 2 + r.n(9);
-      const [text, value] = r.pick<[string, () => number]>([
-        [`${a.name} + ${b.name}`, () => a.value() + b.value()], [`${a.name} - ${b.name}`, () => a.value() - b.value()], [`${a.name} * ${n}`, () => a.value() * n], [`${a.name} / ${n}`, () => a.value() / n],
-        [`(${a.name} + ${b.name}) / ${n}`, () => (a.value() + b.value()) / n], [`${a.name} + ${b.name} * ${n}`, () => a.value() + b.value() * n], [`${a.name} * ${n}%`, () => (a.value() * n) / 100], [`${a.name} - ${b.name} - ${a.name}`, () => a.value() - b.value() - a.value()],
-      ]);
-      names.push({ name: `sum${"abcdefgh"[i]}`, text, value, sum: true, number: 0 });
-    }
-    const shown = (n: number) => `${Number(n.toFixed(2))}${money}`;
-    const text = () => ["Sums", ...names.flatMap((n) => (n.sum ? [`${n.name} = ${n.text}`, `${n.name} = ${shown(n.value())}`] : [`${n.name} = ${n.number}${money}`]))];
-    const first = await draft([], text(), context()), results = new Map<number, string>(), slots = first.map((d) => d.uses.map((u) => { if (u.kind !== "result") throw new Error(u.kind); return results.set(results.size, u.value).size - 1; }));
-    expect(results.size).toBe(size);
-    const paragraphs = first.map((d) => d.para), { lines, markdown } = layoutNote(paragraphs, textOf(paragraphs), [...results.values()].map((v) => ` = ${v}`)), was = markdown.split("\n");
-    names[r.n(2)]!.number = input();
-    // The AI changes the number alone and leaves the old totals under it.
-    const next = await draft(lines, text().map((l, i) => (names.some((n) => !n.sum && l.startsWith(`${n.name} = `)) ? l : was[i]!)), context({ paragraphs, results, slotsOf: (p) => slots[p] ?? [] }));
-    const totals = next.flatMap((d) => d.uses).map((u) => (u.kind === "old" ? results.get(u.slot)! : u.kind === "result" ? u.value : u.kind));
-    names.filter((n) => n.sum).forEach((n, i) => { const places = /\.(\d+)/.exec(totals[i]!)?.[1]!.length ?? 0; if (!(Math.abs(Number(totals[i]!.replace("€", "")) - n.value()) <= 0.5 / 10 ** places + 1e-6) || totals[i]!.endsWith("€") !== !!money) throw new Error(`${n.name} = ${n.text} shows ${totals[i]} for ${n.value()} in\n${text().join("\n")}`); });
-  });
 });
 
 describe("math", () => {
-  // The note as the AI reads it back, every live answer in curly brackets.
-  const saved = async (text: string, old?: { drafts: Awaited<ReturnType<typeof draft>>; lines: readonly Line[]; results: string[] }) => {
-    const ctx = context(old && { paragraphs: old.drafts.map((d) => d.para), results: new Map(old.results.entries()), slotsOf: (p) => { let n = old.drafts.slice(0, p).reduce((sum, d) => sum + d.uses.length, 0); return old.drafts[p]!.uses.map(() => n++); } });
-    const drafts = await draft(old?.lines ?? [], text.split("\n"), ctx), results = drafts.flatMap((d) => d.uses).map((u) => { if (u.kind === "old") return old!.results[u.slot]!; if (u.kind !== "result") throw new Error(u.kind); return u.value; });
-    const paragraphs = drafts.map((d) => d.para);
-    let n = 0;
-    return { drafts, results, answers: ctx.answers, shown: textOf(paragraphs).replace(/\uFFFC/g, () => `{${results[n++]}}`), ...readLayout(paragraphs, results.map((v) => ` = ${v}`)) };
+  // A note with device answers where X stands: its paragraphs, lines and markdown as the AI reads it.
+  const device = async (text: string, answers: string[]) => {
+    const paragraphs = open(await write(text)).format.map((p) => ({ ...p, text: p.text.replace(/X/g, "\uFFFC") }));
+    return { paragraphs, ...readLayout(paragraphs, answers.map((v) => ` = ${v}`)) };
   };
+  const ctxOf = (paragraphs: FormatParagraph[]) => { let n = 0; const slots = paragraphs.map((p) => [...p.text.matchAll(/\uFFFC/g)].map(() => n++)); return context({ paragraphs, slotsOf: (p) => slots[p] ?? [] }); };
 
-  test("an answer is live wherever a device makes it live: alone, over names, in a sentence, a list, bold, with units", async () => {
-    const live = ["12 + 30 {42}", "50 - 9 {41}", "6 * 7,5 {45}", "6 * 7.5 {45}", "10 / 3 {3,333}", "(2 + 3) * 4 {20}", "2^10 {1.024}", "5 - 9 {-4}", "1500 * 1000 {1.500.000}", "150 * 20% {30}", "$12,50 + $8 {$20,50}", "sqrt(81) {9}", "2 * pi {6,283}", "price = 40", "price * 2 {80}", "price + 10 {50}", "5 km + 300 m {5,3 km}", "Lunch for four: 4 × 15 {60} and a tip", "**7 + 8 {15}**", "10 / 0 {}", "- 9 + 9 {18}", "- [ ] 30 - 5 {25}"];
-    const text = live.map((l) => l.replace(/\{(.*?)\}/, (_, v) => `= ${v}`.trimEnd())).join("\n"), note = await saved(text);
-    expect(note.shown).toBe(live.join("\n").replace(/\*\*|^- (\[ \] )?| (?=\{)/gm, ""));
-    expect(note.markdown.replace(/ +$/gm, "")).toBe(text);
-    expect(note.answers.plain).toEqual([]);
+  test("math the AI writes is stored as written, for Notes to work out", async () => {
+    const text = "price = 40\nprice * 2 = 80\ntotal = price + 10\n12 + 30 =\nLunch: 4 × 15 = 60 and a tip\n**7 + 8 = 15**";
+    const drafts = await draft([], text.split("\n"), context());
+    expect(drafts.flatMap((d) => d.uses)).toEqual([]);
+    expect(textOf(drafts.map((d) => d.para))).toBe(text.replace(/\*\*/g, ""));
   });
 
-  test("a result is stored in the form Notes recalculated, and a device's reads with ordinary spaces", () => {
-    const record = (value: string) => resultRecord("A", "N", value, 5).fields;
-    const stored = (value: string) => { const fields = record(value); return [fields.AltTextEncrypted, fields.TokenContentIdentifierEncrypted].map((f) => Buffer.from((f as { value: string }).value, "base64")); };
-    expect(stored("42")[0]!.toString()).toBe("\u200e = 42");
-    expect(record("42").MinimumSupportedNotesVersion).toEqual({ value: 14 });
-    // Bytes read from a result made on a Mac.
+  test("a device's answers stay when the AI changes their line or another, and read with ordinary spaces", async () => {
+    const note = await device("Title\nprice = 40\ntotal = price * 2X\n4 × 15X and a tip", ["80", "60"]);
+    expect(note.markdown.trimEnd()).toBe("Title\nprice = 40\ntotal = price * 2 = 80\n4 × 15 = 60 and a tip");
+    const next = await draft(note.lines, note.markdown.replace("40", "50").replace("and a tip", "and a big tip").split("\n"), ctxOf(note.paragraphs));
+    expect(next.map((d) => d.uses.map((u) => (u.kind === "old" ? u.slot : u.kind))).slice(0, 4)).toEqual([[], [], [0], [1]]);
     expect(resultShown(Buffer.from("e2808ee280893de280893432", "hex").toString())).toBe(" = 42");
-    expect([stored("42")[1]!.toString(), stored("")[1]!.toString()]).toEqual(["ICInlineAttachmentCalculateStateValidLTR", "ICInlineAttachmentCalculateStateInvalidLTR"]);
-    expect(resultShown(stored("42")[0]!.toString())).toBe(" = 42");
-  });
-
-  test("words, dates, codes and wrong sums over plain numbers stay as written", async () => {
-    const text = ["a = 5", "x = y", "Flight 12-30 = 5 seats", "2026-12-27 = Sunday", "Call 555-0100 = 24 hours", "2 + 2 = 5", "https://peaam.com/?a-1=2", "3 cats + 2 dogs = 5 pets"].join("\n"), note = await saved(text);
-    expect(note.results).toEqual([]);
-    expect(note.shown).toBe(text);
-  });
-
-  test("a changed number changes the answers without a name that hang on it", async () => {
-    const first = await saved("price = 40\nprice * 2 = 80\nTwo nights: 2 * 60 = 120 in all");
-    const next = await saved(first.markdown.replace("price = 40", "price = 50").replace("2 * 60", "2 * 70"), first);
-    expect(next.shown).toBe("price = 50\nprice * 2{100}\nTwo nights: 2 * 70{140} in all");
   });
 
   test("an answer styled on a device reads without stray marks, and its style survives an edit", async () => {
     for (const [mark, style] of [["**", "bold"], ["*", "italic"], ["~~", "strikethrough"]] as const) for (const kind of ["### ", "## ", "- ", ""]) {
-      const { format } = open(await write(`Title\nfees = 12 * 80\n${kind}fees ${mark}X${mark}`)), { markdown } = readLayout(format.map((p) => ({ ...p, text: p.text.replace("X", "\uFFFC") })), [" = 960"]);
-      expect(markdown.split("\n")[2]).not.toMatch(/[*~]/);
-      const last = (await saved(markdown)).drafts[2]!.para;
-      expect(last.spans.at(-1)![style]).toBe(true);
-      expect(last.spans[0]![style]).toBeFalsy();
-    }
-  });
-
-  test("a styled answer in a heading reads without stray marks and saves back the same", async () => {
-    for (const text of ["fees = 12 * 80\n### fees **= 960**", "fees = 12 * 80\n## fees = **960**", "**fees = 12 * 80**\n*fees = 960*", "fees = 12 * 80\nfees ~~= 960~~"]) {
-      const first = await saved(text), again = await saved(first.markdown);
-      expect(first.results).toEqual(["960"]);
-      expect(first.markdown).not.toMatch(/\*\* =|\* =|~~ =/);
-      expect(again.drafts.map((d) => [d.para.text, d.para.spans])).toEqual(first.drafts.map((d) => [d.para.text, d.para.spans]));
+      const note = await device(`Title\nfees = 12 * 80\n${kind}fees ${mark}X${mark}`, ["960"]);
+      expect(note.markdown.split("\n")[2]).not.toMatch(/[*~]/);
+      const last = (await draft(note.lines, note.markdown.replace("80", "90").split("\n"), ctxOf(note.paragraphs)))[2]!;
+      expect(last.uses.map((u) => u.kind)).toEqual(["old"]);
+      expect(last.para.spans.at(-1)![style]).toBe(true);
     }
   });
 });

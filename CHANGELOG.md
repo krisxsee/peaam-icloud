@@ -1,7 +1,7 @@
 # Changelog
 ## Unreleased
 ### Changed
-- AI knows which totals update by themselves and which it has to update.
+- Math AI writes is saved as text, and Apple Notes works out its answers on your device.
 - AI sees the time a note last changed.
 - AI checks your recent edits before it answers from your notes. The README has a line to paste into Claude's instructions.
 - Long notes open and change faster.
@@ -13,16 +13,13 @@
 - Words AI sends as inline code land as plain text, as Notes has no such style.
 - Unslopped the copy.
 ### Fixed
-- Totals AI writes update again when you change a number in Notes.
 - AI can edit drawings that hold photos and shapes, and keeps them as they are.
 - Dividers are Apple's own, and one you add in Notes reads as a divider instead of a file.
 - Undoing a picture's size no longer gives a false warning.
-- When AI changes a number, the totals under it change at once.
 - Deleting or moving many notes, and making folders, finishes by itself when Apple is busy.
 - A line you type while AI works stays when AI rewrites the note or sends the same undo twice, also when another chat read the note in between.
 - When AI sends a change twice, a line you ticked, edited or moved in between isn't added again.
 - When you and AI move the same lines or change the same table at once, nothing is lost or doubled.
-- Every calculation AI writes with its answer is live, also without a name, inside a sentence, in a list or with units.
 - A bold total in a heading no longer shows stray asterisks.
 - Link cards AI adds show the page's picture and description, and AI sees each card at the size Notes shows it.
 - AI no longer hears that you changed a table, or that a link in it was lost, when nothing changed.

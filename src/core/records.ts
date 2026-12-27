@@ -1,7 +1,7 @@
 import type { AppleClient, RecordCreate } from "../apple/client";
 import { recordRef, type CloudKitRecord } from "../apple/codec/cloudkit";
 import { b64 } from "../apple/codec/encodeNoteRecord";
-import { DIVIDER, DIVIDER_UTI, HASHTAG_UTI, LINK_UTI, MATH_RESULT_UTI, PAPER_UTI, TABLE_UTI, URL_PREVIEW_UTI } from "../apple/codec/uti";
+import { DIVIDER, DIVIDER_UTI, HASHTAG_UTI, LINK_UTI, PAPER_UTI, TABLE_UTI, URL_PREVIEW_UTI } from "../apple/codec/uti";
 import type { Paper } from "./drawing";
 import type { Cover } from "./preview";
 import type { WebFile } from "./web";
@@ -53,13 +53,13 @@ export function tableRecord(id: string, noteId: string, mergeableDataBase64: str
 }
 
 // An inline embed's record: what it shows and what it points at.
-function inlineRecord(id: string, noteId: string, uti: string, altText: string, token: string, now: number, version = 14): RecordCreate {
+function inlineRecord(id: string, noteId: string, uti: string, altText: string, token: string, now: number): RecordCreate {
   return {
     recordName: id,
     recordType: "InlineAttachment",
     parentRecordName: noteId,
     fields: {
-      MinimumSupportedNotesVersion: { value: version }, Deleted: { value: 0 }, CreationDate: { value: now },
+      MinimumSupportedNotesVersion: { value: 14 }, Deleted: { value: 0 }, CreationDate: { value: now },
       UTIEncrypted: { value: b64(uti) },
       AltTextEncrypted: { value: b64(altText) },
       TokenContentIdentifierEncrypted: { value: b64(token) },
@@ -82,11 +82,8 @@ export const hashtagRecord = (id: string, noteId: string, tag: string, now: numb
 
 export const dividerRecord = (id: string, noteId: string, now: number) => inlineRecord(id, noteId, DIVIDER_UTI, DIVIDER, DIVIDER_UTI, now);
 
-// A live math result with ordinary spaces around its = and version 14, the form Notes recalculated.
-export const resultText = (value: string) => `\u200e = ${value}`;
 /** A stored math result as the AI reads it. */
 export const resultShown = (text: string) => text.replace(/\u200e/g, "").replace(/\u2009/g, " ");
-export const resultRecord = (id: string, noteId: string, value: string, now: number) => inlineRecord(id, noteId, MATH_RESULT_UTI, resultText(value), `ICInlineAttachmentCalculateState${value ? "Valid" : "Invalid"}LTR`, now);
 
 // The account-wide entry that makes a tag real; without it the tag shows grey.
 export function hashtagListRecord(id: string, tag: string, now: number): RecordCreate {

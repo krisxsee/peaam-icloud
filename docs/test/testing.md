@@ -26,7 +26,6 @@ Made-up accounts on data of their own, and no call to Apple. A failure stops the
 - Merging: 30,000 random notes and tables that the user and the AI change at once. No line of the user's is lost or doubled, and what the AI wrote is in or named.
 - Notes: random ones in every text style, list and language, edited by two writers, edited by the user and the AI at once, and taken back to any version, styles included.
 - Broken markdown and damaged notes: no word is lost, the lines beside an edit stay, and nothing crashes.
-- Totals: random calculations, each checked by math of the test's own after a number changes.
 - Tables whose rows and columns come, go and move, and drawings where one shape changes and the user's strokes stay.
 - Search: every word finds its note, with one letter wrong too. The browser's proof of the Apple password.
 - Pages clicked in a browser: picking folders, Allow and Deny, Copy, disconnecting a device, signing out all devices.

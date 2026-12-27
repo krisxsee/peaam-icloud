@@ -28,7 +28,7 @@ import { gate, Late } from "./worker";
 import { away, type Block, download, downloads, draw, FAULT, type FileJob, FILES_URL, notLoaded, openFile, placedPicture } from "./files";
 import { alert } from "../alert";
 import { drawingPng } from "./preview";
-import { dividerRecord, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, linkTargetId, newId, resultRecord, resultShown, resultText, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
+import { dividerRecord, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, linkTargetId, newId, resultShown, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
 import { fetchAddress, type Fetched } from "./web";
 
 export class NotFound extends Error {}
@@ -600,8 +600,6 @@ function draftContext(client: AppleClient, index: AccountIndex, allowed: Set<str
   return {
     tagsReady: index.ready,
     unlinked,
-    results: new Map(d?.classified.embedSlots.flatMap((s, i) => (s.kind === "attachment" && s.ref.typeUti === MATH_RESULT_UTI ? [[i, d.displays[i]!.replace(/^\s*=\s*/, "").trim()] as const] : []))),
-    answers: { live: [], plain: [], old: [] },
     paragraphs: d?.classified.format ?? [],
     slotsOf: (para) => bySlot[para] ?? [],
     cardsByUrl,
@@ -946,13 +944,6 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
         displays.push(DIVIDER);
         break;
       }
-      case "result": {
-        const id = newId();
-        ops.push(resultRecord(id, noteId, u.value, now));
-        slots.push(attachmentSlot(id, MATH_RESULT_UTI));
-        displays.push(resultShown(resultText(u.value)));
-        break;
-      }
       case "unknown": {
         const at = unknownLeft.findIndex((i) => unknownType(i) === u.typeUti);
         if (at < 0) throw new EditRefused("An embed marker matches nothing in this note. Keep markers as read returned them.");
@@ -967,9 +958,6 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
   // A placeholder pointing at nothing may go; one holding an object Notes knows stays.
   if (unknownLeft.some((i) => unknownType(i) !== "unknown")) throw new EditRefused("An embed only Apple Notes can edit was removed. Keep its <apple-embed> marker where read showed it.");
   if (attached.length) warnings.push(`Attached: ${attached.join(", ")}.`);
-  if (ctx.answers.live.length) warnings.push(`Saved as live math: ${ctx.answers.live.join(", ")}.`);
-  if (ctx.answers.plain.length) warnings.push(`Saved as plain text, to update by edit when a value above changes: ${ctx.answers.plain.join(", ")}.`);
-  if (ctx.answers.old.length) warnings.push(`May be out of date until Apple Notes works them out again: ${ctx.answers.old.join(", ")}.`);
   ops.push(...(await Promise.all(uploads)).flat());
   // Embeds no paragraph keeps go to the note's trash; an older version brings them back under their own ids.
   const live = new Set(slots.flatMap((s) => (s.kind === "attachment" ? [s.ref.attachmentIdentifier] : [])));

@@ -19,7 +19,6 @@ export type Use =
   | { kind: "address"; url: string; alt: string; size?: ViewSize; photo?: boolean }
   | { kind: "link"; target: LinkTarget }
   | { kind: "tag"; tag: string }
-  | { kind: "result"; value: string }
   | { kind: "divider" }
   | { kind: "unknown"; typeUti: string };
 export type Draft = { para: FormatParagraph; uses: Use[] };
@@ -36,10 +35,6 @@ export type DraftContext = {
   link: (raw: string) => Promise<LinkTarget | null>;
   /** [[Title]] links that matched no shared note and stay text. */
   unlinked: Set<string>;
-  /** Live math results by slot, as they show. */
-  results: Map<number, string>;
-  /** Math answers written: live ones, those left as plain text, and live ones only Notes can work out again. */
-  answers: { live: string[]; plain: string[]; old: string[] };
   /** Whether the account's tag list is known, so #word can become a real tag: true a few minutes after sign-in. */
   tagsReady: boolean;
 };
@@ -50,147 +45,6 @@ export const linkTitle = (raw: string) => raw.split("|", 1)[0]!.trim();
 export const linkPin = (raw: string) => PINNED.exec(raw)?.[1];
 
 const SYNTAX = new RegExp([FILE_EMBED, CARD_EMBED, `\\[\\[([^\\]\\n]+)\\]\\]`, MARKER_EMBED, HASHTAG_RE.source, DRAWING_EMBED].join("|"), "gu");
-
-const MATH = /^\s*([\p{L}\p{N}_]+)(\s*=\s*(\S.*?))\s*$/u;
-const NUMBER = /^[-−]?\s*(?:\p{Sc}|[A-Z]{3})?\s*\d[\d.,'’\s]*(?:\p{Sc}|[A-Z]{3}|%)?$/u;
-// A calculation that ends right before its =, and the number after it.
-const SUM = /(?<![\p{L}\p{N}\p{Sc}_.,]|[+\-−–×*/÷^]\s*)[(\p{Sc}\d][\d\s+\-−–×*/÷()%^\p{Sc}]*$/u, ANSWER = /(\s*=\s*)([-−]?\s*\p{Sc}?\s*\d(?:[\d.,'’]*\d)?(?:\s*(?:\p{Sc}|mm|cm|km|m|mg|kg|g|ml|l)(?![\p{L}\p{N}]))?)(?=[\s.,;:!?)]|$)/gu;
-// Units a calculation may mix, by kind, each with its size.
-const UNITS: Record<string, number>[] = [{ mm: 0.001, cm: 0.01, m: 1, km: 1000 }, { mg: 0.001, g: 1, kg: 1000 }, { ml: 0.001, l: 1 }];
-const OPERATOR = /sqrt\s*\(|[\p{L}\p{N}%)]\s*[+\-−–×*/÷^]\s*[-−(\p{Sc}\p{L}\p{N}]/u;
-const CURRENCY = /\p{Sc}|(?<=\d\s*)[A-Z]{3}\b|\b[A-Z]{3}(?=\s*\d)/gu;
-
-/** The names Notes can work out so far in a note, null for one it can't; `sum` marks a calculation. */
-type Solved = { sum: boolean; money: boolean; value: number };
-type Names = Map<string, Solved | null>;
-
-// Works out a calculation from the names above it. Whole numbers only: a dot or comma means thousands in one region and decimals in another.
-function solve(names: Names, text: string, decimals = false): Solved | null {
-  let money = text.match(CURRENCY) !== null, solved = true;
-  const bare = text.replace(CURRENCY, "");
-  const rest = bare.replace(WORD, (word) => {
-    const known = names.get(word);
-    if (known) money ||= known.money;
-    else if (known === null || !(word in OWN)) solved = false;
-    return "";
-  });
-  if (!solved || (decimals ? /\d[,'’\s]+\d/ : /\d[.,'’\s]+\d/).test(rest) || /[^\d\s+\-−–×*/÷()%^.]/u.test(rest)) return null;
-  return { sum: !NUMBER.test(text), money, value: calculate(names, bare.match(TOKEN) ?? []) };
-}
-
-const WORD = /\p{L}[\p{L}\p{N}_]*/gu, TOKEN = /\p{L}[\p{L}\p{N}_]*|\d+(?:\.\d+)?|\S/gu;
-// Words Notes knows by itself, until the note gives them a value.
-const OWN = { sqrt: NaN, pi: Math.PI };
-// The value of a calculation, NaN for one that doesn't read. A percent counts only in a product: beside + or - its meaning is Notes' own.
-function calculate(names: Names, tokens: string[]): number {
-  if (tokens.length > 500) return NaN;
-  let at = 0;
-  const next = (signs: string) => at < tokens.length && signs.includes(tokens[at]!);
-  const atom = (): number => {
-    const token = tokens[at++] ?? "";
-    if (token === "(") { const inner = sum(); return tokens[at++] === ")" ? inner : NaN; }
-    if (token === "sqrt" && !names.has(token)) return next("(") ? Math.sqrt(atom()) : NaN;
-    return /^\d/.test(token) ? Number(token) : names.get(token)?.value ?? OWN[token as keyof typeof OWN] ?? NaN;
-  };
-  const factor = (inProduct: boolean): number => {
-    if (next("-−–")) { at++; return -factor(inProduct); }
-    let value = atom();
-    if (next("^")) { at++; value **= factor(false); }
-    if (!next("%")) return value;
-    at++;
-    return inProduct || next("×*/÷") ? value / 100 : NaN;
-  };
-  const product = (): number => {
-    let value = factor(false);
-    while (next("×*/÷")) value = "×*".includes(tokens[at++]!) ? value * factor(true) : value / factor(true);
-    return value;
-  };
-  const sum = (): number => {
-    let value = product();
-    while (next("+-−–")) value = tokens[at++] === "+" ? value + product() : value - product();
-    return value;
-  };
-  const value = sum();
-  return at === tokens.length ? Number(value.toFixed(9)) : NaN;
-}
-
-// A result written the way `shown` is, which stays when it is right; none when the value isn't known.
-function resultLike(shown: string, value: number): string | undefined {
-  const digits = /\d(?:[\d.,'’\s]*\d)?/u.exec(shown)?.[0];
-  if (!digits || !Number.isFinite(value) || shown.includes("%")) return undefined;
-  // Three digits after a lone dot or comma are thousands, unless read as decimals they are the value.
-  const tail = /([.,])(\d+)$/.exec(digits), marks = new Set(digits.match(/\D/g));
-  const decimal = tail && (tail[2]!.length !== 3 || marks.size > 1 || digits.startsWith("0") || Math.abs(Number(digits.replace(",", ".")) - Math.abs(value)) < 0.001) ? tail : null;
-  const whole = decimal ? digits.slice(0, decimal.index) : digits, places = decimal?.[2]!.length ?? 0;
-  const was = Number(`${whole.replace(/\D/g, "")}.${decimal?.[2] ?? 0}`) * (/[-−]/.test(shown) ? -1 : 1);
-  if (Math.abs(was - value) <= 0.5 / 10 ** places + 1e-9) return shown;
-  const money = shown.match(CURRENCY) !== null, group = /\D/.exec(whole)?.[0] ?? "";
-  const fixed = Math.abs(value).toFixed(Math.max(places, 2)), [int, rest] = (money ? fixed : String(Number(fixed))).split(".");
-  const cents = rest && (Number(rest) || places) ? `${decimal?.[1] ?? (group === "." ? "," : ".")}${rest}` : "";
-  return (value < 0 ? "-" : "") + shown.replace(/[-−]\s*/, "").replace(digits, () => int!.replace(/\B(?=(\d{3})+$)/g, group) + cents);
-}
-
-// The calculation a line ends with before its =: the whole line, or the numbers and signs at the end of a sentence.
-function calculation(names: Names, line: string, decimals = false): Solved | null {
-  const whole = solve(names, line, decimals);
-  if (whole) return whole;
-  const end = SUM.exec(line)?.[0];
-  return end ? solve(names, end, decimals) : null;
-}
-
-// The answer a calculation has, written as `shown` is. A dot or comma between digits is read both ways, and the reading that gives `shown` wins.
-function answer(names: Names, text: string, shown: string): string | undefined {
-  const unit = /\p{L}+$/u.exec(shown)?.[0], kind = unit ? UNITS.find((u) => unit in u) : undefined;
-  const readings = /\d[.,]\d/.test(text) ? [text.replace(/(?<=\d)\.(?=\d{3})/g, "").replace(/(?<=\d),(?=\d)/g, "."), text.replace(/(?<=\d),(?=\d{3})/g, "")] : [text];
-  const lines = kind ? readings.map((l) => l.replace(/(\d+(?:\.\d+)?)\s*(\p{L}+)/gu, (all, n: string, u: string) => (u in kind ? `(${n} * ${kind[u]!} / ${kind[unit!]!})` : all))) : readings;
-  const answers = lines.flatMap((l) => {
-    const own = calculation(names, l, true);
-    return own?.sum && own.money === (shown.match(CURRENCY) !== null) ? (resultLike(shown, own.value) ?? []) : [];
-  });
-  return answers.find((a) => a === shown) ?? (lines.length === 1 ? answers[0] : undefined);
-}
-
-// The answers a line gives to calculations without a name: `price * 2 = 80`, `4 × 15 = 60 and a tip`. One over names is the note's own math, so
-// a wrong number is put right. One over plain numbers counts only when it is right: a date or a phone number is no math.
-function nameless(names: Names, text: string): { start: number; end: number; value: string; line: string; live: boolean; named: boolean }[] {
-  // A division by zero has an answer that shows nothing.
-  const none = /\s*=\s*$/.exec(text), sum = none && text.slice(0, none.index).trim();
-  if (none && sum && Math.abs(calculation(names, sum)?.value ?? 0) === Infinity) return [{ start: none.index, end: text.length, value: "", line: sum, live: true, named: false }];
-  return [...text.matchAll(ANSWER)].flatMap((m) => {
-    const before = text.slice(0, m.index).trim(), value = m[2]!.trim();
-    // name = 5 + 5 = 10 holds two signs, which Notes doesn't solve as one line.
-    if (before.includes("=") || !OPERATOR.test(before)) return [];
-    const right = answer(names, before, value);
-    const named = (before.match(WORD) ?? []).some((w) => names.get(w)), live = right !== undefined && (right === value || named);
-    // Of the rest, only a line that is all calculation is one the AI must update by hand.
-    if (!live && !/^[\p{L}\p{N}\s.,+\-−–×*/÷()%^\p{Sc}]+$/u.test(before)) return [];
-    return [{ start: m.index, end: m.index + m[1]!.length + m[2]!.trimEnd().length, value, line: before, live, named }];
-  });
-}
-
-// Reads a name = value line. Notes solves names in Latin letters.
-function define(names: Names, name: string, value: string): void {
-  names.set(name, names.get(name) !== null && /^\p{Script=Latin}+$/u.test(name) ? solve(names, value) : null);
-}
-
-// Works out a line's live results again from the lines above, so a changed number changes every total under it.
-function settle(names: Names, { para, uses }: Draft, ctx: DraftContext, edited: boolean): void {
-  let at = -1;
-  uses.forEach((use, k) => {
-    at = para.text.indexOf(FFFC, at + 1);
-    const shown = use.kind === "result" ? use.value : use.kind === "old" ? ctx.results.get(use.slot) : undefined;
-    if (shown === undefined) return;
-    const line = para.text.slice(0, at).trim(), math = MATH.exec(line);
-    if (math) define(names, math[1]!, math[3]!);
-    const value = resultLike(shown, solve(names, math?.[3] ?? line)?.value ?? NaN) ?? (math ? undefined : answer(names, line, shown));
-    if (use.kind === "old" && (value ?? shown) === shown) {
-      if (value === undefined && edited) ctx.answers.old.push(`${line} = ${shown}`);
-      return;
-    }
-    uses[k] = { kind: "result", value: value ?? shown };
-    ctx.answers.live.push(`${line} = ${value ?? shown}`);
-  });
-}
 
 /** What the note holds of one block: a line, or a table's lines. */
 type OldItem = { text: string; lines: Line[] };
@@ -386,8 +240,6 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
   parsed.lines.forEach((r, j) => made[r]!.push(j));
   const drafts: Draft[] = [];
   const placed = new Set<number>();
-  const names: Names = new Map();
-  let edited = false;
   // A numbered line whose items above all left opens the list, so it takes the list's first number.
   const stand = new Set(rows.map((row) => row.keep ?? row.from));
   const renumber = (para: FormatParagraph, from: number) => {
@@ -409,12 +261,6 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
       placed.add(row.keep);
       // An unchanged block keeps its paragraph. A line that moved into or out of code, or starts a numbered list, takes the parsed form.
       const was = ctx.paragraphs[row.keep]!;
-      const math = was.kind === "monospaced" || was.text.includes(FFFC) ? null : MATH.exec(was.text);
-      if (math) {
-        // A plain answer under a changed number is named, so the AI updates it.
-        if (edited && names.has(math[1]!) && names.get(math[1]!)?.sum !== false && NUMBER.test(math[3]!)) ctx.answers.plain.push(math[0].trim());
-        define(names, math[1]!, math[3]!);
-      } else if (edited && was.kind !== "monospaced") for (const { line, value, named } of nameless(names, was.text)) if (named) ctx.answers.plain.push(`${line} = ${value}`);
       const j = made[r]![0];
       const para = j === undefined ? undefined : parsed.paragraphs[j]!;
       if (para) renumber(para, row.keep);
@@ -423,7 +269,6 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
       const restart = was.kind === "numberedList" && para?.kind === "numberedList" && opens && effectiveStart(was.startNumber) !== effectiveStart(para.startNumber);
       const moved = !!para && (was.kind === "monospaced") !== (para.kind === "monospaced");
       drafts.push({ para: moved ? para : restart ? { ...was, startNumber: para!.startNumber } : was, uses: ctx.slotsOf(row.keep).map((slot) => ({ kind: "old", slot })) });
-      settle(names, drafts.at(-1)!, ctx, edited);
       continue;
     }
     for (const j of made[r]!) {
@@ -462,35 +307,17 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
         }
         // Three dashes on a plain line below the title are Apple's own divider.
         if (para.text === DIVIDER && para.kind === "body" && !para.blockQuoteLevel && j > 0) hits.push({ start: 0, end: para.text.length, use: { kind: "divider" } });
-        // name = number under that name's calculation is its live result, unless Notes would lose its currency.
-        edited ||= MATH.test(para.text);
-        const math = hits.length || found.length ? null : MATH.exec(para.text);
-        if (math) {
-          const [, name, tail, value] = math as unknown as [string, string, string, string], start = para.text.indexOf(tail), own = names.get(name);
-          if (own?.sum && NUMBER.test(value) && own.money === (value.match(CURRENCY) !== null) && plainAt(para, start)) {
-            hits.push({ start, end: start + tail.length, use: { kind: "result", value } });
-          } else {
-            if (own !== undefined && own?.sum !== false && NUMBER.test(value)) ctx.answers.plain.push(`${name} = ${value}`);
-            define(names, name, value);
-          }
-        } else for (const { start, end, value, line, live } of nameless(names, para.text)) {
-          if (hits.some((h) => h.start < end && h.end > start) || para.text.slice(start, end).includes(FFFC) || !plainAt(para, start)) continue;
-          if (live) hits.push({ start, end, use: { kind: "result", value } });
-          else ctx.answers.plain.push(`${line} = ${value}`);
-        }
         hits.sort((a, b) => a.start - b.start);
         for (const h of [...hits].reverse()) {
           // A link to no shared note becomes its title as plain text: Notes has no [[ ]].
           const text = "use" in h ? FFFC : h.text;
-          // A result is styled as its number: `total = **5**` stays bold.
-          replaceText(para, h.start, h.end, text, undefined, "use" in h && h.use.kind === "result" && h.use.value ? h.end - 1 : h.start);
+          replaceText(para, h.start, h.end, text);
           for (const f of found) if (f.at > h.start) f.at += text.length - (h.end - h.start);
           if ("use" in h) found.push({ at: h.start, use: h.use });
         }
       }
       if (j === made[r]![0] && row.trailing) appendText(para, row.trailing);
       drafts.push({ para, uses: found.sort((a, b) => a.at - b.at).map((f) => f.use) });
-      settle(names, drafts.at(-1)!, ctx, edited);
     }
   }
   return drafts;
