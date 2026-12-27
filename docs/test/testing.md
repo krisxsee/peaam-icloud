@@ -328,11 +328,13 @@ On 3 notes. `bun run check rich`, `linked` or `cut` runs one of them alone.
 | 65.3 |  | Photos in the form | Sent without their location |
 | 66.1 | **Self-host** | A fresh install from the README | Works with no plans |
 #### Failures
-| # | Use case | Corner case | What should happen |
-|---|---|---|---|
-| 58.1 | **Something breaks** | Apple is slow or down | AI says so, nothing is lost |
-| 58.3 |  | The file server is down | The note opens, the file is named |
-| 60.1 | **An update during a chat** | Peaam deploys while AI writes | The chat goes on, the change lands once |
+| #    | Use case                    | Corner case                   | What should happen                                                                                   |
+| ---- | --------------------------- | ----------------------------- | ---------------------------------------------------------------------------------------------------- |
+| 58.1 | **Something breaks**        | Apple is slow or down         | AI says so, nothing is lost                                                                          |
+| 58.3 |                             | The file server is down       | The note opens, the file is named                                                                    |
+| 59.1 | **iCloud storage is full**  | The save fails after "done"   | Nothing of the change is saved, and the next reply says iCloud storage is full and how to free space |
+| 59.2 |                             | Text fits, the photo doesn't  | Nothing of the change is saved, and the reply names the photo                                        |
+| 60.1 | **An update during a chat** | Peaam deploys while AI writes | The chat goes on, the change lands once                                                              |
 ### Unit tests
 #### Start
 | # | Use case | Corner case | What should happen |
@@ -434,22 +436,17 @@ On 3 notes. `bun run check rich`, `linked` or `cut` runs one of them alone.
 | 75.2 |  | Change one detail | Only that changes |
 | 75.3 |  | Undo | The note is as before |
 #### Privacy
-| # | Use case | Corner case | What should happen |
-|---|---|---|---|
-| 54.2 | **Notes shared with other people** | A partner types while AI writes | Both land (?) |
+| #    | Use case                           | Corner case                     | What should happen |
+| ---- | ---------------------------------- | ------------------------------- | ------------------ |
+| 54.2 | **Notes shared with other people** | A partner types while AI writes | Both land (?)      |
 #### Launch and recovery
-| # | Use case | Corner case | What should happen |
-|---|---|---|---|
-| 71.1 | **A stranger starts on a phone** | From the post to the first note | Done without help |
-| 71.2 |  | Apple's code arrives on the same phone | The sign-in page is still there after switching apps |
-| 71.3 |  | Opened inside a social app's browser | Sign-in works, or the page says to open Safari (?) |
-| 72.1 | **One real payment** | A real card pays | The plan opens at once and a receipt arrives |
-| 72.2 |  | The bank asks to confirm | The user confirms and the plan opens |
-| 72.3 |  | Refund | The money returns and the plan ends |
-| 73.1 | **Older iPhones and Macs** | A divider before iOS 27 | The note opens and stays editable (?) |
-| 73.2 |  | Drawings, tables and math on an older version | The note opens and nothing is lost (?) |
-#### Failures
-| # | Use case | Corner case | What should happen |
-|---|---|---|---|
-| 59.1 | **iCloud storage is full** | The save fails after "done" | The user hears it (?) |
-| 59.2 |  | Text fits, the photo doesn't | The reply names the photo (?) |
+| #    | Use case                         | Corner case                                   | What should happen                                   |
+| ---- | -------------------------------- | --------------------------------------------- | ---------------------------------------------------- |
+| 71.1 | **A stranger starts on a phone** | From the post to the first note               | Done without help                                    |
+| 71.2 |                                  | Apple's code arrives on the same phone        | The sign-in page is still there after switching apps |
+| 71.3 |                                  | Opened inside a social app's browser          | Sign-in works, or the page says to open Safari (?)   |
+| 72.1 | **One real payment**             | A real card pays                              | The plan opens at once and a receipt arrives         |
+| 72.2 |                                  | The bank asks to confirm                      | The user confirms and the plan opens                 |
+| 72.3 |                                  | Refund                                        | The money returns and the plan ends                  |
+| 73.1 | **Older iPhones and Macs**       | A divider before iOS 27                       | The note opens and stays editable (?)                |
+| 73.2 |                                  | Drawings, tables and math on an older version | The note opens and nothing is lost (?)               |
