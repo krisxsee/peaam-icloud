@@ -171,21 +171,21 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 19.5 |  | A second note in the same message, each linked to the other, while an older note has the same title | Both links open the new notes, the old one is as it was | Chat |
 | 19.6 |  | One of five files has a dead address | Four files open, the fifth is a link, and the reply names it | Chat, Auto |
 | 19.7 |  | Two more messages fill the note up, each adding things in several places at once | Everything on the list above is there once and where it belongs, and nothing from the first message moved or changed | Chat |
-| 20.1 | **Text styles and lists** | Nested and mixed lists | Levels stay | Chat, Auto, Regression |
-| 20.2 |  | Checklist items already done | Ticked | Chat, Auto, Regression |
-| 20.3 |  | Styles inside table cells | Kept | Chat, Auto, Regression |
+| 20.1 | **Text styles and lists** | Nested and mixed lists | Levels stay | Chat, Auto |
+| 20.2 |  | Checklist items already done | Ticked | Chat, Auto |
+| 20.3 |  | Styles inside table cells | Kept | Chat, Auto |
 | 20.4 |  | Right-to-left text and emoji | Read back the same | Chat, Auto |
-| 20.5 |  | Code blocks | Kept as code with the language | Chat, Auto, Regression |
+| 20.5 |  | Code blocks | Kept as code with the language | Chat, Auto |
 | 20.8 |  | Days colored by three statuses, then one status recolored, then all color gone | After each step only the meant lines differ, and bold, links and ticks stay | Chat |
-| 20.9 |  | A checklist four levels deep, partly ticked, becomes a numbered list, then a checklist again | Same order and levels, and the ticks are back where they were | Chat, Auto, Regression |
+| 20.9 |  | A checklist four levels deep, partly ticked, becomes a numbered list, then a checklist again | Same order and levels, and the ticks are back where they were | Chat, Auto |
 | 20.10 |  | One word changes in a line that is bold, underlined, colored, linked and tagged at once | The word is new and every style is still there | Chat, Auto |
 | 20.11 |  | A code block with empty lines, #, [[ and ``` goes in, and the line above it changes | The code is the same to the sign, and nothing in it became a tag, heading or link | Chat, Auto |
 | 20.12 |  | "Make it look clean, but leave my words" | The words are the same and in the same order, only styles differ | Chat |
-| 20.13 |  | Every heading level, italic, strikethrough, underline, quote, divider and indented lines | Each shows as that native style and reads back the same | Chat, Regression |
-| 20.14 |  | Bullet, dashed, numbered and checklist in one note | Each keeps its own kind | Chat, Regression |
-| 20.15 |  | All five highlight colors, and one with none named | Each shows in its color, the unnamed one orange | Chat, Auto, Regression |
+| 20.13 |  | Every heading level, italic, strikethrough, underline, quote, divider and indented lines | Each shows as that native style and reads back the same | Chat, Auto |
+| 20.14 |  | Bullet, dashed, numbered and checklist in one note | Each keeps its own kind | Chat, Auto |
+| 20.15 |  | All five highlight colors, and one with none named | Each shows in its color, the unnamed one orange | Chat, Auto |
 | 20.16 |  | Headings deeper than ### | Land as the third level, words kept | Chat, Auto |
-| 21.1 | **Tables** | Many columns | All there and readable | Chat, Auto, Regression |
+| 21.1 | **Tables** | Many columns | All there and readable | Chat, Auto |
 | 21.3 |  | Rows and columns added, moved, removed | The rest stays | Chat, Auto |
 | 21.4 |  | A column added, one removed, two rows moved, all sorted by price, with bold, colored and linked cells | Each cell keeps its text, style and link in its own row, and no row is lost or doubled | Chat, Auto |
 | 21.5 |  | Two rows are equal and a third differs by one sign. The second one changes | Only the second row differs | Chat, Auto |
@@ -295,7 +295,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 39.5 |  | Dark mode | Readable | Chat, Auto, By a person |
 | 39.6 |  | The context calls for a sketch, unasked | AI draws one | Chat |
 | 39.7 |  | No look named | Pencil line art, mostly monochrome, with one neon accent | Chat |
-| 39.8 |  | Each ink, thin, medium and thick | Each shows as named on the device | Chat, Auto, Regression |
+| 39.8 |  | Each ink, thin, medium and thick | Each shows as named on the device | Chat, Auto |
 | 39.9 |  | Shapes overlap | The front one hides what it covers | Chat, Auto |
 | 39.10 |  | Shapes at or past the page edge, or wider than the page | Nothing is cut off | Chat, Auto |
 | 39.11 |  | A drawing with a filter or an image inside | The rest draws, and the reply names what didn't | Chat, Auto |
@@ -307,7 +307,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 41.1 | **Add to the user's sketch** | The user's strokes | Stay exactly | Chat, Auto |
 | 41.2 |  | A photo inside the sketch | Stays | Chat, Auto |
 | 41.3 |  | The user draws at the same moment | The AI's edit is refused, the user's line stays, and the AI tells the user | Chat, Regression |
-| 42.1 | **Handwriting and text** | A long or Ukrainian text | Readable and editable | Chat, Regression |
+| 42.1 | **Handwriting and text** | A long or Ukrainian text | Readable and editable | Chat, Auto |
 | 42.2 |  | A handwritten page turned into a list | Every line is there as text, and the page stays | Chat |
 ### Organize
 | # | Use case | Corner case | What should happen | Type |

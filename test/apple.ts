@@ -3,7 +3,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Database } from "bun:sqlite";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { version } from "../package.json";
@@ -253,8 +253,7 @@ try {
   await must(local, "create", { folder: `${HOME}/Private` });
   caughtUp = () => sent() - before;
   for (const dir of [aiData, phoneData, cutData]) copy(dir);
-  const { AppleClient } = await import("../src/apple/client"), { decodeNoteString, decompressNoteDocument } = await import("../src/apple/codec/noteText"), { decodeNoteEmbedSlots } = await import("../src/apple/codec/noteAttachments");
-  const { parseNoteDocument } = await import("../src/apple/codec/noteDocument");
+  const { AppleClient } = await import("../src/apple/client"), { decodeNoteString } = await import("../src/apple/codec/noteText"), { decodeNoteEmbedSlots } = await import("../src/apple/codec/noteAttachments");
   const { bearerAccountId } = await import("../src/oauth"), { grants } = await import("../src/store"), { loadIndex } = await import("../src/core/index"), { allowedFolders, folderTree, grantsFromSelection } = await import("../src/core/scope");
   const [service, device, first] = await Promise.all([serve(aiData, aiPort), serve(phoneData, phonePort), serve(cutData, cutPort)]);
   logs.push(service.said, device.said, first.said);
@@ -280,7 +279,7 @@ try {
   const HIDDEN = `hidden${stamp}`;
 
   await Promise.all([
-    check("rich: every kind of content, edited, undone, redone and rewritten while the phone types (9.2, 11.1, 19.4, 20.1, 20.2, 20.3, 20.5, 20.9, 21.1, 29.1, 29.2, 29.3, 31.3, 35.2, 36.4, 39.8, 42.1, 76.3)", async (expect) => {
+    check("rich: every kind of content, edited, undone, redone and rewritten while the phone types (9.2, 11.1, 19.4, 29.1, 29.2, 29.3, 31.3, 35.2, 36.4, 76.3)", async (expect) => {
       const same = (got: string, want: string, what: string) => expect(got === want, `${what}:${differs(got, want)}`);
       const [trip] = await both();
       // The phone never wrote the note, so it reads what Apple holds, the drawing as strokes.
@@ -288,16 +287,8 @@ try {
       const before = await whole(), opening = call(phone, "read", { reference: trip, attachments: [...before.note.matchAll(/\(attachment:([0-9A-F-]{36})/g)].map((m) => m[1]!) });
       same(masked(before.note), masked(READ), "it reads differently from the one sent");
       expect(/<text\b[^]*?Tokyo[^]*?<\/text>/.test(before.svg), `the drawing lost its label: ${before.svg.slice(0, 900)}`);
-      expect(LONG.split(" ").every((w) => before.svg.includes(w)), `the drawing lost words of its long text: ${before.svg.slice(-900)}`);
       expect(spans(before.svg, "#ff0000", [60, 220, 700, 220]), `the drawing lost the line, its place or color: ${inked(before.svg, "#ff0000").join("").slice(0, 600)}`);
       expect(spans(before.svg, "#0000ff", [560, 50, 640, 130]), `the drawing lost the circle, its place or color: ${inked(before.svg, "#0000ff").join("").slice(0, 600)}`);
-      const root = /<svg[^>]*\sink="(\w+)"/.exec(before.svg)?.[1];
-      for (const ink of INKS) {
-        const own = lines.filter((l) => l.ink === ink).map((l) => inked(before.svg, l.color)[0] ?? "");
-        expect(own.every((p) => p && (/\sink="(\w+)"/.exec(p)?.[1] ?? root) === ink), `${ink} lines lost their ink or color: ${own.join("").slice(0, 600)}`);
-        expect(new Set(own.map((p) => p.replace(/\s(d|id|stroke|transform)="[^"]*"/g, ""))).size === WEIGHTS.length, `${ink} lines lost their weights: ${own.join("").slice(0, 600)}`);
-      }
-
       const cover = /!\[Cover[^\n]*"small"\)/.exec(before.note)?.[0] ?? "no photo";
       const paper = /!\[Paper\.pdf\]\(attachment:[^)]*\)/.exec(before.note)?.[0] ?? "no PDF";
       const docx = /!\[Demo\.docx\]\(attachment:[^)]*\)/.exec(before.note)?.[0] ?? "no document";
@@ -446,7 +437,7 @@ try {
       expect(opened.includes("Peer-to-Peer Electronic Cash"), `the copy doesn't open: ${opened.slice(0, 300)}`);
     }),
   ]);
-  await check("together: renamed, moved and found, stored as a device stores it, and the private one still closed (8.2, 20.13, 20.14, 20.15, 25.1, 25.4, 34.8)", async (expect) => {
+  await check("together: renamed, moved and found, and the private one still closed (8.2, 25.1, 25.4, 34.8)", async (expect) => {
     const [trip, bags] = await both();
     const was = await read(phone, bags);
     await must(ai, "move", { reference: trip, name: `${TRIP} moved`, folder: `${HOME}/Moved` });
@@ -482,31 +473,6 @@ try {
     await must(phone, "delete", { reference: bags });
     const moved = await call(ai, "move", { reference: bags, folder: HOME }), now = await call(ai, "read", { reference: bags });
     expect(moved.error && now.error && !now.text.includes(HIDDEN), `the AI brought it back and reads it: ${now.text.slice(0, 200)}`);
-    // Each line and style of the rich note is one the note made by hand on a device has.
-    const device = join(from, "device-note.json");
-    if (!existsSync(device)) return console.log("skip  the comparison with a device's note: data/device-note.json is not there");
-    const looks = (note: Buffer) => {
-      const doc = parseNoteDocument(new Uint8Array(decompressNoteDocument(note))), lines = new Map<string, string>(), letters = new Set<string>();
-      let at = 0, start = true;
-      for (const run of doc.attributeRuns) {
-        const p = run.paragraphStyle;
-        for (let i = 0; i < run.length; i++, at++) {
-          const c = doc.text[at]!;
-          // A device styles a line by its first character.
-          // The device's note has no plain line indented other than by tabs, so a plain line's indent isn't compared.
-          // A plain line stores no style, and reads as 0 like a title.
-          const style = p && Object.hasOwn(p, "style") ? p.style : "body";
-          if (start && c !== "\n") lines.set(JSON.stringify([style, style === "body" ? 0 : p?.indent || 0, p?.blockQuoteLevel || 0, !!p?.todo]), doc.text.slice(at).split("\n")[0]!);
-          start = c === "\n";
-        }
-        for (const [key, value] of Object.entries({ fontHints: run.fontHints, underline: run.underline, strikethrough: run.strikethrough, emphasis: run.emphasis })) if (value) letters.add(`${key} ${value}`);
-      }
-      return { lines, letters };
-    };
-    const hand = looks(Buffer.from(JSON.parse(readFileSync(device, "utf8")).record.fields.TextDataEncrypted.value, "base64")), own = looks(body(trip));
-    const strange = [...[...own.lines].filter(([kind]) => !hand.lines.has(kind)).map(([kind, line]) => `${kind} on "${line}"`), ...[...own.letters].filter((l) => !hand.letters.has(l))];
-    expect(!strange.length, `Apple holds styles a device's note doesn't have: ${strange.join(", ")}`);
-    for (const color of [1, 2, 3, 4, 5]) expect(own.letters.has(`emphasis ${color}`), `highlight color ${color} is not stored`);
   });
   // After the others, as it changes the rich note's drawing. The phone's service stands in for the user's pencil.
   await Promise.all([check("rich: the user draws while the AI edits that drawing (41.3)", async (expect) => {
