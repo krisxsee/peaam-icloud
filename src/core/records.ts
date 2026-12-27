@@ -84,7 +84,7 @@ export const dividerRecord = (id: string, noteId: string, now: number) => inline
 
 // A live math result as Notes stores it; Notes works it out again from the lines above.
 export const resultText = (value: string) => `\u200e = ${value}`;
-export const resultRecord = (id: string, noteId: string, value: string, now: number) => inlineRecord(id, noteId, MATH_RESULT_UTI, resultText(value), "ICInlineAttachmentCalculateStateValidLTR", now, 15);
+export const resultRecord = (id: string, noteId: string, value: string, now: number) => inlineRecord(id, noteId, MATH_RESULT_UTI, resultText(value), "ICInlineAttachmentCalculateStateValidLTR", now);
 
 // The account-wide entry that makes a tag real; without it the tag shows grey.
 export function hashtagListRecord(id: string, tag: string, now: number): RecordCreate {

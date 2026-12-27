@@ -13,6 +13,7 @@
 - Words AI sends as inline code land as plain text, as Notes has no such style.
 - Unslopped the copy.
 ### Fixed
+- Totals AI writes update again when you change a number in Notes.
 - AI can edit drawings that hold photos and shapes, and keeps them as they are.
 - Dividers are Apple's own, and one you add in Notes reads as a divider instead of a file.
 - Undoing a picture's size no longer gives a false warning.
