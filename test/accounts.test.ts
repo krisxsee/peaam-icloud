@@ -11,7 +11,7 @@ const account = (apple_id: string) => accounts.upsert({ apple_id, dsid: "1", vau
 describe("time", () => {
   afterEach(() => { setSystemTime(); });
   const later = (ms: number) => setSystemTime(new Date(Date.now() + ms));
-  test("an account goes after 30 idle days, and a visit starts them over", () => {
+  test("an account goes after 30 idle days, and a visit starts them over (57.2)", () => {
     const id = account("idle@example.test"), used = account("used@example.test");
     later(29 * DAY);
     expect(accounts.idle()).toEqual([]);
@@ -30,7 +30,7 @@ describe("time", () => {
     later(2 * DAY);
     expect(webSessions.account(cookie)).toBeNull();
   });
-  test("a kept version and an app's access end on time", () => {
+  test("a kept version and an app's access end on time (32.3)", () => {
     const id = account("kept@example.test");
     kept.put(id, "version:N:1", "text", 7 * DAY);
     oauth.saveToken({ token: "t", kind: "access", client_id: "c", account_id: id, scope: "notes", family: "f", ttlMs: 60 * 60 * 1000 });
@@ -70,7 +70,7 @@ describe("storage", () => {
     expect(kept.get<string>(id, "version:N:10")).toBe(big);
     expect(kept.get<string>(id, "tags")).toBe("all");
   });
-  test("a new Apple password starts fresh with folder choices kept", () => {
+  test("a new Apple password starts fresh with folder choices kept (57.3, 69.2)", () => {
     const id = account("password@example.test"), cookie = webSessions.create(id);
     grants.replace(id, [{ folder_id: "F", include_children: true }]);
     const again = accounts.upsert({ apple_id: "password@example.test", dsid: "1", vault: "new", state: { jar: {}, clientId: "", ckUrl: "", trustToken: null, sessionToken: null } });
@@ -78,7 +78,7 @@ describe("storage", () => {
   });
 });
 
-test("a fault leaves without quoted words and addresses", () => {
+test("a fault leaves without quoted words and addresses (57.4, 65.2)", () => {
   const heard: Fault[] = [];
   hearAlerts((f) => heard.push(f));
   alert("read", new Error(`Note "zanzibar plan" of 'zanzibar' and “zanzibar” for zanzibar@example.test failed`));

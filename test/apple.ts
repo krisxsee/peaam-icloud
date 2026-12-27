@@ -248,7 +248,7 @@ try {
   const HIDDEN = `hidden${stamp}`;
 
   await Promise.all([
-    check("rich: every kind of content, edited, undone, redone and rewritten while the phone types", async (expect) => {
+    check("rich: every kind of content, edited, undone, redone and rewritten while the phone types (9.2, 22.3)", async (expect) => {
       const same = (got: string, want: string, what: string) => expect(got === want, `${what}:${differs(got, want)}`);
       const [trip] = await both();
       // The phone reads what Apple holds: a drawing as its strokes. The AI reads it as the shapes it sent.
@@ -304,12 +304,18 @@ try {
       const carried = typed.replace("2. Sleep", "2. Sleep\n3. Call school").replace("Nakamise street", "Nakamise");
       await must(ai, "edit", { reference: trip, markdown: carried });
       same(await read(phone, trip), carried, "a rewrite that carries the typed line");
+
+      // The user changes a word in the drawing, and the AI finds the note by it.
+      await must(phone, "edit", { reference: trip, edits: [{ old: ">Tokyo</text>", new: ">Zanzibar</text>" }] });
+      const { text: found } = await call(ai, "search", { query: "zanzibar", folder: HOME });
+      expect(found.includes(trip), `the word changed in the drawing is not found: ${found.slice(0, 300)}`);
     }),
-    check("linked: deleted with its folder, brought back, then closed in a private folder", async (expect) => {
+    check("linked: deleted with its folder, brought back, then closed in a private folder (46.2, 47.2)", async (expect) => {
       const [, bags] = await both(), gone = `${HOME} gone`; // beside it, since Notes nests 5 deep
       const before = await read(ai, bags);
       // One of the two isn't there: the other still goes, and the log names neither.
-      await call(ai, "move", { references: [bags, `${WORD} nowhere`], folder: `${gone}/Inner` });
+      const part = await call(ai, "move", { references: [bags, `${WORD} nowhere`], folder: `${gone}/Inner` });
+      expect(part.text.includes(`${WORD} nowhere`), `the reply doesn't name the note that wasn't moved: ${part.text.slice(0, 300)}`);
       await must(ai, "delete", { reference: gone });
       expect((await call(ai, "search", { folder: gone })).error, "the deleted folder is still there");
       await must(ai, "move", { reference: bags, folder: `${HOME}/Back` });
@@ -328,7 +334,7 @@ try {
       expect(await read(phone, bags) === `${before}\n${HIDDEN}`, "it changed while closed");
     }),
     // Its own service is stopped right after it answered the new note, and again while it edits.
-    check("cut: a service that stops mid-write", async (expect) => {
+    check("cut: a service that stops mid-write (58.2, 69.3)", async (expect) => {
       const title = `${WORD} cut`, create = { folder: HOME, markdown: `# ${title}\nStart` };
       const restarted = async (running: { stop: () => Promise<void> }) => { await running.stop(); const next = await serve(cutData, cutPort); logs.push(next.said); return next; };
       await must(stopping, "create", create);

@@ -1,8 +1,9 @@
 // The first chat while a large account still loads: Apple, a store in memory, holds back the rest of its change feed. Run: bun test
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { loadIndex } from "../src/core/index";
+import { packText } from "../src/core/text";
 import { handleMcp } from "../src/mcp";
-import { accounts, grants } from "../src/store";
+import { accounts, grants, noteIndex } from "../src/store";
 
 type Stored = { recordName: string; recordType: string; recordChangeTag: string; fields: Record<string, any> };
 const zone = new Map<string, Stored>(), real = globalThis.fetch, APPLE = "https://loading.test", asked: string[] = [];
@@ -31,7 +32,7 @@ beforeAll(() => {
 });
 afterAll(() => { wait.mockRestore(); rest.resolve(); globalThis.fetch = real; });
 
-test("while a large account loads, AI knows what is shared, writes there, and makes no second copy of a folder", async () => {
+test("while a large account loads, AI knows what is shared, writes there, and makes no second copy of a folder (5.1, 5.2, 5.4)", async () => {
   const id = signedIn("large");
   grants.replace(id, ["Projects", "Ideas"].map((folder_id) => ({ folder_id, include_children: true })));
   // Before the first call Peaam knows no folder's name, and says they are shared all the same.
@@ -55,7 +56,7 @@ test("while a large account loads, AI knows what is shared, writes there, and ma
   expect(asked.filter((o) => o === "changes/zone").length).toBe(2);
 });
 
-test("an account that loads within a call's wait is answered whole", async () => {
+test("an account that loads within a call's wait is answered whole (5.3)", async () => {
   rest.resolve();
   rest = Promise.withResolvers();
   const id = signedIn("small");
@@ -70,7 +71,7 @@ test("an account that loads within a call's wait is answered whole", async () =>
   expect(found).not.toContain("Still reading");
 });
 
-test("with nothing shared, AI hears that at once, also while the account loads", async () => {
+test("with nothing shared, AI hears that at once, also while the account loads (3.1)", async () => {
   rest = Promise.withResolvers();
   const id = signedIn("empty"), t0 = performance.now();
   expect(await call(id, "search", { query: "Norway" })).toContain("No folders shared yet");
@@ -108,3 +109,22 @@ test("a new address for a file that failed to download is fetched as the file, i
   expect(link).toContain("Done.");
   expect(link).not.toContain("not attached");
 });
+
+test("while Apple is down, search still finds notes, a new note is not made and the reply says so, the user stays signed in, and Peaam isn't blamed (58.1)", async () => {
+  const id = signedIn("outage"), online = globalThis.fetch;
+  grants.replace(id, [{ folder_id: "Ideas", include_children: true }]);
+  noteIndex.upsertFolder(id, { id: "Ideas", title: "Ideas", parentId: null });
+  noteIndex.upsertNote(id, { id: "N", title: "Ferry times", snippet: "Board at nine", ...packText("Ferry times\nBoard at nine", []), folderId: "Ideas", modified: 1, created: 1, tag: "1", textTag: "1" });
+  noteIndex.saveSyncToken(id, "s", true);
+  // Every request out fails, as with no connection to Apple.
+  globalThis.fetch = Object.assign(async () => { throw new TypeError("Unable to connect. Is the computer able to access the url?"); }, { preconnect: online.preconnect });
+  try {
+    const found = await call(id, "search", { query: "ferry" });
+    expect(found).toContain("Ferry times");
+    const made = await call(id, "create", { folder: "Ideas", markdown: "# Boat trip\nEggs" });
+    for (const said of ["isError", "Nothing was changed"]) expect(made).toContain(said);
+    for (const doubt of ["may or may not be in", "on the service", "Apple is saving this now"]) expect(made).not.toContain(doubt);
+    for (const reply of [found, made]) expect(reply).not.toContain("/settings");
+    expect(await call(id, "search", { query: "boat trip" })).not.toContain("Boat trip");
+  } finally { globalThis.fetch = online; }
+}, 30_000);

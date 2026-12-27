@@ -48,7 +48,7 @@ const share = () => see<[string, boolean]>(`[share.textContent, share.disabled]`
 // Waits for the page after the form too: opening the next one while it loads cancels that.
 const post = async () => { await until(`document.title === "Sent" && document.readyState === "complete"`); return sent; };
 
-test("ticking a folder ticks what is inside, the button counts, and exactly those are sent", async () => {
+test("ticking a folder ticks what is inside, the button counts, and exactly those are sent (3.2)", async () => {
   await go("/folders");
   expect(await share()).toEqual(["Share 1 folder", false]);
   await view.click(box("Work"));
@@ -60,14 +60,14 @@ test("ticking a folder ticks what is inside, the button counts, and exactly thos
   const got = await post();
   expect([got?.path, got?.form.folder?.sort()]).toEqual(["/folders", ["Home", "Plans", "Work"]]);
 });
-test("unticking everything offers to revoke access", async () => {
+test("unticking everything offers to revoke access (3.1)", async () => {
   await go("/folders");
   await view.click(box("Home"));
   expect(await share()).toEqual(["Revoke access", false]);
   await view.click("#share");
   expect(await post()).toEqual({ path: "/folders", form: {} });
 });
-test("Allow and Deny send the user's answer, and an unknown app needs a tick first", async () => {
+test("Allow and Deny send the user's answer, and an unknown app needs a tick first (4.3, 4.4)", async () => {
   for (const decision of ["allow", "deny"]) {
     sent = null;
     await go("/known");
@@ -84,7 +84,7 @@ test("Allow and Deny send the user's answer, and an unknown app needs a tick fir
   await view.click("[value=allow]");
   expect((await post())?.form.decision).toEqual(["allow"]);
 });
-test("Copy takes the address, and each AI shows its own steps", async () => {
+test("Copy takes the address, and each AI shows its own steps (61.2)", async () => {
   await go("/connect");
   await see(`(navigator.clipboard ?? Object.defineProperty(navigator, "clipboard", { value: {} }).clipboard).writeText = (text) => { window.copied = text; return Promise.resolve(); }, 0`);
   const steps = () => see<string>(`[...document.querySelectorAll(".panels .panel")].filter((p) => getComputedStyle(p).visibility !== "hidden" && p.offsetParent).map((p) => p.dataset.ai).join()`);
@@ -95,7 +95,7 @@ test("Copy takes the address, and each AI shows its own steps", async () => {
   await view.click("label:has([value=claude])");
   expect(await steps()).toBe("claude");
 });
-test("settings disconnects the device pressed, and erases only after a second yes", async () => {
+test("settings disconnects the device pressed, and erases only after a second yes (56.1, 57.1)", async () => {
   await go("/settings");
   await view.click('form:has([value="phone"]) button');
   expect(await post()).toEqual({ path: "/logout", form: { device: ["phone"] } });
@@ -112,3 +112,5 @@ test("settings disconnects the device pressed, and erases only after a second ye
   expect((await post())?.path).toBe("/erase");
 });
 test("no page broke on the way", () => expect(wrong).toEqual([]));
+
+test.todo("Settings. Several devices: each listed by kind and last visit (61.1)", () => {});

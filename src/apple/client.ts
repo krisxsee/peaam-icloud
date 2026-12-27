@@ -70,6 +70,18 @@ export const busyAnswer = (e: unknown): e is CloudKitError => e instanceof Cloud
 /** A write Apple may or may not have saved: it answered too late, or was too busy to say. */
 export class Unsure extends Error {}
 
+/** No answer from Apple: the connection failed. `sent` is false when it never opened, so nothing reached Apple. */
+export class Unreachable extends Error {
+  constructor(public sent: boolean, cause: unknown) {
+    super("Apple can't be reached", { cause });
+  }
+}
+const NEVER_OPENED = /^(ConnectionRefused|FailedToOpenSocket|ENOTFOUND|ECONNREFUSED|EAI_AGAIN)$/;
+const unreachable = (e: unknown): unknown =>
+  e instanceof Error && e.name !== "TimeoutError" && e.name !== "AbortError" && !(e instanceof CloudKitError)
+    ? new Unreachable(!(NEVER_OPENED.test((e as { code?: string }).code ?? "") || e.message.startsWith("Unable to connect")), e)
+    : e;
+
 /** Logs work that failed with no one waiting for it, and alerts the host unless it passes by itself: Apple busy or slow, or the user signed out there. */
 export function failed(accountId: string, where: string, e: unknown) {
   console.error(`[${where}]`, e instanceof Error ? e.message : e);
@@ -177,7 +189,7 @@ export class AppleClient {
     const before = cookieHeader(this.state.jar);
     const t0 = performance.now();
     const label = url.replace(/^https?:\/\/[^/]+/, "").replace(/\?.*/, ""), kind = label.replace(/^.*\/(private|ws\/1)\//, "");
-    const res = await send().catch((e) => { calls.apple(this.accountId, kind, "none"); answered(this.accountId, false); throw e; });
+    const res = await send().catch((e) => { calls.apple(this.accountId, kind, "none"); answered(this.accountId, false); throw unreachable(e); });
     if (res.ok || res.status >= 500 || res.status === 429) answered(this.accountId, res.ok);
     const ms = Math.round(performance.now() - t0);
     if (!res.ok || ms > 2000) console.warn(`[apple] ${supportCode(this.accountId)} ${res.status} ${label} ${ms}ms`);

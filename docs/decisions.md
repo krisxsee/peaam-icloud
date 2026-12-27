@@ -13,6 +13,7 @@ The choice, then why.
 - Development and the server run one fixed Bun version: a newer one on the server alone broke opening files, and no local test could show it.
 - Files open on separate servers that start and stop with demand: opening files takes the most memory, and a malicious file can't reach accounts.
 - Sign-in pauses for 15 minutes after three wrong passwords, and for 24 hours after three more: a user has room for typos, and an attacker gets few guesses.
+- Sign-in limits count per Apple ID, never per address: people on one Wi-Fi never lock each other out.
 - AI calls are limited per account, never per address: an AI stuck in a loop can't flood Apple, and AI apps share servers, so an address limit would lock out everyone behind them.
 - Each account has its own key, opened by what the user holds: a stolen disk can't be read.
 - A new Apple password starts the account fresh: the old key can't be opened.

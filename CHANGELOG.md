@@ -16,6 +16,8 @@
 - AI says what would be lost before it deletes a note you described loosely.
 - Unslopped the copy.
 ### Fixed
+- Sign-in limits count per Apple ID, so people on one Wi-Fi never lock each other out.
+- When Apple can't be reached, AI says so and whether your change may be in.
 - Photos, PDFs and drawings open again, and photos from the web attach.
 - While a large account loads after sign-in, AI knows your shared folders and writes notes in them.
 - AI sees maps and plans in PDFs as pictures, beside their words.

@@ -83,31 +83,30 @@ async function appleFetch(s: Session, path: string, init: { method?: string; bod
 
 type Env = { Variables: { s: Session; body: Record<string, any> } };
 
-// Apple rate-limits by source IP, so one client can't start too many sign-ins.
+// Apple rate-limits the server's address, so one Apple ID can't start too many sign-ins. Never counted per user address:
+// people on one Wi-Fi share it.
 const starts = new Map<string, number[]>();
 const START_LIMIT = 5;
 const START_WINDOW = 10 * 60 * 1000;
-function tooManyStarts(ip: string): boolean {
-  const now = Date.now();
-  const recent = (starts.get(ip) ?? []).filter((t) => now - t < START_WINDOW);
+function tooManyStarts(appleId: string): boolean {
+  const now = Date.now(), key = lookupHash(`id:${appleId.toLowerCase()}`);
+  const recent = (starts.get(key) ?? []).filter((t) => now - t < START_WINDOW);
   recent.push(now);
-  starts.set(ip, recent);
+  starts.set(key, recent);
   if (starts.size > 1_000) for (const [k, v] of starts) if (v.every((t) => now - t >= START_WINDOW)) starts.delete(k);
   return recent.length > START_LIMIT;
 }
 
-// Wrong passwords and codes count per IP and per Apple ID: 3 pause 15 minutes, 3 more 24 hours. Sign-in clears them, and
-// a browser signed in to that Apple ID skips its count.
+// Wrong passwords and codes count per Apple ID: 3 pause 15 minutes, 3 more 24 hours. Sign-in clears them, and a browser
+// signed in to that Apple ID skips the count.
 const FAIL_LIMIT = 3;
 const SHORT_BLOCK = 15 * 60 * 1000;
 const LONG_BLOCK = 24 * 60 * 60 * 1000;
 export const clientIp = (c: Context) =>
   // Fly's proxy sets Fly-Client-IP and overwrites a client's own; elsewhere the socket's address counts.
   (process.env.FLY_APP_NAME && c.req.header("Fly-Client-IP")) || getConnInfo(c).remote.address || "local";
-const failKeys = (c: Context, appleId: string) => {
-  const ip = lookupHash(`ip:${clientIp(c)}`);
-  return webSessions.account(getCookie(c, WEB_COOKIE))?.apple_id.toLowerCase() === appleId.toLowerCase() ? [ip] : [ip, lookupHash(`id:${appleId.toLowerCase()}`)];
-};
+const failKeys = (c: Context, appleId: string) =>
+  webSessions.account(getCookie(c, WEB_COOKIE))?.apple_id.toLowerCase() === appleId.toLowerCase() ? [] : [lookupHash(`id:${appleId.toLowerCase()}`)];
 function noteFail(keys: string[]) {
   const now = Date.now();
   for (const k of keys) {
@@ -147,9 +146,9 @@ authRoutes.use("*", async (c, next) => {
 const ctx = (c: { get: <K extends keyof Env["Variables"]>(k: K) => Env["Variables"][K] }) => ({ s: c.get("s"), body: c.get("body") });
 
 authRoutes.post("/start", async (c) => {
-  if (tooManyStarts(clientIp(c))) return c.json({ ok: false, error: "Too many sign-in attempts. Try again in ten minutes." }, 429);
   const accountName = (await c.req.json().catch(() => null))?.accountName;
   if (typeof accountName !== "string" || !accountName) return c.json({ ok: false, error: "Missing Apple ID" }, 400);
+  if (tooManyStarts(accountName)) return c.json({ ok: false, error: "Too many sign-in attempts. Try again in ten minutes." }, 429);
   const wait = blockedFor(failKeys(c, accountName));
   if (wait) return c.json({ ok: false, error: wait }, 429);
   const { sid, session } = createSession(accountName);

@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { AppleClient, busyAnswer, CloudKitError, ReconnectError, reasonText, Unsure } from "./apple/client";
+import { AppleClient, busyAnswer, CloudKitError, ReconnectError, reasonText, Unreachable, Unsure } from "./apple/client";
 import { BASE_URL } from "./config";
 import { supportCode } from "./crypto";
 import { SECURITY, signInAgain } from "./oauth";
@@ -120,6 +120,9 @@ const REPORT = addon?.report ? " If it keeps happening, offer the user to send a
 function describeError(e: unknown, rest = false): string {
   const none = rest ? "" : " Nothing was changed.";
   if (e instanceof Partly) return `${e.message} ${describeError(e.cause, true)}`;
+  if (e instanceof Unreachable) return e.sent
+    ? "Apple can't be reached right now, so this change may or may not be in. Send the same call again: a change already in is not made twice."
+    : `Apple can't be reached right now.${none} Try the same call again in a moment.`;
   if (e instanceof Unsure) return "Apple did not confirm this change, so it may or may not be in. Send the same call again: a change already in is not made twice.";
   if (e instanceof ReconnectError) return e.message;
   if (e instanceof Gone) return `${e.message} ${GONE}`;
@@ -154,7 +157,7 @@ type TellItem = (i: number, r: Result, final?: boolean) => void;
 type Run = (ctx: Ctx, targets: Target[], tell: TellItem) => Promise<Result[]>;
 const tellEach = (ids: (string | null)[], tell: TellItem) => (results: Map<string, Result>) => ids.forEach((id, i) => { const r = id && results.get(id); if (r) tell(i, r); });
 // What Apple may still take when sent again.
-const passing = (e: unknown): boolean => e instanceof Partly ? passing(e.cause) : e instanceof Unsure || e instanceof Conflict || busyAnswer(e) || (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError"));
+const passing = (e: unknown): boolean => e instanceof Partly ? passing(e.cause) : e instanceof Unsure || e instanceof Unreachable || e instanceof Conflict || busyAnswer(e) || (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError"));
 // The pauses before a change Apple didn't take is sent again. Calls wait through a short one.
 const PAUSES = [500, 5_000, 30_000, 120_000], SHORT = 500;
 const settle = <T>(p: Promise<T>): Promise<T | Error> => p.catch((e) => (e instanceof Error ? e : new Error(String(e))));
@@ -270,7 +273,7 @@ const reason = (reply: string) => scrub(reply.split("\n", 1)[0]!.replace(/^".*"|
 function refusalKind(reply: string): string {
   const apple = reply.match(/^Apple (?:is busy right now|refused this) \(([A-Z0-9_]+)/);
   if (apple) return `apple ${reply.startsWith("Apple is busy") ? "busy" : "refused"} ${apple[1]}`;
-  for (const [start, kind] of [["Nothing was changed: a safety check", "service fault"], ["Something went wrong on the service", "service error"], ["Apple did not answer", "apple timeout"], ["Apple did not confirm", "apple unconfirmed"], ["Sign in", "signed out"], ["Still reading", "still syncing"]] as const) if (reply.startsWith(start)) return kind;
+  for (const [start, kind] of [["Nothing was changed: a safety check", "service fault"], ["Something went wrong on the service", "service error"], ["Apple did not answer", "apple timeout"], ["Apple can't be reached", "apple unreachable"], ["Apple did not confirm", "apple unconfirmed"], ["Sign in", "signed out"], ["Still reading", "still syncing"]] as const) if (reply.startsWith(start)) return kind;
   return "input refused";
 }
 // Per account, at most 50 reports a day.

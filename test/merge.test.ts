@@ -32,7 +32,7 @@ describe("merge", () => {
     }
     return { out, wrote: wrote.filter((l) => out.includes(l)), touched, moves };
   }
-  rule("a user's line is never lost, and lines nobody removed stay once and in order", 30000, (r, size) => {
+  rule("a user's line is never lost, and lines nobody removed stay once and in order (52.2)", 30000, (r, size) => {
     const base = note(r, size), user = change(r, base, "user", size), ai = change(r, base, "ai", size);
     const { markdown, kept, user: report } = merge(base, user.out, ai.out, []), got = markdown.split("\n"), fail = (what: string) => { throw new Error(`${what}\n${JSON.stringify({ base, user: user.out, ai: ai.out, got, kept }, null, 1)}`); };
     const count = (l: string) => got.filter((g) => g === l).length;
@@ -175,7 +175,7 @@ describe("two chats on one note", () => {
   });
 });
 
-describe("the same edit sent again", () => {
+describe("the same edit sent again (58.4)", () => {
   const was = "# Trip\n- [ ] Passports", is = `${was}\n- [ ] Call Ann`;
   test("stays in after the user adds, ticks, rewrites, moves or removes some of what it added", () => {
     for (const now of [is, `${is}\nCall bank`, "# Trip\n- [ ] Call Ann\n- [ ] Passports", is.replace("[ ] Call Ann", "[x] Call Ann"), is.replace("Call Ann", "Call Ann at 5")]) expect([now, takenBack({ was, is }, now)]).toEqual([now, false]);

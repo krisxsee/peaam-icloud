@@ -94,7 +94,7 @@ Read and write what Apple Notes has:
 ## Draw
 - The AI draws when the user asks or the context requires it.
 - Drawings are native: the user edits them with Apple Pencil, and the AI adds to the user's sketches and keeps their strokes.
-- A line drawn on a device while the AI edits that drawing is lost.
+- When the user draws while the AI edits that drawing, the AI's edit is refused, the user's line stays, and the AI tells the user.
 - Any [look](draw/looks.md) the user names wins. With none, it is pencil line art, mostly monochrome with one neon accent in any hue.
 - Inks: pencil, pen, fountain, marker, monoline, crayon, watercolor, each thin, medium or thick.
 - Drawings read in light and dark mode, whole at the edges, and front shapes hide what they cover.
@@ -102,5 +102,5 @@ Read and write what Apple Notes has:
 - One pass, within a minute, and the reply shows the result.
 ## Sign-in limits
 - A browser stays signed in 30 days from the last visit.
-- Five sign-in starts per address in 10 minutes.
-- Three wrong passwords or codes pause sign-in 15 minutes, three more 24 hours, per Apple ID and per address. A signed-in browser skips its Apple ID count.
+- Five sign-in starts per Apple ID in 10 minutes.
+- Three wrong passwords or codes pause that Apple ID's sign-in 15 minutes, three more 24 hours. A signed-in browser skips the count.

@@ -62,7 +62,7 @@ const back = (bytes: Buffer, version: Buffer) => { const doc = unpack(bytes), th
 const own = (text: string) => text.split("\n").filter((l) => l.includes("Line "));
 
 describe("notes", () => {
-  rule("a note reads back as written, and after each edit by either writer only what was asked differs", 300, async (r, size) => {
+  rule("a note reads back as written, and after each edit by either writer only what was asked differs (20.4)", 300, async (r, size) => {
     let want = note(r, size), bytes = await write(want);
     expect(read(bytes)).toBe(want);
     for (let i = 0; i < 4 && own(want).length; i++) {
@@ -198,7 +198,7 @@ rule("a table keeps every cell and style while rows and columns come, go and cha
 
 // Signs a user types in a cell, which markdown reads as styles, borders or lines of its own.
 const TYPED = ["*stars*", "5 * 3 * 2", "**x**", "a|b", "C:\\new", "\\|", "`code`", "<b>t</b>", "<br>", "a_b_c", "~~no~~", "==eq==", "# title", "- item", "[x](y)", "[[Note]]", "&amp;", "", "two\nlines", "שלום עולם", "مرحبا (١)", "👨‍👩‍👧", "||", "**"];
-rule("a table with typed signs, equal rows or one cell reads as typed, and AI and the user each change only their own row", 500, (r, size) => {
+rule("a table with typed signs, equal rows or one cell reads as typed, and AI and the user each change only their own row (21.5, 21.8)", 500, (r, size) => {
   const width = 1 + r.n(3), plain = (text: string) => ({ text, spans: [] }), row = (first: string) => [first, ...r.times(width - 1, () => "y")];
   const grid = r.times(1 + r.n(size + 1), () => r.times(width, () => r.pick(TYPED))), texts = (g: { text: string }[][]) => g.map((c) => c.map((x) => x.text));
   if (r.n(2)) grid.push([...grid[0]!]);
@@ -221,7 +221,7 @@ test("a resent row keeps its note links without looking them up, and a new link 
   expect(cellWithEmbeds(sent[3]![1]!, null, () => null).text).toBe("Gone");
 });
 
-test("a link card is stored as a device stores it: its picture as PNG up to 1024 wide, a page without one as an icon, a map bare", async () => {
+test("a link card is stored as a device stores it: its picture as PNG up to 1024 wide, a page without one as an icon, a map bare (37.1)", async () => {
   const wide = new Uint8Array(await sharp({ create: { width: 2400, height: 1260, channels: 3, background: "red" } }).jpeg().toBuffer()), cover = await cardPicture(wide);
   expect([cover.width, cover.height, Buffer.from(cover.bytes.slice(1, 4)).toString()]).toEqual([1024, 538, "PNG"]);
   const sized = async (width: number, height: number) => new Uint8Array(await sharp({ create: { width, height, channels: 3, background: "red" } }).png().toBuffer());
@@ -234,7 +234,7 @@ test("a link card is stored as a device stores it: its picture as PNG up to 1024
   expect(read("https://maps.apple.com/?q=Lisbon")).toEqual(plain("https://maps.apple.com/?q=Lisbon"));
 });
 
-test("the reply names a line that reads differently, and not a file whose name lost its brackets", () => {
+test("the reply names a line that reads differently, and not a file whose name lost its brackets (34.5)", () => {
   expect(differing('![Font [ licensed ].ttf](attachment:A "large")', '![Font [ licensed ].ttf](attachment:A "large")'.replace("attachment:A", "https://peaam.com/f.ttf"), [["https://peaam.com/f.ttf", "A"]])).toBe("");
   expect(differing("![Font licensed .ttf](attachment:A)\ntotal = 80", "![Font [ licensed ].ttf](attachment:A)\ntotal = 70")).toEndWith(":\ntotal = 80");
 });
@@ -291,7 +291,7 @@ test("a drawing reads back as drawn, and a changed shape leaves the others' stro
   expect(redraw(next.paper.bytes, "D", svg([moved[0]!], ' id="D"'), next.kept, OTHER).kept.parts.map((p) => p.id)).toEqual(["rail"]);
 });
 
-test("a photo or shape placed on a device stays through an edit, goes when left out, and is never moved", () => {
+test("a photo or shape placed on a device stays through an edit, goes when left out, and is never moved (41.2)", () => {
   const box = { text: "", anchor: "start" as const, x: 100, y: 120, width: 160, height: 90, font: "Helvetica", family: "Helvetica", size: 18, color: [0, 0, 0, 1] as [number, number, number, number] };
   const paper = buildPaperAsset({ id: "D", width: 768, height: 300, strokes: [{ points: [[10, 10], [60, 60], [90, 20]], ink: "pen", color: [0, 0, 0, 1], width: 4 }], texts: [box] }).bytes;
   const was = readPaper(paper)!, svg = drawingSvg("D", was, null).svg, image = /<image [^>]*>/.exec(svg)![0];
@@ -342,7 +342,7 @@ test("a small svg that repeats its curves without end is refused before it fills
     expect(memory / plain.memory).toBeLessThan(6);
   }
 }, 20_000);
-test("a long note translated whole leaves the service free for others meanwhile", async () => {
+test("a long note translated whole leaves the service free for others meanwhile (51.4)", async () => {
   const text = (from: string, i: number) => Array.from({ length: 10 }, (_, k) => from.split(" ")[(i * 7 + k * k + (i >> 3)) % 8]).join(" ");
   const old = Array.from({ length: 600 }, (_, i): Line => ({ text: text("река город фонарь улица завтрак поезд билет письмо", i), para: i, atoms: [], hidden: [], trailing: "" }));
   let last = performance.now(), longest = 0;
@@ -379,7 +379,7 @@ describe("search", () => {
   for (let i = 0; i < 20; i++) add(`other${i}`, `Bill ${i}`, `Electricity invoice number ${i}, paid by card.`);
   noteIndex.saveSyncToken(id, "s", true);
   const first = async (query: string) => { const index = loadIndex(id); return (await rank([...index.notes.values()], index, query)).hits[0]?.note.id; };
-  test("finds a note by a word, a typo, a tag, a word in a file, and in any language", async () => {
+  test("finds a note by a word, a typo, a tag, a word in a file, and in any language (7.2)", async () => {
     for (const [query, want] of [["zefirka", "japan"], ["zefrika", "japan"], ["huose", "home"], ["purchsae", "home"], ["licecne", "home"], ["#family", "japan"], ["reservations", "japan"], ["springs", "onsen"], ["храм", "kyiv"], ["温泉", "kyoto"], ["회의", "seoul"], ["엄마", "seoul"], ["预算", "beijing"], ["金额", "beijing"], ["项目预算表", "beijing"], ["ข้าว", "bangkok"], ["किताब", "delhi"], ["किताम", "delhi"], ["បាយ", "angkor"], ["йогою", "yoga"], ["nothinglikeit", undefined]] as const) expect([query, await first(query)]).toEqual([query, want]);
   });
   test("an excerpt shows the note's own text around a word found inside a run of letters", async () => {
@@ -431,3 +431,11 @@ test("the browser's proof of a password holds by the standard's own math, and a 
     expect((await prove("wrong horse")).m1).not.toBe(m1.toString("base64"));
   }
 });
+
+test.todo("Search by words. Emoji in the title: found (?) (7.3)", () => {});
+test.todo("Search by words. Very common words: the right note comes first (7.4)", () => {});
+test.todo("Search by folder, tag, date, file type. #café and #cafe: one tag (8.2)", () => {});
+test.todo("Read a note. Empty or without a title: opens (14.2)", () => {});
+test.todo("Read a section or a whole folder. A heading that repeats: each one comes under its parent heading (15.1)", () => {});
+test.todo("Resize, move, copy, remove, bring back. One file used twice: removing one keeps the other (36.4)", () => {});
+test.todo("Add to the user's sketch. The user draws at the same moment: the AI's edit is refused, the user's line stays, and the AI tells the user (41.3)", () => {});

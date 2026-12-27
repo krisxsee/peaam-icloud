@@ -14,17 +14,17 @@ describe("shared folders", () => {
   const index = (changed: Record<string, string | null> = {}) => ({ folders: new Map(Object.entries({ ...parents, ...changed }).map(([f, parentId]): [string, FolderMeta] => [f, { id: f, title: f, parentId }])), notes: new Map(), order: new Map(), ready: true }) as unknown as AccountIndex;
   const tick = (...names: string[]) => grantsFromSelection(id, index(), folderTree(index()), new Set(names));
   const opens = (list: ReturnType<typeof tick>, now = index()) => [...allowedFromGrants(list, now)].sort().join(" ");
-  test("only ticked folders open", () => {
+  test("only ticked folders open (3.2, 56.2)", () => {
     expect(opens([])).toBe("");
     expect(opens(tick("Work", "Open"))).toBe("Open Work");
     expect(opens(tick("Deep"))).toBe("Deep");
   });
-  test("a folder added later opens only inside one ticked whole", () => {
+  test("a folder added later opens only inside one ticked whole (3.3)", () => {
     expect(opens(tick("Work", "Open", "Closed", "Deep"), index({ New: "Work" }))).toBe("Closed Deep New Open Work");
     expect(opens(tick("Work", "Open"), index({ New: "Work" }))).toBe("Open Work");
     expect(opens(tick("Work", "Open"), index({ New: "Closed" }))).toBe("Open Work");
   });
-  test("moving a folder opens nothing that was unticked", () => {
+  test("moving a folder opens nothing that was unticked (53.2)", () => {
     expect(opens(tick("Work", "Open"), index({ Work: "Home" }))).toBe("Open Work");
     expect(opens(tick("Work", "Open"), index({ Closed: "Home" }))).toBe("Open Work");
     expect(opens(tick("Home"), index({ Open: "Home" }))).toBe("Home Open");

@@ -49,7 +49,7 @@ async function connect(id: string) {
 }
 
 describe("connecting and leaving", () => {
-  test("an app connects with a one-time code, and refreshes", async () => {
+  test("an app connects with a one-time code, and refreshes (4.1)", async () => {
     const id = account("connect@example.test"), app = await connect(id), code = app.code();
     expect((await app.trade(app.code(), "wrong")).status).toBe(400);
     const tokens = await app.trade(code);
@@ -63,7 +63,7 @@ describe("connecting and leaving", () => {
     expect((await app.refresh(tokens.refresh_token)).status).toBe(400);
     expect((await rpc(server, next.access_token, "tools/list")).status).toBe(401);
   });
-  test("a disconnected app loses access on its next call, the other stays", async () => {
+  test("a disconnected app loses access on its next call, the other stays (4.5, 56.1)", async () => {
     const id = account("apps@example.test"), cookie = webSessions.create(id), [one, two] = await Promise.all([connect(id), connect(id)]), first = await one.trade(one.code());
     // Apps that register alike share an id, so the second gets its own.
     oauth.saveToken({ token: "other", kind: "access", client_id: "other", account_id: id, scope: "notes", family: "other", ttlMs: 60_000 });
@@ -80,7 +80,7 @@ describe("connecting and leaving", () => {
     expect((await visit(server, "/settings", here)).status).toBe(200);
     expect((await rpc(server, access_token, "tools/list")).status).toBe(200);
   });
-  test("signing out all devices leaves nothing, and only that account goes", async () => {
+  test("signing out all devices leaves nothing, and only that account goes (57.1)", async () => {
     const id = account("erase@example.test"), other = account("stays@example.test"), cookie = webSessions.create(id), kept2 = webSessions.create(other), app = await connect(id), { access_token } = await app.trade(app.code());
     grants.replace(id, [{ folder_id: "F", include_children: true }]);
     kept.put(id, "version:N:1", "text");
@@ -97,7 +97,7 @@ describe("connecting and leaving", () => {
 });
 
 describe("two accounts", () => {
-  test("one can't end, list or read what the other has", async () => {
+  test("one can't end, list or read what the other has (6.1, 6.2)", async () => {
     const [a, b] = [account("a@example.test"), account("b@example.test")], [ca, cb] = [webSessions.create(a), webSessions.create(b)];
     grants.replace(a, [{ folder_id: "A", include_children: true }]);
     grants.replace(b, [{ folder_id: "B", include_children: true }]);
@@ -116,7 +116,7 @@ describe("two accounts", () => {
     expect(text).not.toContain("Lisbon");
     expect(await (await visit(server, "/settings", cb)).text()).not.toContain("Zanzibar");
   });
-  test("what they store and ask is unreadable on disk and absent from the log", async () => {
+  test("what they store and ask is unreadable on disk and absent from the log (57.4)", async () => {
     const id = account("private@example.test");
     grants.replace(id, [{ folder_id: "P", include_children: true }]);
     kept.put(id, "version:N:1", "marmalade");
@@ -138,13 +138,12 @@ test("forms from other sites are refused, and sign-in returns only here", async 
   expect(await (await visit(server, "/?next=//evil.test")).text()).not.toContain("evil.test");
 });
 
-test("wrong passwords pause that Apple ID, and five starts pause the address", async () => {
+test("wrong passwords and too many starts pause only that Apple ID, never others on the same Wi-Fi (1.2, 67.2)", async () => {
   const start = async (accountName?: string) => { const res = await visit(server, "/auth/start", undefined, { method: "POST", body: JSON.stringify({ accountName }), headers: { Origin: server.url, "Content-Type": "application/json" } }); return { status: res.status, error: (await res.json() as { error: string }).error }; };
   signinFails.put(lookupHash("id:paused@example.test"), { count: 0, strikes: 1, until: Date.now() + 15 * 60_000, last: Date.now() });
   expect(await start("Paused@example.test")).toEqual({ status: 429, error: "Too many wrong attempts. Try again in 15 minutes." });
-  // With no Apple ID the start counts and ends before Apple.
-  for (let i = 0; i < 4; i++) expect((await start()).status).toBe(400);
-  expect((await start()).error).toContain("ten minutes");
+  // From the same address, others still start, however many tried before.
+  for (let i = 0; i < 8; i++) expect((await start()).status).toBe(400);
 });
 
 describe("tools", () => {
@@ -155,13 +154,13 @@ describe("tools", () => {
     const shape = (v: unknown): unknown => (Array.isArray(v) ? v.map(shape) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k, x]) => !(k === "description" && typeof x === "string")).map(([k, x]) => [k, shape(x)])) : v);
     expect(tools.map((t) => ({ name: t.name, input: shape(t.inputSchema) }))).toMatchSnapshot();
   });
-  test("a call without a session at Apple says where to sign in", async () => {
+  test("a call without a session at Apple says where to sign in (69.1)", async () => {
     oauth.saveToken({ token: "ended", kind: "access", client_id: "app", account_id: account("ended@example.test"), scope: "notes", family: "e", ttlMs: 60_000 });
     expect(await callTool(server, "ended", "search", { query: "x" })).toContain(`${server.url}/settings`);
   });
 });
 
-test("only the real address of a known AI skips the warning", async () => {
+test("only the real address of a known AI skips the warning (4.4)", async () => {
   const { consentPage } = await import("../src/web/pages");
   const page = (uri: string) => consentPage({ index: { folders: new Map(), notes: new Map(), ready: true, order: new Map() } as any, tree: [], grants: [], revoked: false, building: false, query: {}, client: { client_id: "x", client_name: "Claude", redirect_uris: [uri] }, redirect: new URL(uri) });
   for (const uri of ["https://claude.ai/api/mcp/auth_callback", "https://chatgpt.com/connector/oauth/abc-1", "http://localhost:51/cb"]) expect(page(uri)).toContain("Allow Claude?");
@@ -171,7 +170,7 @@ test("only the real address of a known AI skips the warning", async () => {
   }
 });
 
-test("many large accounts at once: no call gets stuck", async () => {
+test("many large accounts at once: no call gets stuck (51.3, 67.3)", async () => {
   const data = join(dir, "many"), ACCOUNTS = 10, NOTES = 500, SIZE = 30_000;
   mkdirSync(data);
   // Filled by a process of its own, since the store opens one database per process.
@@ -196,7 +195,7 @@ test("many large accounts at once: no call gets stuck", async () => {
 }, 60_000);
 
 // The file server runs as Fly runs it: in production, with none of the main server's settings.
-test("damaged, locked and huge files get a clear answer, and the next file opens", async () => {
+test("damaged, locked and huge files get a clear answer, and the next file opens (58.3)", async () => {
   const files = join(dir, "files");
   mkdirSync(files);
   const pdf = (options: string, page = `BT /F 9 Tf 9 280 Td ${"(Garden ticket for the early market) Tj 0 -12 Td ".repeat(20)}ET`) => {
@@ -233,7 +232,7 @@ test("damaged, locked and huge files get a clear answer, and the next file opens
   } finally { web.stop(true); await opener.stop(); }
 }, 30_000);
 
-test("a database from an older release opens: sign-ins, apps and folder choices stay", async () => {
+test("a database from an older release opens: sign-ins, apps and folder choices stay (74.1)", async () => {
   const data = join(dir, "older");
   mkdirSync(data);
   const fill = Bun.spawnSync(["bun", "-e", `
@@ -257,3 +256,58 @@ test("a database from an older release opens: sign-ins, apps and folder choices 
     after.close();
   } finally { await now.stop(); }
 });
+
+test("after a restart for a deploy, the connected AI and the browser go on without signing in again (60.1)", async () => {
+  const data = join(dir, "restart");
+  mkdirSync(data);
+  const fill = Bun.spawnSync(["bun", "-e", `
+    const { accounts, oauth, grants, webSessions } = await import("./src/store");
+    const { id } = accounts.upsert({ apple_id: "restart@example.test", dsid: "1", vault: "v", state: { jar: {}, clientId: "", ckUrl: "", trustToken: null, sessionToken: null } }).account;
+    accounts.markReconnect(id); grants.replace(id, [{ folder_id: "F", include_children: true }]);
+    oauth.saveToken({ token: "restart", kind: "access", client_id: "c", account_id: id, scope: "notes", family: "f", ttlMs: 3_600_000 });
+    console.log(webSessions.create(id));`], { cwd: root, env: { ...process.env, DATA_DIR: data, DATA_KEY: KEY } }), cookie = fill.stdout.toString().trim();
+  expect(fill.stderr.toString()).toBe("");
+  const before = await start("src/server.ts", data);
+  expect((await rpc(before, "restart", "tools/list")).status).toBe(200);
+  await before.stop();
+  const after = await start("src/server.ts", data);
+  try {
+    expect((await rpc(after, "restart", "tools/list")).status).toBe(200);
+    expect((await visit(after, "/settings", cookie)).status).toBe(200);
+  } finally { await after.stop(); }
+});
+
+test("a fresh install set up as the README says takes an AI app, with no plans (66.1)", async () => {
+  const data = join(dir, "fresh"), BASE_URL = "https://notes.example.test", uri = "https://claude.ai/api/mcp/auth_callback";
+  mkdirSync(data);
+  const own = await start("src/server.ts", data, { NODE_ENV: "production", BASE_URL, DATA_KEY: KEY, DATA_DIR: data });
+  try {
+    expect(await (await visit(own, "/healthz")).text()).toBe("ok");
+    const home = await visit(own, "/");
+    expect(home.status).toBe(200);
+    expect(await home.text()).not.toMatch(/pricing|per month|\/mo\b|subscri|upgrade|free trial/i);
+    const refused = await visit(own, "/mcp", undefined, { method: "POST" });
+    expect([refused.status, refused.headers.get("www-authenticate")]).toEqual([401, expect.stringContaining(BASE_URL)]);
+    const app = await (await visit(own, "/oauth/register", undefined, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ client_name: "Claude", redirect_uris: [uri] }) })).json() as { client_id: string };
+    // The user's sign-in at Apple and Allow are stood in for, then the app trades its code.
+    const fill = Bun.spawnSync(["bun", "-e", `
+      const { accounts } = await import("./src/store"), { issueCode } = await import("./src/oauth"), { sha256 } = await import("./src/crypto");
+      const { id } = accounts.upsert({ apple_id: "fresh@example.test", dsid: "1", vault: "v", state: { jar: {}, clientId: "", ckUrl: "", trustToken: null, sessionToken: null } }).account;
+      accounts.markReconnect(id);
+      console.log(issueCode({ client_id: "${app.client_id}", account_id: id, redirect_uri: "${uri}", code_challenge: sha256("secret") }));`], { cwd: root, env: { ...process.env, DATA_DIR: data, DATA_KEY: KEY } });
+    expect(fill.stderr.toString()).toBe("");
+    const traded = await visit(own, "/oauth/token", undefined, { method: "POST", body: new URLSearchParams({ grant_type: "authorization_code", client_id: app.client_id, code: fill.stdout.toString().trim(), redirect_uri: uri, code_verifier: "secret" }) });
+    expect(traded.status).toBe(200);
+    const { access_token } = await traded.json() as { access_token: string }, listed = await rpc(own, access_token, "tools/list");
+    expect((listed.body.result.tools as { name: string }[]).map((t) => t.name).sort()).toEqual(["create", "delete", "edit", "move", "read", "search"]);
+  } finally { await own.stop(); }
+});
+
+test.todo("Sign in with an Apple ID. Account locked, or 3 devices signed in: the message names that reason (1.5)", () => {});
+test.todo("Sign in with an Apple ID. Apple asks to accept new terms: says where to accept, folder choices stay (1.6)", () => {});
+test.todo("Turn on iCloud web access. Access is off: A screen shows how to turn it on (2.1)", () => {});
+test.todo("Connect an AI app. Signed in already: only Allow is asked (4.2)", () => {});
+test.todo("\"Do it to all my notes\". The call limit is reached: says how long to wait, then goes on (47.3)", () => {});
+test.todo("Always on. A scheduled task at night: done while devices sleep (48.1)", () => {});
+test.todo("Many sign-ins on launch day ★. 50 people sign in within an hour: each gets in, or sees when to try again (?) (67.1)", () => {});
+test.todo("A bad release or a lost disk. Restore yesterday's copy of the disk: browsers stay signed in, AI apps sign in again once, notes made since are found (74.2)", () => {});
