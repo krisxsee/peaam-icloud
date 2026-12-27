@@ -487,17 +487,17 @@ function buildServer(account: string | null, fits = true): McpServer {
       const attachments = Array.isArray(chosen) ? (chosen.length ? chosen.map((id) => id.replace(/^attachment:/, "")) : undefined) : chosen;
       const refs = refsOf(reference, references), guides = refs.map((r) => (r.trim().toLowerCase() === GUIDE ? DRAWING_GUIDE : undefined));
       return refs.length && guides.every(Boolean) ? { content: [{ type: "text" as const, text: guides.join("\n\n") }] } : withAccount(async (ctx) => {
-        const { client, index, allowed } = ctx;
+        const { client, index } = ctx;
         if (!refs.length) return fail(PASS_REFS);
 
         if (refs.length === 1) {
           const ref = await resolve(ctx, refs[0]!);
           if (ref.kind === "folder") {
-            const scope = scopeOf(index, allowed, ref.id);
-            if (!scope.size) return fail(notShared(index, allowed));
             // A skim: every note in two lines, synced first so device changes show. The order by creation holds while notes change
             // or leave between pages, so none is skipped.
             await refreshIndex(client, true);
+            const now = allowedFolders(accountId, index), scope = scopeOf(index, now, ref.id);
+            if (!scope.size) return fail(notShared(index, now));
             const notes = [...index.notes.values()].filter((n) => scope.has(n.folderId)).sort((a, b) => b.created - a.created || (a.id < b.id ? -1 : 1));
             const [at, last = ""] = (cursor ?? "").split(":"), next = notes.findIndex((n) => !cursor || n.created < Number(at) || (n.created === Number(at) && n.id > last));
             const start = next < 0 ? notes.length : next, page = notes.slice(start, start + SKIM_PAGE);

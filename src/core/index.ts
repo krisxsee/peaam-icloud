@@ -52,6 +52,8 @@ export type AccountIndex = {
   askedAt: number;
   /** Apple's latest changes didn't come in time, so a list may show notes as they were. */
   behind: boolean;
+  /** The last time Apple was asked where the shared folders are, ahead of its late changes. */
+  foldersAsked: { at: number; run: Promise<void> } | null;
   /** A failed walk waits until then before the next attempt. */
   retryAt: number;
   usedAt: number;
@@ -556,7 +558,7 @@ async function walk(client: AppleClient, index: AccountIndex, fromScratch: boole
 export function loadIndex(accountId: string): AccountIndex {
   let index = cache.get(accountId);
   if (!index) {
-    index = { accountId, folders: new Map(), notes: new Map(), syncToken: undefined, ready: false, syncedAt: 0, askedAt: 0, behind: false, retryAt: 0, usedAt: 0, size: 0, inflight: null, tags: new Map(Object.entries(kept.get<Record<string, string>>(accountId, "tags") ?? {})), paper: new Set(kept.get<string[]>(accountId, "paper") ?? []), order: new Map(Object.entries(kept.get<Record<string, string[]>>(accountId, "order") ?? {})), blocked: null, hydrating: null, hydrateAgain: false, recent: [], progress: null, seen: new Map() };
+    index = { accountId, folders: new Map(), notes: new Map(), syncToken: undefined, ready: false, syncedAt: 0, askedAt: 0, behind: false, foldersAsked: null, retryAt: 0, usedAt: 0, size: 0, inflight: null, tags: new Map(Object.entries(kept.get<Record<string, string>>(accountId, "tags") ?? {})), paper: new Set(kept.get<string[]>(accountId, "paper") ?? []), order: new Map(Object.entries(kept.get<Record<string, string[]>>(accountId, "order") ?? {})), blocked: null, hydrating: null, hydrateAgain: false, recent: [], progress: null, seen: new Map() };
     const stored = noteIndex.syncState(accountId);
     if (stored) {
       for (const f of noteIndex.loadFolders(accountId)) index.folders.set(f.id, f);
@@ -624,14 +626,39 @@ export async function refreshIndex(client: AppleClient, text = false): Promise<A
     return index;
   }
   const began = Date.now(), stale = () => began - index.syncedAt >= FRESH_MS;
-  const wait = (p: Promise<void> | null) => p && Promise.race([p.catch(() => {}), Bun.sleep(Math.max(0, index.askedAt + WAIT_MS - Date.now()))]);
+  const wait = (p: Promise<void> | null, ms = WAIT_MS) => p && Promise.race([p.catch(() => {}), Bun.sleep(Math.max(0, index.askedAt + ms - Date.now()))]);
   if (stale() && began >= index.retryAt) {
     const run = sync(client, index);
     run.catch((e) => failed(client.accountId, "sync", e));
+    // Folders are asked for ahead, so a late sync adds little to the wait.
+    await wait(run, WAIT_MS / 4);
+    if (stale()) askFolders(client, index).catch(() => {});
     await wait(run);
   }
   index.behind = stale();
+  if (index.behind) await askFolders(client, index).catch((e) => failed(client.accountId, "folders", e));
   if (text && textPending(index, allowedFromGrants(grants.list(client.accountId), index))) await wait(index.hydrating);
+  return index;
+}
+
+// Where the shared folders are now, straight from Apple, so one just moved out of sharing closes before its change arrives.
+function askFolders(client: AppleClient, index: AccountIndex): Promise<void> {
+  const at = Date.now();
+  if (index.foldersAsked && at - index.foldersAsked.at < FRESH_MS) return index.foldersAsked.run;
+  const run = (async () => {
+    const known = new Map([...allowedFromGrants(grants.list(client.accountId), index)].map((id) => [id, index.folders.get(id)]));
+    const records = await client.lookup([...known.keys()], WALK_KEYS);
+    // A folder the feed or a write changed meanwhile is newer than this answer.
+    db.transaction(() => { for (const r of records) if (r.recordType === "Folder" && !fixedFolder(r.recordName) && r.recordName !== DEFAULT_FOLDER && index.folders.get(r.recordName) === known.get(r.recordName)) apply(client.accountId, index, r); })();
+  })();
+  index.foldersAsked = { at, run };
+  return run;
+}
+
+/** The index synced as `refreshIndex` does, for opening or changing notes: fails when Apple is late and doesn't say where the shared folders are. */
+export async function refreshFolders(client: AppleClient): Promise<AccountIndex> {
+  const index = await refreshIndex(client);
+  if (index.behind) await index.foldersAsked?.run;
   return index;
 }
 

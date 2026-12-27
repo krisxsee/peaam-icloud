@@ -19,6 +19,7 @@
 - When AI sends a change twice, a line you ticked, edited or moved in between isn't added again.
 ### Security
 - A note AI deleted stays closed to AI once you move it yourself.
+- A folder you move out of sharing closes to AI even when Apple is slow to send changes.
 - An unknown app shows its address, and gets access only after you tick that you started it yourself.
 - Drawings and pictures from the web open on servers that hold no accounts.
 - Searches take up to 1,000 characters and cover up to 50 MB of text, newest notes first. Older ones are found by title.

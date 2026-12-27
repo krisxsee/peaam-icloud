@@ -21,7 +21,7 @@ import { grants, kept, noteIndex, replicaId } from "../store";
 import { applyEdits, CARD_LINES, cardDisplay, drawingLine, EditRefused, Fault, fileDisplay, formatEmbedMarker, fromMarkdown, LIST_ITEM, normalize, ROW, SEPARATOR, svgId, toMarkdown, withDrawings, withSize, withSvgs, type Edit, type Unfit } from "./edit";
 import { asLink, draft, standing, linkPin, linkTitle, type Draft, type DraftContext, type Use } from "./draft";
 import { distance, INVISIBLE_RE, layoutNote, merge, tableRuns, type Kept, type Layout } from "./layout";
-import { DEFAULT_FOLDER, QUICK_NOTES, STILL_READING, UNPLACED, descendants, fixedFolder, isTrash, titleKey, titleOf, placement, stamp, embedText, folderPath, noteById, refreshIndex, rememberFolder, sharedTitle, rememberMaps, rememberNote, rememberPlacement, rememberTag, replicaMaps, syncIndex, type AccountIndex, type Embed, type NoteMeta, type ReplicaMaps, type Seen } from "./index";
+import { DEFAULT_FOLDER, QUICK_NOTES, STILL_READING, UNPLACED, descendants, fixedFolder, isTrash, titleKey, titleOf, placement, stamp, embedText, folderPath, noteById, refreshFolders, refreshIndex, rememberFolder, sharedTitle, rememberMaps, rememberNote, rememberPlacement, rememberTag, replicaMaps, syncIndex, type AccountIndex, type Embed, type NoteMeta, type ReplicaMaps, type Seen } from "./index";
 import { allowedFolders, defaultFolder } from "./scope";
 import { findFolder } from "./search";
 import type { DrawJob, DrawReply, KeptDrawing } from "./drawing";
@@ -159,7 +159,7 @@ function visibleFolder(client: AppleClient, index: AccountIndex, record: CloudKi
 // A live note inside the grant: the copy last seen while the change feed says it stands, else fetched in one trip with its files, also when the feed is late.
 async function visibleNote(client: AppleClient, index: AccountIndex, noteId: string): Promise<Seen & { folderId: string }> {
   // A first use asks the feed alongside the note, so a folder just moved out of sharing is known.
-  const synced = refreshIndex(client);
+  const synced = refreshFolders(client);
   if (index.seen.has(noteId)) await synced;
   const seen = index.seen.get(noteId), meta = index.notes.get(noteId);
   if (seen && index.ready && !index.behind && seen.record.recordChangeTag === meta?.tag) return { ...seen, folderId: visibleFolder(client, index, seen.record) };
@@ -1582,7 +1582,7 @@ export function resolveOrCreateFolder(client: AppleClient, index: AccountIndex, 
 async function createPath(client: AppleClient, index: AccountIndex, folderInput: string, allowed: Set<string>, under: number): Promise<{ id: string; made: boolean }> {
   // Syncs folders first, so one made on a device is found and one deleted there takes no note. When the feed is late, a known folder is asked for itself, and only an unknown one waits.
   if (index.ready) {
-    await syncAllowed(client, index, allowed, refreshIndex);
+    await syncAllowed(client, index, allowed, refreshFolders);
     const known = index.behind ? findFolder(index, allowed, folderInput) : null;
     if (index.behind && !(known && (await client.lookup([known])).some((r) => !isDeleted(r)))) await syncAllowed(client, index, allowed);
   }
@@ -1727,7 +1727,7 @@ async function relocate(client: AppleClient, ids: string[], target: (record: Clo
   for (let attempt = 0; todo.length && attempt < MOVE_TRIES; attempt++) {
     if (busy) await Bun.sleep(500 * 2 ** (attempt - 1));
     busy = false;
-    const fetched = await Promise.all([lookupMap(client, todo), refreshIndex(client)]).then(([notes]) => notes, (e: Error) => e);
+    const fetched = await Promise.all([lookupMap(client, todo), refreshFolders(client)]).then(([notes]) => notes, (e: Error) => e);
     if (fetched instanceof Error) { for (const id of todo) out.set(id, sent.has(id) ? new Unsure() : fetched); break; }
     const again: string[] = [];
     const ops: RecordUpdate[] = [];
