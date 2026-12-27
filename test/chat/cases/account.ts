@@ -1,4 +1,4 @@
-// Loading, the end of a sign-in or a plan, reports and failures (rows 5, 58, 59, 62, 65, 69).
+// Loading, the end of a sign-in, a paused account, reports and failures (rows 5, 58, 59, 62, 65, 69).
 import { real, reportsFile, test, type World } from "../harness";
 
 /** A new sign-in whose second half of notes and folders is still on its way. */
@@ -29,11 +29,11 @@ real("58.7", "Apple refuses a change already answered on its way", "only Apple r
 real("58.8", "a change goes in differently from the reply", "needs Apple to reject a save for a changed note", ["Add bread to my shopping list."]);
 real("59.1", "iCloud storage is full", "needs an account whose storage is full", ["Add bread to my shopping list."]);
 real("59.2", "the text fits, the photo doesn't", "needs an account with little storage left", ["Add this photo to my shopping list."]);
-test("62.2", "the plan ended: the AI gives the settings link", {
-  seed: shop, start: (w) => w.fresh("lapsed"),
+test("62.4", "the host paused the account: the AI says why", {
+  seed: shop, start: (w) => w.fresh("paused"),
   say: ["What's on my shopping list?"],
   fails: 2,
-  check: (r) => { r.says("https://peaam.com/settings"); r.lacks(r.reply, "eggs"); r.same(); },
+  check: (r) => { r.says(/paused/i, /settings/i); r.lacks(r.reply, "eggs"); r.same(); },
 });
 test("69.1", "Apple ended the sign-in: the AI gives the settings link", {
   seed: shop,
