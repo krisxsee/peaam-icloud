@@ -1,7 +1,7 @@
 import { diff } from "../diff";
 import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "../apple/codec/noteAttachments";
 import type { FormatParagraph } from "../apple/codec/noteFormat";
-import { codeScanner, isLanguage } from "../apple/codec/parseNoteMarkdown";
+import { codeScanner, isLanguage, numberedLines } from "../apple/codec/parseNoteMarkdown";
 import { renderNoteMarkdown } from "../apple/codec/renderNoteMarkdown";
 import { DIVIDER } from "../apple/codec/uti";
 import { ROW, SEPARATOR } from "./edit";
@@ -196,11 +196,14 @@ function without(list: Change[], stay: ReadonlySet<number>, base: string[]): Cha
   });
 }
 
+/** A list's lines without their numbers, which shift when another line comes or goes. */
+export const unnumbered = (text: string) => text.replace(/^([^\S\n]*)\d+\. /gm, "$11. ");
+
 const WORDS = /[\p{L}\p{N}]+/gu;
 const wordsIn = (lines: readonly string[]) => new Set(lines.join("\n").toLowerCase().match(WORDS) ?? []);
 /** Which text the AI rewrote, of those it was shown, newest first. Two chats look the same, so when a rewrite keeps most of an older text and nothing of what came after, it was made from the older one. */
 export function readBy(shown: readonly string[], ai: string): number {
-  const lines = (text: string) => text.split("\n").filter((l) => l.trim()), wrote = lines(ai), has = new Set(wrote);
+  const lines = (text: string) => unnumbered(text).split("\n").filter((l) => l.trim()), wrote = lines(ai), has = new Set(wrote);
   const older = (at: number) => {
     const was = lines(shown[at + 1]!), then = new Set(was), now = lines(shown[at]!), stands = new Set(now);
     const typed = now.filter((l) => !then.has(l)), left = was.filter((l) => !stands.has(l));
@@ -288,8 +291,61 @@ function tableVersions(base: string[], side: string[]): Map<number, number> {
   return out;
 }
 
-// The merged note, what the user changed since the read, and what the AI wrote that gave way.
-export function merge(base: readonly string[], now: readonly string[], ai: readonly string[], tables: readonly Line[][]): { markdown: string; user: Report[]; kept: Kept[] } {
+type Merged = { markdown: string; user: Report[]; kept: Kept[] };
+// A numbered line's place in its list: its number, whether it opens the list, the number the list opens with, and the list's lines with its own spot among them.
+type Place = { shown: number; opens: boolean; first: number; items: string[]; spot: number };
+const NUMBER = /^([\s>]*)\d+(?=[.)])/;
+const bareOf = (line: string) => line.replace(NUMBER, (_, before: string) => `${before}1`);
+/** The numbered lines as they stand and without their numbers, the place each had, and the numbered text outside lists, as in code. */
+function listsIn(lines: readonly string[]) {
+  const places = new Map<string, Place[]>(), raw = new Map<string, string>(), lists: { first: number; items: string[] }[] = [], at = new Set<number>();
+  for (const { line, indent, shown, opens } of numberedLines(lines)) {
+    const text = bareOf(lines[line]!);
+    at.add(line);
+    if (opens) lists[indent] = { first: shown, items: [] };
+    const { first, items } = lists[indent]!;
+    if (!raw.has(text)) { raw.set(text, lines[line]!); places.set(text, []); }
+    places.get(text)!.push({ shown, opens, first, items, spot: items.push(text) - 1 });
+  }
+  return { places, raw, at, outside: lines.filter((l, i) => !at.has(i) && NUMBER.test(l)).map(bareOf) };
+}
+
+/** The merged note, what the user changed since the read, and what the AI wrote that gave way. List lines merge by their text and get their numbers after. */
+export function merge(base: readonly string[], now: readonly string[], ai: readonly string[], tables: readonly Line[][]): Merged {
+  const [was, user, mine] = [listsIn(base), listsIn(now), listsIn(ai)];
+  if (![was, user, mine].some((s) => s.at.size)) return mergeLines(base, now, ai, tables);
+  // A line that is a list's on one side and code on another is the same line, so it keeps its number.
+  const outside = new Set([was, user, mine].flatMap((s) => s.outside));
+  const bare = (lines: readonly string[], { at }: { at: Set<number> }) => lines.map((l, i) => { const text = at.has(i) ? bareOf(l) : l; return outside.has(text) ? l : text; });
+  const [from, theirs, own] = [bare(base, was), bare(now, user), bare(ai, mine)];
+  const merged = mergeLines(from, theirs, own, tables);
+  const out = merged.markdown.split("\n"), stands = new Set(out.map(bareOf)), times = new Map<string, number>(), counts: number[] = [], listed = new Set<number>();
+  // The line of the read that each line a side rewrote was.
+  let rewrote: Map<string, string> | undefined;
+  const before = (text: string) => (rewrote ??= new Map([theirs, own].flatMap((side) => changes(from, side)).flatMap((c) => (c.end - c.start === 1 && c.to.length === 1 ? [[bareOf(c.to[0]!), bareOf(from[c.start]!)] as const] : [])))).get(text);
+  for (const { line, opens, indent } of numberedLines(out)) {
+    const text = bareOf(out[line]!), nth = times.get(text) ?? 0;
+    const place = ({ places }: { places: Map<string, Place[]> }) => { const all = places.get(text) ?? places.get(before(text) ?? ""); return all?.[nth] ?? all?.at(-1); };
+    times.set(text, nth + 1);
+    listed.add(line);
+    if (opens) {
+      const [b, u, a] = [place(was), place(user), place(mine)], stood = u ?? a;
+      // A list opens with the number the AI gave it. A line that only kept its old number counts as in the note now: from its place there, or from the list's first number once all above it left.
+      if (a?.opens && a.shown !== b?.shown) counts[indent] = a.shown;
+      else counts[indent] = !stood ? 1 : stood.items.some((l, i) => i < stood.spot && stands.has(l)) ? stood.shown : stood.first;
+    } else counts[indent]!++;
+    out[line] = out[line]!.replace(NUMBER, (_, before: string) => before + counts[indent]);
+  }
+  const back = (lines: string[], ...sides: { raw: Map<string, string> }[]) => lines.map((l) => (outside.has(l) ? l : sides.map((s) => s.raw.get(l)).find((r) => r !== undefined) ?? l));
+  return {
+    // A list line that landed in code has its own number again.
+    markdown: out.map((l, i) => (listed.has(i) ? l : back([l], user, mine, was)[0]!)).join("\n"),
+    user: merged.user.map((r) => ({ removed: back(r.removed, was), added: back(r.added, user) })),
+    kept: merged.kept.map((k) => ({ user: back(k.user, user), ai: back(k.ai, mine, was) })),
+  };
+}
+
+function mergeLines(base: readonly string[], now: readonly string[], ai: readonly string[], tables: readonly Line[][]): Merged {
   const [was, users, mine] = [blocks(base, tables), blocks(now, tables), blocks(ai, tables)];
   const user: Report[] = [], kept: Kept[] = [], toUser = tableVersions(was, users), toAi = tableVersions(was, mine), fromAi = new Map([...toAi].map(([i, a]) => [a, i]));
   const rowsOf = (block?: string) => block?.split("\n").slice(2) ?? [], times = (list: string[], row: string) => list.filter((r) => r === row).length;

@@ -19,7 +19,7 @@ import { RETRY_MS } from "../config";
 import { calls, grants, kept, noteIndex, replicaId } from "../store";
 import { applyEdits, CARD_LINES, cardDisplay, drawingLine, EditRefused, Fault, fileDisplay, formatEmbedMarker, fromMarkdown, LIST_ITEM, normalize, ROW, SEPARATOR, svgId, toMarkdown, withDrawings, withSize, withSvgs, type Edit, type Unfit } from "./edit";
 import { asLink, draft, standing, linkPin, linkTitle, type Draft, type DraftContext, type Use } from "./draft";
-import { distance, INVISIBLE_RE, merge, readBy, readLayout, tableRuns, type Kept, type Layout } from "./layout";
+import { distance, INVISIBLE_RE, merge, readBy, readLayout, tableRuns, unnumbered, type Kept, type Layout } from "./layout";
 import { DEFAULT_FOLDER, QUICK_NOTES, STILL_READING, UNPLACED, descendants, fixedFolder, isTrash, titleKey, titleOf, placement, stamp, embedText, folderPath, noteById, refreshFolders, refreshIndex, rememberFolder, sharedTitle, rememberMaps, rememberNote, rememberOwner, rememberPlacement, rememberTag, replicaMaps, syncIndex, type AccountIndex, type Embed, type NoteMeta, type ReplicaMaps, type Seen } from "./index";
 import { allowedFolders, defaultFolder } from "./scope";
 import { findFolder } from "./search";
@@ -358,7 +358,7 @@ const handOut = (accountId: string, noteId: string, markdown: string) => kept.pu
 // A note's versions, each under its time to the second: after every edit, and before one when the note had changed elsewhere.
 // Each keeps the note as Apple stores it: its text, its tables and its preview sizes. Files keep their own records.
 type Stored = { text: string; tables: Record<string, string>; sizes: Record<string, ViewSize> };
-type Version = Partial<Stored> & { note: string; made: string };
+type Version = Stored & { note: string; made: string };
 const storedAs = ({ record, related }: Seen): Stored => {
   const all = [...related.values()].flatMap((r) => r ?? []);
   return {
@@ -387,8 +387,7 @@ function keepVersion(accountId: string, noteId: string, markdown: string, made: 
 // The texts agents have seen whole, newest first, kept a day: only those may be replaced whole. A note read in parts counts
 // once every part of the same text was shown from the top.
 const wholeKey = (noteId: string) => `whole:${noteId}`, partKey = (noteId: string) => `part:${noteId}`;
-// Version 0.9.5 and before kept one text alone.
-const seenWhole = (accountId: string, noteId: string) => [kept.get<string | string[]>(accountId, wholeKey(noteId)) ?? []].flat();
+const seenWhole = (accountId: string, noteId: string) => kept.get<string[]>(accountId, wholeKey(noteId)) ?? [];
 const keepWhole = (accountId: string, noteId: string, texts: string[]) => kept.put(accountId, wholeKey(noteId), [...new Set(texts)].slice(0, 4), DAY);
 export function noteShown(accountId: string, note: ReadNote, start: number, end: number) {
   const of = String(Bun.hash(note.markdown)), part = kept.get<{ of: string; to: number }>(accountId, partKey(note.id));
@@ -423,21 +422,19 @@ function changedSince(accountId: string, noteId: string, markdown: string): stri
 export const isoTime = (at: number) => new Date(at).toISOString().replace(".000", "");
 // The note as it was at a time: the newest version by then.
 function versionBy(accountId: string, noteId: string, time: string): Version & { at: number } {
-  const at = versionTimes(accountId, noteId).findLast((t) => t <= Date.parse(time)), version = at && versionAt(accountId, noteId, at);
-  if (!version) throw new EditRefused(`No version of this note from ${time}. Read it with history: true for the times it has.`);
+  const at = versionTimes(accountId, noteId).findLast((t) => t <= Date.parse(time)), version = at ? versionAt(accountId, noteId, at) : undefined;
+  if (!at || !version?.text) throw new EditRefused(`No version of this note from ${time}. Read it with history: true for the times it has.`);
   return { ...version, at };
 }
-// Lines of one text missing from another, each counted as often as it stands.
+// Lines of one text missing from another, each counted as often as it stands. A list line under another number is still there.
 const linesLost = (from: string, to: string) => {
-  const left = new Map<string, number>();
-  for (const l of to.split("\n")) left.set(l, (left.get(l) ?? 0) + 1);
-  return from.split("\n").filter((l) => { const n = left.get(l) ?? 0; left.set(l, n - 1); return n <= 0; });
+  const left = new Map<string, number>(), bare = unnumbered(from).split("\n");
+  for (const l of unnumbered(to).split("\n")) left.set(l, (left.get(l) ?? 0) + 1);
+  return from.split("\n").filter((_, i) => { const l = bare[i]!, n = left.get(l) ?? 0; left.set(l, n - 1); return n <= 0; });
 };
 const solid = (lines: string[]) => lines.filter((l) => l.trim() && !SEPARATOR.test(l));
 /** A line short enough to recognize. */
 export const brief = (line: string) => (line.length > 100 ? `${line.slice(0, 100)}…` : line);
-// A list's lines without their numbers, which shift when another line comes or goes.
-const unnumbered = (text: string) => text.replace(/^(\s*)\d+\. /gm, "$11. ");
 const takenOut = (before: string, after: string, head = "Taken out:") => {
   // A line pushed deeper or shallower is still there.
   const bare = (text: string) => unnumbered(text).split("\n").map((l) => l.trim()).join("\n");
@@ -474,7 +471,7 @@ export async function readNote(client: AppleClient, index: AccountIndex, noteId:
   const { record, folderId, related } = await visibleNote(client, index, noteId);
   const then = time ? versionBy(client.accountId, noteId, time) : null, now = then && classifyNoteRecord(record);
   // A version's files keep their own records, so its text finds them. It is not what the next edit starts from.
-  const d = await decode(client, index, then?.text ? { ...record, fields: { ...record.fields, TextDataEncrypted: { ...record.fields.TextDataEncrypted!, value: then.text } } } : record, then ? new Map(related) : related, drawn);
+  const d = await decode(client, index, then ? { ...record, fields: { ...record.fields, TextDataEncrypted: { ...record.fields.TextDataEncrypted!, value: then.text } } } : record, then ? new Map(related) : related, drawn);
   if (!then) handOut(client.accountId, record.recordName, d.markdown);
   const merged = then ? "" : changedSince(client.accountId, record.recordName, d.markdown);
   return {
@@ -748,21 +745,17 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
   const unknownLeft = oldSlots.map((s, i) => (s.kind === "unknown" && !claimed.has(i) ? i : -1)).filter((i) => i >= 0);
   const unknownType = (i: number) => { const s = oldSlots[i]; return s?.kind === "unknown" ? (s.typeUti ?? "unknown") : ""; };
   const oldName = (id: string) => old?.attachments.find((a) => a.id === id)?.name ?? id;
-  // A size word sets a size the embed has, else Apple's default, or none for one with a single size; the reply names a miss.
-  const fitSize = (name: string, uti: string, size?: ViewSize): ViewSize | undefined => {
-    const want = !sizesOf(uti).length ? undefined : size && sizesOf(uti).includes(size) ? size : defaultSizeOf(uti);
-    if (size && size !== want) warnings.push(want ? `${name} has no ${size} size, so it shows ${want}.` : `${name} shows in one size, so ${size} does not apply.`);
-    return want;
-  };
+  // A size word sets a size the embed has, else Apple's default, or none for one with a single size.
+  const fitSize = (uti: string, size?: ViewSize): ViewSize | undefined => (!sizesOf(uti).length ? undefined : size && sizesOf(uti).includes(size) ? size : defaultSizeOf(uti));
   // A size word on a kept file or card writes only a changed size.
   const resize = (id: string, uti: string, display: string, size?: ViewSize): string => {
-    const want = size && fitSize(/^!\[([^\]]*)\]/.exec(display)?.[1] ?? id, uti, size);
+    const want = size && fitSize(uti, size);
     if (!want) return display;
     if (want !== shownSize(uti, old?.viewSizes.get(id))) sizes.set(id, want);
     return withSize(display, want);
   };
-  const newFileSize = (id: string, name: string, uti: string, size?: ViewSize): ViewSize | undefined => {
-    const want = fitSize(name, uti, size);
+  const newFileSize = (id: string, uti: string, size?: ViewSize): ViewSize | undefined => {
+    const want = fitSize(uti, size);
     if (want && want !== APPLE_SIZE) sizes.set(id, want);
     return want;
   };
@@ -846,7 +839,7 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
           ops.push(revive(att));
           slots.push(attachmentSlot(u.id, uti));
           const name = decodeAttachmentFilename(att.fields.TitleEncrypted, u.id, uti);
-          const size = newFileSize(u.id, name, uti, u.size);
+          const size = newFileSize(u.id, uti, u.size);
           if (size) sizes.set(u.id, size); // its old size record stays at Apple
           const url = uti === URL_PREVIEW_UTI ? decodeField(att.fields.URLStringEncrypted?.value) : "";
           displays.push(url ? cardDisplay(decodeField(att.fields.TitleEncrypted?.value) || url, url, size!) : fileDisplay(name, u.id, size));
@@ -862,7 +855,7 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
         if (parts) keep.push([partsKey(id), parts]);
         slots.push(attachmentSlot(id, src.uti));
         const name = src.unnamed ? decodeAttachmentFilename(undefined, id, src.uti) : src.name;
-        displays.push(fileDisplay(name, id, newFileSize(id, name, src.uti, u.size)));
+        displays.push(fileDisplay(name, id, newFileSize(id, src.uti, u.size)));
         attached.push(`${name} (attachment:${id})`);
         break;
       }
@@ -910,7 +903,7 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
         const id = newId();
         if (got.kind === "page") {
           const title = u.alt.trim() || got.title || u.url;
-          const size = fitSize(title, URL_PREVIEW_UTI, u.size)!;
+          const size = fitSize(URL_PREVIEW_UTI, u.size)!;
           uploads.push(urlPreviewRecord(client, id, noteId, { url: u.url, title, summary: got.summary, cover: got.cover }, now, versionMap).then((card) => [card]));
           if (size !== APPLE_SIZE) sizes.set(id, size);
           slots.push(attachmentSlot(id, URL_PREVIEW_UTI));
@@ -919,7 +912,7 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
           const { name, uti } = got;
           uploads.push(fileRecords(client, id, { name, uti, upload: got.saved }, noteId, now, versionMap));
           slots.push(attachmentSlot(id, uti));
-          displays.push(fileDisplay(name, id, newFileSize(id, name, uti, u.size)));
+          displays.push(fileDisplay(name, id, newFileSize(id, uti, u.size)));
           downloaded.push([u.url, id]);
           attached.push(`${name} (${got.pixels ? `${got.pixels}, ` : ""}attachment:${id})`);
         }
@@ -1168,7 +1161,7 @@ export const differing = (after: string, sent: string, sources: [string, string]
   const own = new Set(sent.split("\n").map((l) => wordsOf(l.startsWith("![") ? sources.reduce((t, [url, id]) => t.replaceAll(url, url.startsWith("http") ? `attachment:${id}` : id), l) : l)));
   // A drawing's picture in the reply shows it, so its lines stay out.
   const lines = after.split("\n").filter((l) => wordsOf(l) && !own.has(wordsOf(l)) && !l.startsWith("![Drawing](drawing:"));
-  return (sent.split("\n").some((l) => SEPARATOR.test(l) && l.includes(":")) ? "\nColumn alignment is left out." : "") + listed(head, lines);
+  return listed(head, lines);
 };
 
 // Each embed diffs as its own character, so a placeholder stays only for the same embed: a card added above another is
@@ -1241,7 +1234,9 @@ const askKey = (noteId: string, ask: string) => `ask:${noteId}:${ask}`;
 export const landed = (i: Intent | null, now: string): boolean => {
   if (!i) return false;
   const back = new Set(linesLost(now, i.is));
-  return !solid(linesLost(i.was, i.is)).some((l) => back.has(l)) && distance(now, i.is) < distance(now, i.was);
+  // Numbers shift with the lines around them, so they decide only when nothing else does.
+  const nearer = (as: (text: string) => string) => distance(as(now), as(i.was)) - distance(as(now), as(i.is));
+  return !solid(linesLost(i.was, i.is)).some((l) => back.has(l)) && (nearer(unnumbered) || nearer((text) => text)) > 0;
 };
 // When Apple refuses a write because the note just changed, or doesn't say, the note is fetched again and the write runs once more; a second refusal stands. A write that had landed finds its change already there.
 type Sent = { after?: string; finish?: (title: string) => WriteResult; tell?: Tell };
@@ -1307,15 +1302,11 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   // Edits of this call that did not fit; the rest land.
   let unmade = "";
   const remembers = (was: string, is: string) => () => { for (const ask of asks) kept.put(accountId, askKey(noteId, ask), { was: plain(was), is: plain(is), unmade } satisfies Intent, RETRY_MS); };
-  if (back?.text) return goBack(client, index, seen, d, back as Stored & { at: number }, sent, unchanged, remembers);
+  if (back) return goBack(client, index, seen, d, back, sent, unchanged, remembers);
 
   let base = d.markdown;
   let ai = d.markdown;
-  if (back) {
-    // A version kept by 0.9.3 and before holds only the markdown.
-    const stands = new Map(toMarkdown(d.markdown).split("\n").map((l) => [unjoined(l), l]));
-    ai = back.note.split("\n").map((l) => stands.get(l) ?? l).join("\n");
-  } else if (input.markdown !== undefined) {
+  if (input.markdown !== undefined) {
     // The agent's markdown is based on a text it saw whole, so later device changes merge instead of being undone.
     if (!whole.length) throw new EditRefused("markdown replaces the whole note, and you have not read all of it. Read every part first, or change it with edits.");
     base = alike(whole[readBy(whole.map((w) => plain(toMarkdown(w))), plain(input.markdown))]!);
@@ -1554,7 +1545,7 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
   const owner = plan.sizes.size ? await accountOwner(client, index) : undefined;
   const ops = [note, ...plan.ops, ...(owner ? sizeOps(owner, recordName, plan.sizes, new Map()) : [])];
   keepDrawings(client.accountId, plan);
-  const answer: WriteResult = { id: recordName, changed: true, summary: `Created in ${folderPath(index, input.folderId)}.${/^#{4,}\s/m.test(input.markdown) ? " Headings past ### stored as ###." : ""}${plan.warnings.map((w) => ` ${w}`).join("")}${differing(plan.after, markdown, plan.sources) || AS_SENT}`, title: titleOf(plan.text), unlinked: [...ctx.unlinked], pictures: plan.pictures };
+  const answer: WriteResult = { id: recordName, changed: true, summary: `Created in ${folderPath(index, input.folderId)}.${plan.warnings.map((w) => ` ${w}`).join("")}${differing(plan.after, markdown, plan.sources) || AS_SENT}`, title: titleOf(plan.text), unlinked: [...ctx.unlinked], pictures: plan.pictures };
   tell?.(answer);
   const saved = await commitNew(client, recordName, ops);
   handOut(client.accountId, recordName, plan.after);

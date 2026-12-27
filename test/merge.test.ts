@@ -79,6 +79,81 @@ describe("merge", () => {
   });
 });
 
+describe("numbered lists", () => {
+  const list = (items: string[], from = 1) => items.map((t, i) => `${from + i}. ${t}`), lines = (r: { markdown: string }) => r.markdown.split("\n");
+  test("an item the user deletes while AI adds one is gone, and the others stand once", () => {
+    const base = ["Trip", ...list(["Pack bags", "Buy tickets", "Call Anna"])], now = ["Trip", ...list(["Buy tickets", "Call Anna"])];
+    for (const at of [0, 1, 2, 3]) {
+      const items = ["Pack bags", "Buy tickets", "Call Anna"].toSpliced(at, 0, "Book hotel"), got = merge(base, now, ["Trip", ...list(items)], []);
+      expect(lines(got)).toEqual(["Trip", ...list(items.filter((t) => t !== "Pack bags"))]);
+      expect(got.kept).toEqual([]);
+      expect(got.user).toEqual([{ removed: ["1. Pack bags"], added: [] }]);
+    }
+  });
+  test("a list keeps the number it opens with, and takes a new one from AI", () => {
+    const base = list(["A", "B", "C"], 5);
+    expect(lines(merge(base, list(["B", "C"], 5), list(["A", "B", "C", "D"], 5), []))).toEqual(list(["B", "C", "D"], 5));
+    expect(lines(merge(base, list(["A", "B2", "C"], 5), list(["A", "B", "C"], 2), []))).toEqual(list(["A", "B2", "C"], 2));
+    // AI took the first line out and left the other numbers.
+    expect(lines(merge(base, base, list(["B", "C"], 6), []))).toEqual(list(["B", "C"], 5));
+  });
+  test("a list AI splits counts on, also when the user edits or deletes an item", () => {
+    const base = list(["A", "B", "C", "D"]), split = [...list(["A", "B"]), "Then", ...list(["C", "D"], 3)];
+    expect(lines(merge(base, base, split, []))).toEqual(split);
+    expect(lines(merge(base, list(["A", "B", "C later", "D"]), split, []))).toEqual([...list(["A", "B"]), "Then", ...list(["C later", "D"], 3)]);
+    expect(lines(merge(base, list(["B", "C", "D"]), split, []))).toEqual(["1. B", "Then", ...list(["C", "D"], 2)]);
+    const again = [...list(["A", "B"]), "Then", ...list(["C", "D"])];
+    expect(lines(merge(base, base, again, []))).toEqual(again);
+  });
+  test("numbers in code stay as written", () => {
+    const code = ["```", "7. seven", "9. nine", "```"];
+    expect(lines(merge([...list(["A", "B"]), ...code], [...list(["B"]), ...code], [...list(["A", "B", "C"]), ...code], []))).toEqual([...list(["B", "C"]), ...code]);
+  });
+  test("a list AI puts in code keeps its numbers and what the user changed in it", () => {
+    const base = list(["A", "B"]), code = ["```", ...base, "```"];
+    expect(lines(merge(base, base, code, []))).toEqual(code);
+    expect(lines(merge(base, list(["A", "B", "C"]), code, []))).toEqual(["```", ...list(["A", "B", "C"]), "```"]);
+    expect(lines(merge(base, list(["A", "Bee"]), code, []))).toEqual(["```", ...list(["A", "Bee"]), "```"]);
+    const was = ["T", "```", "3. it0", "4. it1", "```"];
+    expect(lines(merge(was, was.toSpliced(3, 1), ["T", "4. it1", "```", "3. it0", "```"], []))).toEqual(was.toSpliced(3, 1));
+  });
+  test("the user's numbers stay when AI rewrites the line that opens the list", () => {
+    const base = list(["A one", "B two", "C three", "D four"]), now = [...list(["A one", "B two"]), "Pause here", ...list(["C three", "D four"])];
+    expect(lines(merge(base, now, base.with(2, "3. C three, soon"), []))).toEqual(now.with(3, "1. C three, soon"));
+    expect(lines(merge(list(["A", "B"], 5), list(["A", "B"]), list(["A two", "B"], 5), []))).toEqual(list(["A two", "B"]));
+  });
+  test("a resent edit and an older read are known by the text of a list, not its numbers", () => {
+    const was = list(["Pack", "Call"]).join("\n"), is = list(["Pack", "Call", "Book"]).join("\n");
+    expect(landed({ was, is }, list(["Visa", "Pack", "Call", "Book"]).join("\n"))).toBe(true);
+    expect(readBy([list(["Visa", "Pack", "Call"]).join("\n"), was], list(["Pack", "Call", "Book"]).join("\n"))).toBe(1);
+    expect(landed({ was, is }, list(["Call", "Book"]).join("\n"))).toBe(true);
+    const top = { was: list(["Pack bags", "Buy tickets", "Call Anna"]).join("\n"), is: list(["Lock door", "Pack bags", "Buy tickets", "Call Anna"]).join("\n") };
+    expect(landed(top, list(["Pack bags", "Quilt x", "Buy tickets", "Call Anna"]).join("\n"))).toBe(false);
+    // An edit of the numbers alone is known by them.
+    const count = { was, is: list(["Pack", "Call"], 5).join("\n") };
+    expect([landed(count, count.is), landed(count, was)]).toEqual([true, false]);
+  });
+  rule("items nobody removed stay once and in order, removed ones stay gone, and numbers count up", 20000, (r, size) => {
+    const items = r.times(1 + r.n(size * 2), (i) => `item ${i} ${r.n(1e9)}`), from = r.pick([1, 1, 1, 5]);
+    const change = (by: string) => {
+      const out = [...items], wrote: string[] = [], gone: string[] = [];
+      for (let i = 0; i <= r.n(size); i++) {
+        if (r.n(2) && out.length > 1) gone.push(...out.splice(r.n(out.length), 1));
+        else { const t = `${by} ${i} ${r.n(1e9)}`; wrote.push(t); out.splice(r.n(out.length + 1), 0, t); }
+      }
+      return { out, wrote: wrote.filter((t) => out.includes(t)), gone };
+    };
+    const user = change("user"), ai = change("ai"), { markdown, kept } = merge(["Title", ...list(items, from)], ["Title", ...list(user.out, from)], ["Title", ...list(ai.out, from)], []);
+    const [head, ...got] = markdown.split("\n"), texts = got.map((l) => l.replace(/^\d+\. /, "")), fail = (what: string) => { throw new Error(`${what}\n${JSON.stringify({ items, user: user.out, ai: ai.out, got, kept }, null, 1)}`); };
+    if (head !== "Title" || got.join() !== list(texts, from).join()) fail("The numbers don't count up.");
+    for (const t of user.wrote) if (texts.filter((x) => x === t).length !== 1) fail(`The user's "${t}" isn't there once.`);
+    for (const t of user.gone) if (texts.includes(t)) fail(`"${t}", which the user removed, is back.`);
+    const calm = items.filter((t) => !user.gone.includes(t) && !ai.gone.includes(t));
+    if (texts.filter((t) => calm.includes(t)).join() !== calm.join()) fail("Untouched items changed.");
+    for (const t of ai.wrote) if (texts.filter((x) => x === t).length !== 1 && !kept.some((k) => k.ai.some((l) => l.endsWith(t)))) fail(`The AI's "${t}" left silently.`);
+  });
+});
+
 describe("two chats on one note", () => {
   const old = "# Trip\nHotel by the river\nTrain at nine\nLunch in Asakusa", now = `${old}\nCall the bank about the card`;
   test("a rewrite from an older read keeps the line the user typed since", () => {

@@ -208,6 +208,9 @@ test("a resent row keeps its note links without looking them up, and a new link 
 test("a link card is stored as a device stores it: its picture as PNG up to 1024 wide, a page without one as an icon, a map bare", async () => {
   const wide = new Uint8Array(await sharp({ create: { width: 2400, height: 1260, channels: 3, background: "red" } }).jpeg().toBuffer()), cover = await cardPicture(wide);
   expect([cover.width, cover.height, Buffer.from(cover.bytes.slice(1, 4)).toString()]).toEqual([1024, 538, "PNG"]);
+  const sized = async (width: number, height: number) => new Uint8Array(await sharp({ create: { width, height, channels: 3, background: "red" } }).png().toBuffer());
+  expect((await cardPicture(await sized(8064, 6048))).width).toBe(1024);
+  await expect(cardPicture(await sized(8064, 6300))).rejects.toThrow("pixel limit");
   const read = (url: string, more = {}) => Object.fromEntries(Object.entries(cardFields({ url, title: "Page", ...more }, "stored", 5)).map(([k, v]) => [k, typeof v.value === "string" ? Buffer.from(v.value, "base64").toString() : v.value]));
   const plain = (url: string) => ({ MinimumSupportedNotesVersion: 14, URLStringEncrypted: url, TitleEncrypted: "Page" });
   expect(read("https://peaam.com/", { summary: "Notes", cover })).toEqual({ ...plain("https://peaam.com/"), SummaryEncrypted: "Notes", MetadataData: '{"small_icons":false}', PreviewImages: ["stored"], PreviewWidths: [1024], PreviewHeights: [538], PreviewScales: [1], PreviewScaleWhenDrawings: [1], PreviewAppearances: [0], PreviewUpdateDate: 5 });

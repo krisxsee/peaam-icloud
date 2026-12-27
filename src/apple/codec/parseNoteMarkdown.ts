@@ -91,7 +91,7 @@ export function codeScanner(): (raw: string) => CodeLine | null {
 
 type LineStart = Pick<FormatParagraph, "kind" | "indent" | "blockQuoteLevel" | "done" | "startNumber">;
 /** One line of the note: its start, its inline markdown or code, and its source line. */
-type NoteLine = LineStart & { inline?: string; code?: string; line: number };
+type NoteLine = LineStart & { inline?: string; code?: string; line: number; place?: { shown: number; opens: boolean } };
 
 // Every markdown has a form here: a construct Apple Notes lacks keeps its source text.
 export function parseNoteMarkdown(source: string): ParseNoteMarkdownResult {
@@ -103,7 +103,7 @@ export function parseNoteMarkdown(source: string): ParseNoteMarkdownResult {
   const lines: number[] = [];
   let next = 0;
   let start = 0;
-  for (const { inline: marked, code, line, ...at } of noteLines) {
+  for (const { inline: marked, code, line, place: _, ...at } of noteLines) {
     const push = (from: LineStart, text: string, spans: InlineSpan[]) => {
       // Trailing whitespace is outside the projection, so an edit deletes it instead of failing verification.
       const paragraph = trimTrailingWhitespace({ ...from, indent: holdsIndent(from.kind, text) ? from.indent : 0, text, spans, start });
@@ -182,12 +182,15 @@ function readLines(lines: readonly string[]): NoteLine[] {
       return;
     }
     // Only the number that opens a list counts; 1 is Apple's default.
-    const { opens: first } = lists.number(indent, Number(number));
-    out.push({ ...body(quote), kind: "numberedList", indent, startNumber: first && number !== "1" ? Number(number) : 0, inline: text, line });
+    const place = lists.number(indent, Number(number));
+    out.push({ ...body(quote), kind: "numberedList", indent, startNumber: place.opens && number !== "1" ? Number(number) : 0, inline: text, line, place });
   });
   if (empty !== undefined) code("", empty);
   return out;
 }
+
+/** The lines that are items of numbered lists, each with the number it shows and whether it opens its list. */
+export const numberedLines = (lines: readonly string[]) => readLines(lines).flatMap(({ line, indent, place }) => (place ? [{ line, indent, ...place }] : []));
 
 /** The column leading whitespace reaches, a tab stopping every four. */
 const columns = (space: string): number => [...space].reduce((at, c) => (c === "\t" ? at + 4 - (at % 4) : at + 1), 0);

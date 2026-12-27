@@ -1,6 +1,7 @@
 import convert from "heic-convert";
 import sharp, { type Metadata } from "sharp";
 import { mimeOf } from "../apple/codec/uti";
+import { gate } from "./worker";
 
 // Pictures are opened once each, so none stays in memory after, and one thread needs the least of it.
 sharp.cache(false);
@@ -25,9 +26,12 @@ export async function drawingPng(svg: string): Promise<Uint8Array> {
   return new Uint8Array(await sharp(Buffer.from(svg), { density: 144 }).png({ compressionLevel: 3 }).toBuffer());
 }
 
-/** A page's picture as a device keeps it on a link card: PNG, up to 1024 wide. */
+// Some formats unpack whole in memory, whatever the file's size, so card pictures have a limit and open one at a time.
+const CARD_PIXELS = 50_000_000;
+const oneCard = gate(1);
+/** A page's picture as a device keeps it on a link card: PNG, up to 1024 wide. Throws past 50 megapixels. */
 export async function cardPicture(bytes: Uint8Array): Promise<Cover> {
-  const { data, info } = await sharp(bytes).rotate().resize({ width: 1024, height: 2048, fit: "inside", withoutEnlargement: true }).png().toBuffer({ resolveWithObject: true });
+  const { data, info } = await oneCard(() => sharp(bytes, { limitInputPixels: CARD_PIXELS }).rotate().resize({ width: 1024, height: 2048, fit: "inside", withoutEnlargement: true }).png().toBuffer({ resolveWithObject: true }));
   return { bytes: new Uint8Array(data), width: info.width, height: info.height };
 }
 

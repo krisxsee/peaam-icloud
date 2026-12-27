@@ -18,7 +18,7 @@ function refused(step: string, why: unknown, told?: string | null) {
 const WRONG_PASSWORD = "That password doesn't match this Apple ID.";
 const LOCKED = "-20209";
 const DEVICE_LIMIT = 3;
-const TOO_MANY_DEVICES = "Device limit reached. Sign out on another device.";
+const TOO_MANY_DEVICES = "Device limit reached. Disconnect one in Settings on another device.";
 // Why Apple turned a sign-in down, in one line for the user.
 function reason(s: Session, code: unknown): string {
   if (String(code) === LOCKED) return "Your account is locked at Apple. Unlock it at iforgot.apple.com.";
