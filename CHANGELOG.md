@@ -17,6 +17,8 @@
 - Deleting or moving many notes, and making folders, finishes by itself when Apple is busy.
 - A line you type while AI works stays when AI rewrites the note or sends the same undo twice.
 - When AI sends a change twice, a line you ticked, edited or moved in between isn't added again.
+- When you and AI move the same lines or change the same table at once, nothing is lost or doubled.
+- Links with no text show their address, and ``` typed as text stays text.
 ### Security
 - AI can't list, rename or move a folder you just moved out of sharing.
 - A note AI deleted stays closed to AI once you move it yourself.

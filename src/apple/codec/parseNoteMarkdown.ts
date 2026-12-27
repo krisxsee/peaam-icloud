@@ -239,7 +239,9 @@ export function flattenInline(children: readonly PhrasingContent[], source: stri
       case "link": {
         const at = child.position?.start.offset ?? 0;
         const linked = source[at] === "[" || source[at] === "<" || source.startsWith(child.url, at);
-        out.push(...flattenInline(child.children, source, linked ? { ...style, link: child.url } : style, state));
+        const label = flattenInline(child.children, source, linked ? { ...style, link: child.url } : style, state);
+        // A link with no words shows its address.
+        out.push(...(label.some((l) => l.text.trim()) ? label : [{ text: child.url, style: { ...styled(), link: child.url } }]));
         break;
       }
       case "html": {

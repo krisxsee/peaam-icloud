@@ -394,13 +394,13 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
             const slot = photo ? undefined : (ctx.cardsByUrl.get(url) ?? []).find((s) => !ctx.claimed.has(s));
             if (slot !== undefined) { ctx.claimed.add(slot); use = { kind: "old", slot, ...size }; }
             else use = { kind: "address", url, alt: alt ?? "", photo, ...size };
-          } else if (link) {
+          } else if (link && linkTitle(link)) {
             const target = await ctx.link(link);
             if (target) use = { kind: "link", target };
           } else if (tag && ctx.tagsReady) use = { kind: "tag", tag };
           else if (whole.startsWith("<apple-embed")) use = { kind: "unknown", typeUti: markerType(whole) };
           if (use) hits.push({ start: m.index, end: m.index + whole.length, use });
-          else if (link) hits.push({ start: m.index, end: m.index + whole.length, text: linkTitle(link) });
+          else if (link && linkTitle(link)) hits.push({ start: m.index, end: m.index + whole.length, text: linkTitle(link) });
         }
         // name = number under that name's calculation is its live result, unless Notes would lose its currency.
         edited ||= MATH.test(para.text);

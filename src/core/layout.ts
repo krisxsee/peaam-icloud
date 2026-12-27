@@ -178,8 +178,9 @@ function without(list: Change[], stay: ReadonlySet<number>, base: string[]): Cha
 // the same blocks, the user's stay and the AI's are kept aside; a table merges by rows.
 function weave(base: string[], now: string[], ai: string[], rows = false): { out: string[]; kept: Kept[]; user: Report[] } {
   const users = changes(base, now);
-  const landed: Change[] = [];
+  let landed: Change[] = [];
   const clashed = new Set<Change>();
+  const dropped: Change[] = [];
   const kept: Kept[] = [];
   const keptBy = new Map<Change, Kept>();
   const user: Report[] = [];
@@ -191,6 +192,8 @@ function weave(base: string[], now: string[], ai: string[], rows = false): { out
     stay.add(i);
     if (!users.some((c) => c.to.includes(line))) { clashed.add(u); kept.push({ user: flat(u.to), ai: flat([line]) }); }
   }
+  /** The lines a change of the AI takes out that the user left alone. */
+  const alone = (m: Change): Change[] => Array.from({ length: m.end - m.start }, (_, k) => m.start + k).filter((i) => !users.some((u) => u.start <= i && i < u.end)).map((i) => ({ start: i, end: i + 1, to: [] }));
   for (const m of stay.size ? without(mine, stay, base) : mine) {
     // Both added the same lines at one place, or the AI's are already in.
     if (users.some((u) => u.start === m.start && u.end === m.end && same(u.to, m.to))) continue;
@@ -198,21 +201,29 @@ function weave(base: string[], now: string[], ai: string[], rows = false): { out
     const [u] = hit;
     hit.forEach((c) => clashed.add(c));
     if (!u) landed.push(m);
-    else if (same(hit.flatMap((c) => c.to), m.to)) continue;
+    // Both made the same change, the AI on more lines: those go too.
+    else if (same(hit.flatMap((c) => c.to), m.to)) landed.push(...alone(m));
     else if (!rows && hit.length === 1 && u.start === m.start && u.end === m.end && m.end === m.start + 1 && u.to.length === 1 && m.to.length === 1 && [base[m.start]!, u.to[0]!, m.to[0]!].every(isTable)) {
       const sub = weave(base[m.start]!.split("\n"), u.to[0]!.split("\n"), m.to[0]!.split("\n"), true);
       u.to = [sub.out.join("\n")];
       kept.push(...sub.kept);
       user.push(...sub.user);
     } else {
+      dropped.push(m);
       // Every AI change that hits the same user change joins one entry, so the user's lines show once.
       const k = keptBy.get(u);
       if (k) k.ai.push(...flat(m.to));
       else { const entry = { user: flat(hit.flatMap((c) => c.to)), ai: flat(m.to) }; keptBy.set(u, entry); kept.push(entry); }
     }
   }
-  // A line both added stands once, where the AI put it.
+  // A line the AI moved to a place that gave way stays where it was.
+  const homeless = new Set(dropped.flatMap((m) => m.to).filter((line) => line.trim() && !landed.some((m) => m.to.includes(line))));
+  const home = new Set(landed.flatMap((m) => Array.from({ length: m.end - m.start }, (_, k) => m.start + k)).filter((i) => homeless.has(base[i]!)));
+  if (home.size) landed = without(landed, home, base);
+  // One it moved elsewhere leaves its old place, also when the rest of the change there gave way.
   const twice = landed.flatMap((m) => m.to);
+  for (const m of dropped) landed.push(...alone(m).filter(({ start }) => base[start]!.trim() && twice.includes(base[start]!)));
+  // A line both added stands once, where the AI put it.
   for (const u of users) {
     if (clashed.has(u)) continue;
     u.to = u.to.filter((line) => { const i = line.trim() ? twice.indexOf(line) : -1; if (i >= 0) twice.splice(i, 1); return i < 0; });
@@ -227,10 +238,60 @@ function weave(base: string[], now: string[], ai: string[], rows = false): { out
   return { out: [...out, ...base.slice(at)], kept, user };
 }
 
+// Which table of `side` each table of `base` became, by the rows they share, else by the same top row: the most alike first.
+function tableVersions(base: string[], side: string[]): Map<number, number> {
+  const tables = (list: string[]) => list.flatMap((b, at) => (isTable(b) ? [{ at, text: b, head: b.split("\n", 1)[0], rows: new Set(b.split("\n").slice(2)) }] : []));
+  const news = tables(side), pairs = tables(base).flatMap((b) => news.map((n) => ({ b: b.at, n: n.at, like: b.text === n.text ? Infinity : [...b.rows].filter((r) => n.rows.has(r)).length || (b.head === n.head ? 0.5 : 0) }))).filter((p) => p.like);
+  const out = new Map<number, number>(), used = new Set<number>();
+  for (const { b, n } of pairs.sort((x, y) => y.like - x.like)) if (!out.has(b) && !used.has(n)) { out.set(b, n); used.add(n); }
+  return out;
+}
+
 // The merged note, what the user changed since the read, and what the AI wrote that gave way.
 export function merge(base: readonly string[], now: readonly string[], ai: readonly string[], tables: readonly Line[][]): { markdown: string; user: Report[]; kept: Kept[] } {
-  const { out, kept, user } = weave(blocks(base, tables), blocks(now, tables), blocks(ai, tables));
-  return { markdown: out.join("\n"), user, kept };
+  const [was, users, mine] = [blocks(base, tables), blocks(now, tables), blocks(ai, tables)];
+  const user: Report[] = [], kept: Kept[] = [], toUser = tableVersions(was, users), toAi = tableVersions(was, mine), fromAi = new Map([...toAi].map(([i, a]) => [a, i]));
+  const rowsOf = (block?: string) => block?.split("\n").slice(2) ?? [], times = (list: string[], row: string) => list.filter((r) => r === row).length;
+  const joined = (i: number, u: number, a: number) => weave(was[i]!.split("\n"), users[u]!.split("\n"), mine[a]!.split("\n"), true);
+  // Rows the AI took from one table to another.
+  let moves: { to: number; row: string }[] = [], settled = false;
+  // A row put back changes how the others join, so they are looked at again.
+  while (!settled) { settled = true; moves = []; for (const [i, table] of was.entries()) {
+    if (!isTable(table)) continue;
+    const u = toUser.get(i), a = toAi.get(i), rows = rowsOf(table), theirs = rowsOf(users[u ?? -1]);
+    for (const row of new Set(rows)) {
+      if (rowsOf(mine[a ?? -1]).includes(row)) continue;
+      const to = mine.findIndex((b, k) => k !== a && isTable(b) && times(rowsOf(b), row) > times(rowsOf(was[fromAi.get(k) ?? -1]), row));
+      if (to < 0) continue;
+      const there = fromAi.get(to), left = theirs.includes(row) && (a === undefined ? users[u!] === table : !joined(i, u!, a).out.includes(row));
+      if (left && (there === undefined || toUser.has(there))) { moves.push({ to, row }); continue; }
+      settled = false;
+      // The user changed, moved or removed the row, or removed the table it went to: it stays as the user has it.
+      const lines = mine[to]!.split("\n");
+      lines.splice(lines.lastIndexOf(row), 1);
+      mine[to] = lines.join("\n");
+      if (a !== undefined) {
+        const own = mine[a]!.split("\n"), above = rows.slice(0, rows.indexOf(row)).findLast((r) => own.indexOf(r) > 1);
+        own.splice(above === undefined ? 2 : own.indexOf(above) + 1, 0, row);
+        mine[a] = own.join("\n");
+      }
+      const at = rows.indexOf(row);
+      if (there === undefined || !rowsOf(users[toUser.get(there) ?? -1]).includes(row)) kept.push({ user: changes(rows, theirs).find((c) => c.start <= at && at < c.end)?.to ?? [row], ai: [row] });
+    }
+  } }
+  // A table both still have merges by rows first, wherever either side moved it.
+  for (const [i, u] of toUser) {
+    const a = toAi.get(i);
+    if (a === undefined) continue;
+    const table = joined(i, u, a);
+    // A row that came from another table lands also when its place here gave way.
+    for (const { to, row } of moves) if (to === a && !table.out.includes(row)) { table.out.push(row); for (const k of table.kept) k.ai = k.ai.filter((l) => l !== row); }
+    was[i] = users[u] = mine[a] = table.out.join("\n");
+    user.push(...table.user);
+    kept.push(...table.kept);
+  }
+  const note = weave(was, users, mine);
+  return { markdown: note.out.join("\n"), user: [...user, ...note.user], kept: [...kept, ...note.kept] };
 }
 
 // Characters past which two texts compare word by word.
