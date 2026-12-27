@@ -282,6 +282,7 @@ describe("search", () => {
   add("japan", "Japan", "Breakfast at Zefirka, then the onsen in Hakone. #family", ["Guide.pdf\nseat reservations"]);
   add("onsen", "Hot springs", "Hakone has an onsen with a garden view.");
   add("train", "Timetable", "The Hakone line leaves at nine.");
+  add("home", "Moving", "The house needs a purchase licence.");
   add("kyiv", "Київ", "Снідали в кав'ярні біля храму.");
   add("kyoto", "旅行", "京都の温泉と神社");
   add("seoul", "서울 여행", "엄마가 회의를 마치고 서울에서 만났다.");
@@ -294,7 +295,7 @@ describe("search", () => {
   noteIndex.saveSyncToken(id, "s", true);
   const first = async (query: string) => { const index = loadIndex(id); return (await rank([...index.notes.values()], index, query)).hits[0]?.note.id; };
   test("finds a note by a word, a typo, a tag, a word in a file, and in any language", async () => {
-    for (const [query, want] of [["zefirka", "japan"], ["zefrika", "japan"], ["#family", "japan"], ["reservations", "japan"], ["springs", "onsen"], ["храм", "kyiv"], ["温泉", "kyoto"], ["회의", "seoul"], ["엄마", "seoul"], ["预算", "beijing"], ["金额", "beijing"], ["项目预算表", "beijing"], ["ข้าว", "bangkok"], ["किताब", "delhi"], ["किताम", "delhi"], ["បាយ", "angkor"], ["йогою", "yoga"], ["nothinglikeit", undefined]] as const) expect([query, await first(query)]).toEqual([query, want]);
+    for (const [query, want] of [["zefirka", "japan"], ["zefrika", "japan"], ["huose", "home"], ["purchsae", "home"], ["licecne", "home"], ["#family", "japan"], ["reservations", "japan"], ["springs", "onsen"], ["храм", "kyiv"], ["温泉", "kyoto"], ["회의", "seoul"], ["엄마", "seoul"], ["预算", "beijing"], ["金额", "beijing"], ["项目预算表", "beijing"], ["ข้าว", "bangkok"], ["किताब", "delhi"], ["किताम", "delhi"], ["បាយ", "angkor"], ["йогою", "yoga"], ["nothinglikeit", undefined]] as const) expect([query, await first(query)]).toEqual([query, want]);
   });
   test("an excerpt shows the note's own text around a word found inside a run of letters", async () => {
     const index = loadIndex(id), [hit] = (await rank([...index.notes.values()], index, "金额")).hits;

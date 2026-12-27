@@ -58,7 +58,7 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 - A search table is built, and its words gone through, in steps of 20 ms, so other accounts keep their speed.
 - Text is fetched newest first, 200 notes at a time, up to 50 MB for each account. Older notes keep their title and first line, and get their text back when they change and there is room.
 - File names and text in files have their own column, so a reply names the file that matched. A file changed on a device is read again.
-- SQLite full-text search ranks by BM25. Its table holds the words, open in memory while used and saved sealed. The notes' text stays in the database, and is opened for the page of results shown. A word found nowhere falls back to the closest words in the notes: one letter off from 4 letters, two from 8.
+- SQLite full-text search ranks by BM25. Its table holds the words, open in memory while used and saved sealed. The notes' text stays in the database, and is opened for the page of results shown. A word found nowhere falls back to the closest words in the notes: one letter off from 4 letters, two from 8. The table keeps each word as written for this, besides its English root.
 - Chinese, Japanese, Thai, Lao, Khmer and Burmese are written without spaces: the table holds each letter as a word, so a word is found anywhere inside a line.
 - Related notes share the target's 20 most telling words: frequent in it, in at most a quarter of the others. Two shared words or one shared tag make a match, and tags count double.
 ## Drawing

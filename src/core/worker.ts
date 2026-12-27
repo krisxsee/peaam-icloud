@@ -8,6 +8,18 @@ export function gate(most: number) {
   };
 }
 
+// Longest a long job holds up other accounts at a time.
+export const SLICE_MS = 20;
+/** Goes through a list, letting other accounts work in between. */
+export async function eachInTurn<T>(list: Iterable<T>, work: (item: T, at: number) => void) {
+  await Bun.sleep(0);
+  let until = performance.now() + SLICE_MS, at = 0;
+  for (const item of list) {
+    work(item, at++);
+    if (performance.now() > until) { await Bun.sleep(0); until = performance.now() + SLICE_MS; }
+  }
+}
+
 /** A job ended for taking too long. */
 export class Late extends Error {}
 

@@ -7,6 +7,7 @@ import { HASHTAG_RE } from "../apple/codec/parseNoteMarkdown";
 import { standardTag } from "./records";
 import { noteIndex } from "../store";
 import { unpackText } from "./text";
+import { eachInTurn, SLICE_MS } from "./worker";
 
 export const dateOf = (ms: number): string => (ms ? new Date(ms).toISOString().slice(0, 10) : "");
 /** A note's date with its time, which tells the newer of two notes from one day. */
@@ -115,9 +116,9 @@ function passage(marked: string): string {
 // "#" stays part of a word, so a tag matches itself, and so do the marks many scripts write vowels with.
 const TOKENS = `tokenize = "porter unicode61 remove_diacritics 2 categories 'L* M* N* Co' tokenchars '#'"`;
 // Each account's search table. It holds the words alone; the text stays in the database, and so does the table while nobody searches.
-type Table = { db: Database; rows: Map<string, { row: number; mark: string }>; size: number; /** Searches using it. */ uses: number; /** Differs from the saved one. */ changed: boolean; /** The update under way. */ updating?: Promise<void>; /** Every word it holds, gathered when a query's word is in none. */ words?: Promise<string[]> };
-// A tag's bare word has its own column.
-const LAYOUT = `CREATE VIRTUAL TABLE notes USING fts5(title, body, files, tags, place, content = '', contentless_delete = 1, ${TOKENS}); CREATE VIRTUAL TABLE words USING fts5vocab(notes, 'row'); CREATE TABLE rows (row INTEGER PRIMARY KEY, id TEXT NOT NULL, mark TEXT NOT NULL)`;
+type Table = { db: Database; rows: Map<string, { row: number; mark: string }>; size: number; /** Searches using it. */ uses: number; /** Differs from the saved one. */ changed: boolean; /** The update under way. */ updating?: Promise<void>; /** Every word as written, gathered when a query's word is in no note. */ words?: Promise<string[]> };
+// A tag's bare word has its own column. `words` are as the search cuts them, `spelled` as written, also ones whose note has changed since.
+const LAYOUT = `CREATE VIRTUAL TABLE notes USING fts5(title, body, files, tags, place, content = '', contentless_delete = 1, ${TOKENS}); CREATE VIRTUAL TABLE words USING fts5vocab(notes, 'row'); CREATE TABLE rows (row INTEGER PRIMARY KEY, id TEXT NOT NULL, mark TEXT NOT NULL); CREATE TABLE spelled (word TEXT PRIMARY KEY) WITHOUT ROWID`;
 // The open tables, the one searched last at the end, and the most memory they take together.
 const tables = new Map<AccountIndex, Table>();
 const MOST_TABLES = 150 * 1024 * 1024;
@@ -169,22 +170,12 @@ async function withTable<T>(index: AccountIndex, work: (table: Table) => T | Pro
     freed = Promise.withResolvers();
   }
 }
-// Longest a search holds up other accounts at a time.
-const SLICE_MS = 20;
-/** Goes through a list, letting other accounts work in between. */
-async function eachInTurn<T>(list: Iterable<T>, work: (item: T) => void) {
-  await Bun.sleep(0);
-  let until = performance.now() + SLICE_MS;
-  for (const item of list) {
-    work(item);
-    if (performance.now() > until) { await Bun.sleep(0); until = performance.now() + SLICE_MS; }
-  }
-}
 async function update(now: Table, index: AccountIndex) {
-  const { db, rows } = now, add = db.query("INSERT INTO notes (rowid, title, body, files, tags, place) VALUES (?, ?, ?, ?, ?, ?)"), name = db.query("INSERT INTO rows (id, mark) VALUES (?, ?)");
+  const { db, rows } = now, add = db.query("INSERT INTO notes (rowid, title, body, files, tags, place) VALUES (?, ?, ?, ?, ?, ?)"), name = db.query("INSERT INTO rows (id, mark) VALUES (?, ?)"), spell = db.query("INSERT OR IGNORE INTO spelled VALUES (?)");
   const touch = () => { now.changed = true; now.words = undefined; };
   const drop = (id: string) => { const { row } = rows.get(id)!; db.run("DELETE FROM notes WHERE rowid = ?", [row]); db.run("DELETE FROM rows WHERE row = ?", [row]); rows.delete(id); touch(); };
-  const left = [...index.notes.values()].reverse();
+  // Words met in this update, each written once.
+  const left = [...index.notes.values()].reverse(), met = new Set<string>();
   const slice = db.transaction(() => {
     for (const until = performance.now() + SLICE_MS; left.length && performance.now() < until; ) {
       const n = left.pop()!, was = rows.get(n.id);
@@ -193,7 +184,9 @@ async function update(now: Table, index: AccountIndex) {
       if (was?.mark === mark) continue;
       if (was) drop(n.id);
       const { title, body, files, tags } = columns(n, index), row = Number(name.run(n.id, mark).lastInsertRowid);
-      add.run(row, spaced(title), spaced(body), spaced(files), spaced(tags), spaced(place));
+      const cells = [title, body, files, tags, place].map(spaced) as [string, string, string, string, string];
+      add.run(row, ...cells);
+      for (const cell of cells) for (const word of cell.match(WORD) ?? []) if (!met.has(word)) { met.add(word); spell.run(bare(word)); }
       rows.set(n.id, { row, mark });
       touch();
     }
@@ -206,8 +199,8 @@ async function update(now: Table, index: AccountIndex) {
 const WORDS_READ = 5_000;
 function wordsIn(table: Table): Promise<string[]> {
   return table.words ??= (async () => {
-    const words: string[] = [], more = table.db.query<{ term: string }, [string, number]>("SELECT term FROM words WHERE term > ? LIMIT ?");
-    for (let page = more.all("", WORDS_READ); page.length; page = more.all(words.at(-1)!, WORDS_READ)) { for (const { term } of page) words.push(term); await Bun.sleep(0); }
+    const words: string[] = [], more = table.db.query<{ word: string }, [string, number]>("SELECT word FROM spelled WHERE word > ? LIMIT ?");
+    for (let page = more.all("", WORDS_READ); page.length; page = more.all(words.at(-1)!, WORDS_READ)) { for (const { word } of page) words.push(word); await Bun.sleep(0); }
     return words;
   })();
 }
@@ -245,18 +238,13 @@ async function matches(notes: NoteMeta[], table: Table, index: AccountIndex, ter
     if (t.startsWith("#") || has.get(forms.join(" OR "))) continue;
     // A run of unspaced words found nowhere whole is looked for by its pairs of letters.
     if (UNSPACED.test(t)) { const letters = t.match(/\P{M}\p{M}*/gu)!; wanted.push(...letters.slice(1).map((l, i) => quoted(letters[i]! + l))); continue; }
-    // Words that hold this one, and those spelled closest to it.
-    let most = t.length > 7 ? 2 : t.length > 3 ? 1 : 0, near: string[] = [];
-    const [stem = ""] = rootsOf([t]);
+    // Words that hold this one, and those spelled closest to it that a note still has.
+    const most = t.length > 7 ? 2 : t.length > 3 ? 1 : 0, near: string[][] = [[], [], []];
     await eachInTurn(await wordsIn(table), (word) => {
-      if (t.length > 2 && word.includes(stem)) { wanted.push(quoted(word)); return; }
-      const apart = most ? editsApart(word, stem, most) : 1;
-      if (apart > most) return;
-      if (apart < most) near = [];
-      most = apart;
-      near.push(quoted(word));
+      if (t.length > 2 && word.includes(t)) wanted.push(quoted(word));
+      else if (most) near[editsApart(word, t, most)]?.push(quoted(word));
     });
-    wanted.push(...near);
+    wanted.push(...(near.slice(0, most + 1).map((words) => words.filter((word) => has.get(word))).find((words) => words.length) ?? []));
   }
   const match = wanted.join(" OR "), among = new Map(notes.map((n) => [table.rows.get(n.id)?.row, n]));
   const found = (db.query("SELECT rowid FROM notes WHERE notes MATCH ? ORDER BY bm25(notes, 10, 1, 1, 1, 1)").all(match) as { rowid: number }[]).flatMap(({ rowid }) => among.get(rowid) ?? []);
