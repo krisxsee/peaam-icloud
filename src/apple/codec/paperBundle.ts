@@ -140,11 +140,14 @@ function strokeRows(s: StrokeInput, clock: number, replica: Uint8Array, seq: num
 
   const [r, g, b, a] = s.color;
   const weight = weightFor(ink.scale, width);
+  const rgbaOf = (field: number, k: number, alpha: number) => len(field, concat(f32(1, r * k), f32(2, g * k), f32(3, b * k), f32(4, alpha)));
   const inkValue = len(9, len(1, len(4, concat(
-    len(1, concat(f32(1, r), f32(2, g), f32(3, b), f32(4, a))),
+    rgbaOf(1, 1, a),
     len(2, `com.apple.ink.${ink.name}`),
     vi(3, 3),
     ...(ink.variant ? [len(4, ink.variant)] : []),
+    // A device's marker keeps two darker shades of its color beside it.
+    ...(s.ink === "marker" ? [rgbaOf(5, 0.15, 1), rgbaOf(6, 0.85, 1)] : []),
     ...(ink.extra ? [ink.extra] : []),
     f64(8, weight),
   ))));

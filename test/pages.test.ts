@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { join } from "node:path";
 import { BASE_URL, MCP_URL, WEB_COOKIE } from "../src/config";
+import { dropIndex } from "../src/core/index";
 import { sha256 } from "../src/crypto";
 import { handleMcp } from "../src/mcp";
 import { bearerAccountId, oauthRoutes } from "../src/oauth";
@@ -65,7 +66,7 @@ beforeAll(async () => {
   globalThis.fetch = Object.assign(async (...[url, init]: Parameters<typeof fetch>) => {
     const at = String(url);
     if (!at.startsWith(CLOUD)) return outside(url, init);
-    return Response.json(clouds.get(new URL(at).pathname.split("/")[1]!)!(/private\/([^?]+)/.exec(at)![1]!, JSON.parse(String(init!.body))));
+    return Response.json(await clouds.get(new URL(at).pathname.split("/")[1]!)!(/private\/([^?]+)/.exec(at)![1]!, JSON.parse(String(init!.body))));
   }, { preconnect: outside.preconnect });
   site = Bun.serve({ port: 0, async fetch(req) {
     const { pathname, search } = new URL(req.url);
@@ -145,6 +146,9 @@ test("an unknown app's address is the title, and Allow does nothing before the t
   await see(`document.querySelector("[value=allow]").click()`);
   await Bun.sleep(150);
   expect(sent).toBeNull();
+  // A request sent without the tick, as no browser would, grants nothing.
+  const forged = await webRoutes.request("/oauth/authorize", { method: "POST", headers: { Origin: BASE_URL, Cookie: `${WEB_COOKIE}=${user.cookie}` }, body: new URLSearchParams([...new URL(consent(app, uri), BASE_URL).searchParams, ["decision", "allow"], ["folder", "Work"]]) });
+  expect([new URL(forged.headers.get("Location")!, BASE_URL).searchParams.get("code"), grants.list(user.id).map((g) => g.folder_id)]).toEqual([null, ["Home"]]);
   await view.click(".trust");
   await view.click("[value=allow]");
   expect(new URL((await post()).to!).searchParams.get("code")).toBeTruthy();
@@ -244,6 +248,30 @@ test("Settings lists each signed-in device by its kind and last visit (61.1)", a
     expect(of("Mac")).toMatch(/this device|just now/i);
   } finally { setSystemTime(); globalThis.fetch = real; }
 });
+test("with the Apple sign-in expired, Settings still lists the signed-in devices and disconnects one (61.1)", async () => {
+  const user = await cloud("expired"), phone = webSessions.create(user.id);
+  accounts.markReconnect(user.id);
+  const headers = { Origin: BASE_URL, Cookie: `${WEB_COOKIE}=${user.cookie}` };
+  const page = await (await webRoutes.request("/settings", { headers })).text();
+  expect(page).toContain("Apple sign-in expired");
+  expect(page).toContain(`value="${sha256(phone)}"`);
+  await webRoutes.request("/logout", { method: "POST", headers, body: new URLSearchParams({ device: sha256(phone) }) });
+  expect((await webRoutes.request("/settings", { headers: { Cookie: `${WEB_COOKIE}=${phone}` } })).status).toBe(302);
+});
+test("with the folder list not rebuilt yet, as after a rollback, and Apple silent, Settings shows the shared folders (61.3)", async () => {
+  const user = await cloud("rolled-back");
+  user.share(["Home", "Work"]);
+  dropIndex(user.id);
+  noteIndex.clear(user.id);
+  const answer = clouds.get("rolled-back")!;
+  clouds.set("rolled-back", () => new Promise(() => {}));
+  try {
+    const page = await (await webRoutes.request("/settings", { headers: { Cookie: `${WEB_COOKIE}=${user.cookie}` } })).text();
+    expect(page).toContain("2 folders");
+    expect(page).not.toContain("Nothing shared yet");
+    expect(grants.list(user.id).length).toBe(2);
+  } finally { clouds.set("rolled-back", answer); }
+}, 15_000);
 test("Add to Claude on the app's page opens Claude with Peaam's name and address filled in (4.12)", async () => {
   const user = await cloud("add-to-claude");
   await open("/connect", user.cookie);

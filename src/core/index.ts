@@ -9,7 +9,7 @@ import { gridFromTableDocument, parseTableDocument, showCellEmbeds, tableEmbedId
 import { kindOf, TABLE_UTI } from "../apple/codec/uti";
 import { folderOrder } from "../apple/codec/folderOrder";
 import { accounts, db, grants, kept, noteIndex, type Grant } from "../store";
-import { lock, lockIdle, supportCode } from "../crypto";
+import { lock, lockIdle, lookupHash, supportCode } from "../crypto";
 import { EditRefused } from "./edit";
 import { closeTable } from "./search";
 import { NO_TEXT, packText, type Text } from "./text";
@@ -60,7 +60,7 @@ export type AccountIndex = {
   /** Bytes of text search covers. */
   size: number;
   inflight: Promise<void> | null;
-  /** The account's tags by standardized text, each with its Hashtag record; complete once the index is ready. */
+  /** The account's tags by `tagKey`, never their text, since some are on unshared notes only; each with its Hashtag record. Complete once the index is ready. */
   tags: Map<string, string>;
   /** Notes Apple keeps in Quick Notes. */
   paper: Set<string>;
@@ -70,8 +70,6 @@ export type AccountIndex = {
   blocked: ReconnectReason | null;
   hydrating: Promise<void> | null;
   hydrateAgain: boolean;
-  /** The last calls as logged, for a report the user agrees to send. */
-  recent: string[];
   progress: Progress | null;
   /** Notes recently read or written, newest last, so the next call on one needs no lookup. */
   seen: Map<string, Seen>;
@@ -280,6 +278,14 @@ export function embedText(uti: string, record: CloudKitRecord | null | undefined
   return [text(f.TitleEncrypted), text(f.AltTextEncrypted), text(f.URLStringEncrypted), text(f.SummaryEncrypted), text(f.HandwritingSummaryEncrypted)].filter(Boolean).join("\n");
 }
 
+/** Where the words Peaam read in a PDF are kept: Apple's record holds none until a device reads the file. */
+export const wordsKey = (attachmentId: string) => `words:${attachmentId}`;
+// A file with the words Peaam read in it, after what its record says.
+function withWords(accountId: string, e: Embed): Embed {
+  const words = e.text && kindOf(e.uti) === "pdf" && kept.get<string>(accountId, wordsKey(e.id));
+  return words ? { ...e, text: `${e.text}\n${words}` } : e;
+}
+
 // One record from the change feed, into memory and the database together.
 function apply(accountId: string, index: AccountIndex, record: any) {
   const f = record.fields ?? {};
@@ -291,10 +297,11 @@ function apply(accountId: string, index: AccountIndex, record: any) {
     forgetTag(index, record.recordName);
     index.paper.delete(record.recordName);
     noteIndex.deleteNote(accountId, record.recordName);
+    kept.delete(accountId, wordsKey(record.recordName));
   } else if (record.recordType === "Hashtag") {
     forgetTag(index, record.recordName);
     const name = text(f.StandardizedContentEncrypted);
-    if (!gone && name) index.tags.set(name, record.recordName);
+    if (!gone && name) index.tags.set(tagKey(name), record.recordName);
   } else if (record.recordType === "AccountData") {
     if (typeof f.MergeableDataEncrypted?.value === "string") index.order.set("", folderOrder(f.MergeableDataEncrypted.value));
   } else if (record.recordType === "Folder") {
@@ -376,6 +383,30 @@ export function allowedFromGrants(list: Grant[], index: AccountIndex): Set<strin
 /** True while a granted note has no text yet, so search waits or says so. A changed note searches by its old text until the next hydrate. */
 export const textPending = (index: AccountIndex, scope: Set<string>) => [...index.notes.values()].some((n) => scope.has(n.folderId) && n.textTag === undefined);
 
+// What is kept for single notes: texts handed out and kept as versions, pending rewrites and web addresses.
+const NOTE_KEPT = ["copies:", "version:", "whole:", "part:", "ask:", "sources:", "missed:"];
+// All of it goes once a note is no longer shared, with what is kept for its files and drawings: those of `purged` notes and
+// of their versions. A note this service deleted keeps it all while the folder it came from is shared, so it can come back whole.
+function forgetUnshared(accountId: string, index: AccountIndex, allowed: Set<string>, purged: NoteMeta[]) {
+  const shared = (id: string) => {
+    const note = index.notes.get(id);
+    return !note || allowed.has(note.folderId) || (note.folderId === TRASH_FOLDER_RECORD_NAME && kept.keys(accountId, `deleted:${id}:`).some((key) => allowed.has(kept.get<string>(accountId, key)!)));
+  };
+  const gone = NOTE_KEPT.flatMap((prefix) => kept.keys(accountId, prefix)).filter((key) => !shared(key.split(":")[1]!));
+  const embeds = new Set(purged.filter((n) => !shared(n.id)).flatMap((n) => (n.embeds ?? []).map((e) => e.id)));
+  if (!gone.length && !embeds.size) return;
+  db.transaction(() => {
+    for (const key of gone) {
+      // A version may hold a file or drawing the note no longer has.
+      if (key.startsWith("version:")) for (const e of readText(key, { value: kept.get<{ text: string }>(accountId, key)?.text }).embeds) embeds.add(e.id);
+      kept.delete(accountId, key);
+    }
+    for (const id of embeds) for (const key of [`parts:${id}`, wordsKey(id)]) kept.delete(accountId, key);
+    // Stroke files aren't known by their note: all go, and a shared one downloads again.
+    for (const key of kept.keys(accountId, "paperfile:")) kept.delete(accountId, key);
+  })();
+}
+
 // Fetches missing or stale text of granted notes and drops text of notes no longer granted. One pass at a time per account; one asked for meanwhile follows it.
 function hydrate(client: AppleClient, index: AccountIndex): Promise<void> {
   if (index.hydrating) { index.hydrateAgain = true; return index.hydrating; }
@@ -389,7 +420,8 @@ function hydrate(client: AppleClient, index: AccountIndex): Promise<void> {
       if (!allowed.has(n.folderId)) { if (n.textTag !== undefined || n.title || n.text.size || n.snippet) purge.push(n); }
       else if (n.textTag === undefined || n.textTag !== n.tag) want.push(n);
     }
-    for (const n of purge) { searched ||= n.textTag !== undefined; n.title = ""; n.snippet = ""; n.text = NO_TEXT; n.textTag = undefined; n.embeds = undefined; }
+    if (index.ready) forgetUnshared(client.accountId, index, allowed, purge);
+    for (const n of purge) { for (const e of n.embeds ?? []) kept.delete(client.accountId, wordsKey(e.id)); searched ||= n.textTag !== undefined; n.title = ""; n.snippet = ""; n.text = NO_TEXT; n.textTag = undefined; n.embeds = undefined; }
     if (purge.length) db.transaction(() => { if (searched) closeTable(index, false); for (const n of purge) noteIndex.upsertNote(client.accountId, n); })();
     // Newest first. Once the account is full, notes older than what it keeps come with their title alone.
     want.sort((a, b) => b.modified - a.modified);
@@ -439,7 +471,7 @@ async function fetchTexts(client: AppleClient, index: AccountIndex, tags: Map<st
       if (typeof f.ReplicaIDToNotesVersionDataEncrypted?.value === "string" && typeof f.ReplicaIDToUserIDEncrypted?.value === "string") maps = { notesVersion: f.ReplicaIDToNotesVersionDataEncrypted.value, userId: f.ReplicaIDToUserIDEncrypted.value };
       const { text: body, embeds: inside } = texts.get(r.recordName) ?? { text: "", embeds: [] };
       if (!texts.has(r.recordName)) cut = Math.max(cut, n.modified);
-      const embeds = inside.map((e) => { const text = room > 0 ? embedText(e.uti, embedRecords.get(e.id), (id) => embedText("", embedRecords.get(id)) || undefined) : ""; room -= text.length; return { ...e, text }; });
+      const embeds = inside.map((e) => { const read = room > 0 ? withWords(client.accountId, { ...e, text: embedText(e.uti, embedRecords.get(e.id), (id) => embedText("", embedRecords.get(id)) || undefined) }) : { ...e, text: "" }; room -= read.text.length; return read; });
       n.title = titleOf(body) || titleOf(text(f.TitleEncrypted));
       n.snippet = text(f.SnippetEncrypted);
       const { data, ...held } = searchable(bodyOf(body, embeds), embeds);
@@ -471,7 +503,7 @@ export function rememberMaps(accountId: string, maps: ReplicaMaps) {
 
 // A note just written: searchable at once, fresh at the tag Apple returned.
 export function rememberNote(accountId: string, index: AccountIndex, note: { id: string; title: string; text: string; embeds: Embed[]; folderId: string; modified: number; created: number; tag: string }) {
-  const body = bodyOf(note.text, note.embeds), { data, ...held } = searchable(body, note.embeds);
+  const embeds = note.embeds.map((e) => withWords(accountId, e)), body = bodyOf(note.text, embeds), { data, ...held } = searchable(body, embeds);
   const meta: NoteMeta = { id: note.id, title: note.title, snippet: body.split("\n").find((l) => l.trim())?.trim() ?? "", folderId: note.folderId, modified: note.modified, created: note.created, tag: note.tag, textTag: note.tag, ...held };
   index.notes.set(note.id, meta);
   noteIndex.upsertNote(accountId, { ...meta, data });
@@ -508,11 +540,21 @@ export function rememberFolder(accountId: string, index: AccountIndex, folder: F
 function forgetTag(index: AccountIndex, recordName: string) {
   for (const [name, id] of index.tags) if (id === recordName) index.tags.delete(name);
 }
-const saveTags = (accountId: string, index: AccountIndex) => kept.put(accountId, "tags", Object.fromEntries(index.tags));
+export const tagKey = (name: string) => lookupHash(`tag:${name}`);
+const saveTags = (accountId: string, index: AccountIndex) => kept.put(accountId, "tag_keys", Object.fromEntries(index.tags));
+function storedTags(accountId: string): Map<string, string> {
+  // An earlier release saved them by name.
+  const named = kept.get<Record<string, string>>(accountId, "tags");
+  if (named) {
+    kept.put(accountId, "tag_keys", Object.fromEntries(Object.entries(named).map(([name, id]) => [tagKey(name), id])));
+    kept.delete(accountId, "tags");
+  }
+  return new Map(Object.entries(kept.get<Record<string, string>>(accountId, "tag_keys") ?? {}));
+}
 
 /** Adds a new tag to the account's list, so the next write reuses it. */
 export function rememberTag(accountId: string, index: AccountIndex, name: string, recordName: string) {
-  index.tags.set(name, recordName);
+  index.tags.set(tagKey(name), recordName);
   saveTags(accountId, index);
 }
 
@@ -567,7 +609,7 @@ async function walk(client: AppleClient, index: AccountIndex, fromScratch: boole
 export function loadIndex(accountId: string): AccountIndex {
   let index = cache.get(accountId);
   if (!index) {
-    index = { accountId, folders: new Map(), notes: new Map(), syncToken: undefined, ready: false, syncedAt: 0, askedAt: 0, behind: false, foldersAsked: null, retryAt: 0, usedAt: 0, size: 0, inflight: null, tags: new Map(Object.entries(kept.get<Record<string, string>>(accountId, "tags") ?? {})), paper: new Set(kept.get<string[]>(accountId, "paper") ?? []), order: new Map(Object.entries(kept.get<Record<string, string[]>>(accountId, "order") ?? {})), blocked: null, hydrating: null, hydrateAgain: false, recent: [], progress: null, seen: new Map(), owner: kept.get<string>(accountId, "owner") ?? undefined };
+    index = { accountId, folders: new Map(), notes: new Map(), syncToken: undefined, ready: false, syncedAt: 0, askedAt: 0, behind: false, foldersAsked: null, retryAt: 0, usedAt: 0, size: 0, inflight: null, tags: storedTags(accountId), paper: new Set(kept.get<string[]>(accountId, "paper") ?? []), order: new Map(Object.entries(kept.get<Record<string, string[]>>(accountId, "order") ?? {})), blocked: null, hydrating: null, hydrateAgain: false, progress: null, seen: new Map(), owner: kept.get<string>(accountId, "owner") ?? undefined };
     const stored = noteIndex.syncState(accountId);
     if (stored) {
       for (const f of noteIndex.loadFolders(accountId)) index.folders.set(f.id, f);

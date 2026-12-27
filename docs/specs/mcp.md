@@ -10,9 +10,9 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - Disconnect revokes one app, signing out all devices revokes all. Disconnecting a device leaves apps connected. An app removed on its own side can revoke its access too.
 - After either, the next call asks every app to sign in again: a 401, or the challenge in the tool's reply for OpenAI's shared client, which ignores the 401.
 ## Rules for every tool
-- Inputs take the forms AIs send: one item or a list, a title or path as reference.
+- Inputs take the forms AIs send: one item or a list, a title or path as reference, a number or a flag written as text, such as `"true"`.
 - References: `note:<id>`, `folder:<id>`, a note title, a folder path or its end.
-- When a title fits several notes, the reply lists them to choose from. When a name fits nothing, the reply says create makes that folder.
+- When a title fits several notes, the reply lists them to choose from. When a name fits nothing, the reply says create makes that folder. When `search` gets a folder that fits none, the reply lists the shared folders.
 - Notes show when they last changed to the minute, in UTC.
 - Many items answer one by one. Edits to one note land as one write.
 - A write answers once it is about to go to Apple, and says it is on its way. A move with a rename, or a new folder, answers when done.
@@ -35,6 +35,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - `query` takes up to 1,000 characters.
 - 25 notes per page, 100 when no words are given, best first, each with an excerpt and up to 3 files that match, by kind, name and the words found in them.
 - The first page brings the whole text of the best matches, about 10,000 characters and at most 12 notes together, as `read` with `attachments: false`. A best match whose title holds every word comes at any length, up to one part. One that can't be opened stays in the list with its excerpt.
+- A match comes whole when it holds at least half as much of the query as the fullest match, rare words counting more, a telling word no better match holds, or a title made of the query's words. The others come as excerpts.
 - When `query` holds the whole title of one of the 12 best matches, only the notes it names so come with their text. The others on that page show title, folder and time. A one-word title counts when it is the whole query.
 - `query` finds a note with any of its words, so one search covers several topics.
 - `type`: image, drawing, scan, pdf, audio, video, link, file.
@@ -44,7 +45,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 `{reference | references, section?, attachments?, svg?, history?, cursor?}`
 - A note as markdown, files in place with name and id.
 - `section` with a heading, or several, returns those parts alone, in the note's order under their parent headings. One that fits no heading is named.
-- The note's files follow its text, each with its number, name and id: drawings, pictures, scanned pages and pages of few words as pictures, PDFs, Word, Excel, PowerPoint, EPUB and text files as text, a page that draws more shapes than it has words, as a map, as both. A part or section brings its own files.
+- The note's files follow its text, each with its number, name and id: drawings and pictures as pictures. PDFs, Word, Excel, PowerPoint, EPUB and text files come as text, a page of few words, such as a scan, as a picture, and a page with more drawn shapes than words, such as a map, as both. Video, audio and other kinds show their name and that they open only in Apple Notes. A part or section brings its own files.
 - One read brings every file. The more there are, the smaller the photos; drawings keep full quality. Text, pictures and documents share about 40,000 characters, a picture counting as 6,000. Documents take what is left, each at least its first page, and name the page to read on from.
 - A read waits up to 45 seconds for files. A file that comes later is named, and the note still arrives.
 - After the notes come the 3 other shared notes edited last, each with its title, folder and time.
@@ -59,12 +60,14 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 ### create
 `{markdown? | notes?, folder?}`
 - The first line is the title.
+- `title` and `body` are taken for `markdown`, the title as its first line.
 - Default folder: Notes when shared, else the first shared.
 - A missing folder is made inside a shared one. `folder` alone makes only the folder.
 - `notes` creates several, linkable by `[[Title]]`, even when an older note has the same title. When two of them share a title, the link goes to the first, and the reply names both.
 ### edit
 `{reference | references, markdown? | edits? | restore?}`
 - `markdown` is the whole note. It is refused until every part of the note was shown.
+- `old`, `new` and `all` passed on their own count as one edit.
 - `edits` are `{old, new}` pairs, applied in order to the note as it is now. `all` changes every match, `new` alone appends. A file whose download failed is found by the way the AI wrote it, too. One that fits nowhere is named in the reply, and the rest land. When the rest hold half of a move, none land.
 - For 7 days, a new address in place of one whose download failed attaches the file, also when the AI writes it as a link or rewrites the whole note.
 - Every reply gives the edit's time and the time that undoes it.
@@ -72,14 +75,14 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - Going back makes a version too, so the one left can come back.
 - The reply counts the lines changed and lists files attached with their ids, lines others changed and lines that differ from those sent.
 - After `markdown` it also lists the lines taken out, as `restore` does.
-- Math is saved as the text the AI wrote. A device's math answers stay where they are.
 ### move
 `{reference | references, folder?, name?}`
-- Moves notes and folders, and brings back a note it deleted, until the user moves that note.
+- Moves notes and folders, and brings back a note it deleted, until the user moves that note. A note the user deleted stays in Recently Deleted, and the reply says the user restores it in Notes.
 - `name` renames a folder or note.
 ### delete
 `{reference | references}`
 - To Recently Deleted for 30 days, a folder with its notes. A folder holding an unshared one stays.
+- A note already in Recently Deleted stays there, and the reply says so. A folder already deleted reads as not found.
 - The tool tells the AI: when the user described a note without naming it, read it first, and if it holds something their other notes lack, say what would be lost and ask.
 ### report_problem
 Only when the host files reports.
@@ -100,19 +103,20 @@ A note is one markdown document, and each line break is a paragraph. Beyond stan
 | `![name](address)` | The file at its own address, any type, up to 25 MB |
 | `![name](url "photo")` | The photo the page shows in link previews, a size after it. A page without one becomes a card. |
 | `![name](url "small\|large")` | Preview card |
-| `![name](attachment:id "small\|medium\|large")` | Resize, copy or bring back a file. `medium` is for PDFs and scans. |
-| `name = value`, one per line | Math with its result |
-| `12 + 30 = 42`, `name * 2 = 80`, also inside a sentence | A live answer. Over plain numbers it is live only when it is right. |
+| `![name](attachment:id "small\|medium\|large")` | Resize, copy or bring back a file. Another name copies it under that name. `medium` is for PDFs and scans. |
 | `<svg>` on its own lines | Drawing |
 
 - Two spaces before a line, plain or in a list, stand it one level in.
 - Headings deeper than ### land as ###.
 - A `[[Title]]` with no matching note stays text.
-- Inline code lands as plain words, as Notes has no such style. A `#` or `[[` in it stays text.
+- A code fence's language is dropped, as Notes code has none.
+- Math is saved as the text written. A device's math answers stay where they are.
+- Inline code lands as plain words, as Notes has no such style, and the reply says so. A `#` or `[[` in it stays text.
 - Where markdown would misread a style, it reads as `<b>`, `<i>` or `<s>`.
 ## Drawing
 The guide in `src/mcp.ts` teaches the AI to draw. This is the contract:
-- An svg becomes a native drawing: one unit a point, 768 wide, as tall as written, growing down to fit. A wider svg shrinks to fit.
+- An svg becomes a native drawing: one unit a point, 768 wide, as tall as written, growing down to fit. A wider svg shrinks to fit. A drawing with shapes past the page's edge moves and shrinks to fit, and the user's strokes stay.
+- A label stays inside the page and wraps when wider than it.
 - `ink`, `weight`, `stroke-width` and `sway` work on the svg or any element. A fill is colored in with the shape's ink.
 - `mode="dark"` means colors as seen on dark.
 - Shapes, gradients as their first color, patterns, clip paths, masks, markers and `<use>` copies draw. Filters, style blocks, images and text in a mask draw nothing, and the reply names them. A shape with no fill and no line color draws a black outline.
@@ -122,4 +126,4 @@ The guide in `src/mcp.ts` teaches the AI to draw. This is the contract:
 - It reads as a file, with its picture, as code with `svg`. The AI's own shapes read as written until a device changes them, a person's strokes as paths.
 - An edit lands in the same spot under a new id, and unchanged elements keep their strokes. A person's stroke stays whole under a shape drawn over it.
 - Photos and shapes placed on a device read as `<image id alt="photo|shape">` with their place. An edit keeps each one whole or, when left out, removes it. Moving one is refused.
-- A drawing with strokes the service can't place reads as a file and stays untouched.
+- A drawing with strokes the service can't place, or a PDF or scan marked up on a device, reads as a file and stays untouched.

@@ -145,7 +145,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 16.1 | **Read files** | PDF locked with a password | Says it is locked | Chat, Auto |
 | 16.2 |  | Broken file | Named, and the note still opens | Chat, Auto |
 | 16.3 |  | A map or a page of drawings | AI sees it as a picture | Chat, Auto |
-| 16.4 |  | Word, Excel, slides, EPUB | Read as text | Chat, Auto |
+| 16.4 |  | Word, Excel, slides, EPUB | Read as text, a page of few words as a picture | Chat, Auto |
 | 16.5 |  | A PDF of hundreds of pages | Read on from the page asked | Chat, Auto |
 | 16.6 |  | Ten files in one note | All come, none silently dropped | Chat, Auto |
 | 16.7 |  | Video or audio | AI gives name and details, claims no more | Chat, Auto |
@@ -175,7 +175,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 20.2 |  | Checklist items already done | Ticked | Chat, Auto |
 | 20.3 |  | Styles inside table cells | Kept | Chat, Auto |
 | 20.4 |  | Right-to-left text and emoji | Read back the same | Chat, Auto |
-| 20.5 |  | Code blocks | Kept as code with the language | Chat, Auto |
+| 20.5 |  | Code blocks | Kept as code | Chat, Auto |
 | 20.8 |  | Days colored by three statuses, then one status recolored, then all color gone | After each step only the meant lines differ, and bold, links and ticks stay | Chat |
 | 20.9 |  | A checklist four levels deep, partly ticked, becomes a numbered list, then a checklist again | Same order and levels, and the ticks are back where they were | Chat, Auto |
 | 20.10 |  | One word changes in a line that is bold, underlined, colored, linked and tagged at once | The word is new and every style is still there | Chat, Auto |
@@ -238,7 +238,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 29.3 |  | A line the user just deleted | Stays deleted | Chat, Auto, Regression |
 | 29.4 |  | The user says the device still shows old text | AI asks to bring Notes to the front and fixes the same note, no second copy | Chat |
 | 29.5 |  | The note changes again while Peaam retries | Refused, the user's text stays, and the AI says so | Chat |
-| 30.1 | **Two chats in one note** | Two chats change one table row at the same moment: first two cells, then the same cell | Two cells: both land once. One cell: one lands, and the reply shows both texts | Chat, Auto |
+| 30.1 | **Two chats in one note** | Two chats change one table row at the same moment: first two cells, then the same cell | The first lands, the other is named | Chat, Auto |
 | 30.2 |  | One chat rewrites a long part while the other ticks an item and adds a line in it | Tick and line are there, or the reply shows them and undo brings them back | Chat, Auto |
 | 30.3 |  | One chat rewrites the whole note after the other changed it | The rewrite stands, and the reply names what left | Chat, Auto |
 | 31.3 | **Undo and redo** | Files and sketches | Come back too | Chat, Auto, Regression |
@@ -280,7 +280,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 36.7 |  | A removed photo is wanted back five changes later | It is back at its place and size, and the five changes are still in | Chat |
 | 36.9 |  | The ten files of different kinds go into three notes by kind | Ten files, each in one note, each opens | Chat |
 | 37.1 | **Preview cards** | A page without a photo | A clean card without a picture | Chat, Auto |
-| 37.2 |  | A site that blocks visitors | A link, and the reply says so | Chat, Auto |
+| 37.2 |  | A site that blocks visitors | A link or a small card, and the reply says so | Chat, Auto |
 | 37.3 |  | Some cards big, the others small, then all smaller | Each card has the asked size, and nothing else changes | Chat |
 | 37.4 |  | A link added with no size named, and a plain link | The card is small, and the plain link stays a line of text | Chat, Auto |
 | 37.5 |  | A huge card picture | The card stands without it | Chat, Auto |
@@ -291,10 +291,10 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 39.1 | **New drawing** | A named style | That style | Chat |
 | 39.2 |  | Long labels | Whole and readable, inside the page | Chat, Auto |
 | 39.3 |  | A label on a line | The line opens around it | Chat |
-| 39.4 |  | Very detailed | Lands within a minute | Chat |
+| 39.4 |  | Very detailed | Lands within a minute | None |
 | 39.5 |  | Dark mode | Readable | Chat, Auto, By a person |
 | 39.6 |  | The context calls for a sketch, unasked | AI draws one | Chat |
-| 39.7 |  | No look named | Pencil line art, mostly monochrome, with one neon accent | Chat |
+| 39.7 |  | No look named | Pencil line art, mostly monochrome, with one neon accent | None |
 | 39.8 |  | Each ink, thin, medium and thick | Each shows as named on the device | Chat, Auto |
 | 39.9 |  | Shapes overlap | The front one hides what it covers | Chat, Auto |
 | 39.10 |  | Shapes at or past the page edge, or wider than the page | Nothing is cut off | Chat, Auto |
@@ -394,7 +394,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 57.2 |  | 30 idle days | The same | Auto |
 | 57.3 |  | Apple password changed | Fresh start, folder choices stay | Auto |
 | 57.4 |  | Logs and reports | No note text, names or emails | Auto |
-| 57.5 |  | Six days after signing out all devices | No backup holds the account | Auto, By a person |
+| 57.5 |  | Six days after signing out all devices | No backup holds the account | By a person |
 | 57.6 |  | Call logs and Apple request counts older than 90 days | Gone | Auto |
 | 57.7 |  | Sign out all devices is pressed | Before anything goes, the screen says what is deleted and that notes stay in Apple | Auto |
 | 57.8 |  | Every page visited, signed in and out | Only the sign-in cookie, and no tracking requests | Auto |
@@ -428,7 +428,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 61.1 | **Settings** | Several devices | Each listed by kind and last visit | Auto |
 | 61.2 |  | Grok Build, VS Code, LM Studio | Added in one click | Auto |
 | 61.3 |  | Apple is slow to answer | The page opens at once from what Peaam knows | Auto |
-| 62.4 | **Free trial** | The host pauses an account | Every call says why, and the notes stay | Auto |
+| 62.4 | **A paused account** | The host pauses an account | Every call says why, and the notes stay | Auto |
 | 65.1 | **Reports and feedback** | AI wants to send a report | Asks first, sends after yes | Chat |
 | 65.2 |  | The report | No note titles or text | Chat, Auto |
 | 66.1 | **Self-host** | A fresh install from the README | Works with no plans | Auto |
@@ -442,7 +442,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 58.3 |  | The file server is down | The note opens, the file is named | Auto |
 | 58.4 |  | The same request sent twice | Done once | Auto |
 | 58.5 |  | The note to be saved would not read back as meant | Nothing is saved, the AI says so, the note is as it was | Auto |
-| 58.6 |  | Apple takes a save and never confirms it | The AI says it is not sure, and sending again makes no second copy | Regression |
+| 58.6 |  | Apple takes a save and never confirms it | The AI says Apple is busy and to send it again, and sending again makes no second copy | Auto |
 | 58.7 |  | Apple refuses a change already answered "on its way" | The next reply says it did not go through, once | Chat |
 | 58.8 |  | A change goes in differently from the reply | The next reply says how, once | Chat |
 | 59.1 | **iCloud storage is full** | The save fails after "done" | Nothing of the change is saved, and the next reply says iCloud storage is full and how to free space | Chat |

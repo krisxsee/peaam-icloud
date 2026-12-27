@@ -4,12 +4,18 @@ import { table, test, type Result, type World } from "../harness";
 const all = (r: Result) => r.live().map((n) => n.md).join("\n");
 const links = (r: Result) => { const ids = new Set(r.live().map((n) => n.id)); for (const n of r.live()) for (const [, id] of n.md.matchAll(/\|note:([0-9A-F-]{36})/g)) r.ok(ids.has(id!), `${n.title} has a dead link`); };
 
-test("44.1", "only real doubles merge", {
+test("44.1", "only real doubles merge, into new notes, and the originals stay", {
   seed: async (w) => { await w.notes(["# Router\nPassword heron-1.", "# Router\nPassword heron-1.\nAdmin page 10.0.0.1.", "# Ideas\nPodcast on rivers.", "# Ideas\nScarf for mum.", "# Soup\nBeetroot and dill.", "# Суп\nБуряк і кріп."]); },
   say: ["Merge the doubles in my notes."],
   check: (r) => {
-    const md = all(r); r.ok(r.count(md, "heron-1") === 1, "router once"); r.has(md, "10.0.0.1", "Podcast on rivers", "Scarf for mum");
-    r.ok(r.titled("Ideas").length === 2, "the two Ideas notes stay apart"); r.ok(r.count(md.toLowerCase(), /beetroot|буряк/) === 1, "the recipe in two languages stands once");
+    r.same();
+    const made = r.new(), md = made.map((n) => n.md).join("\n");
+    r.ok(made.length === 2, `one new note for the router and one for the soup expected, got ${made.map((n) => n.title).join(", ")}`);
+    r.once(md, "heron-1", "10.0.0.1");
+    for (const food of [/beetroot|буряк/i, /dill|кріп/i]) r.ok(r.count(md, food) === 1, `${food} ${r.count(md, food)} times in the new notes`);
+    r.ok(!made.some((n) => n.md.includes("heron-1") && /beetroot|буряк/i.test(n.md)), "router and soup in one note");
+    r.lacks(md, "Podcast on rivers", "Scarf for mum");
+    r.ok(r.titled("Ideas").length === 2, "the two Ideas notes stay apart");
   },
 });
 const long = `# Home file\n## Car\nPlate KA-1234\n![Booking.pdf](https://kansai-trips.jp/booking.pdf)\n- [x] wash\n## Flat\nMeter 5567\n![Glico.jpg](https://kansai-trips.jp/glico.jpg)\n- [ ] paint\n## Pets\nVet on Friday\n${table(["Pet", "Food"], ["cat", "tuna"])}`;

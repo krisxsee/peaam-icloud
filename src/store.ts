@@ -19,7 +19,7 @@ const layout = metaGet("index_schema");
 if (layout !== CACHE_SCHEMA) {
   db.exec("DROP TABLE IF EXISTS idx_folders; DROP TABLE IF EXISTS idx_notes; DROP TABLE IF EXISTS idx_sync; DROP TABLE IF EXISTS idx_search;");
   if (Number(layout) < 11) db.exec("DROP TABLE IF EXISTS kept");
-  else db.exec("DELETE FROM kept WHERE key IN ('tags', 'paper', 'order')");
+  else db.exec("DELETE FROM kept WHERE key IN ('tags', 'tag_keys', 'paper', 'order')");
   metaPut("index_schema", CACHE_SCHEMA);
 }
 

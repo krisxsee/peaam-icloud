@@ -1,7 +1,7 @@
 import { diff } from "../diff";
 import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "../apple/codec/noteAttachments";
 import type { FormatParagraph } from "../apple/codec/noteFormat";
-import { codeScanner, isLanguage, numberedLines } from "../apple/codec/parseNoteMarkdown";
+import { codeScanner, numberedLines } from "../apple/codec/parseNoteMarkdown";
 import { renderNoteMarkdown } from "../apple/codec/renderNoteMarkdown";
 import { DIVIDER } from "../apple/codec/uti";
 import { ROW, SEPARATOR } from "./edit";
@@ -27,8 +27,7 @@ export function layoutNote(paragraphs: readonly FormatParagraph[], rendered: str
   paragraphs.forEach((p, i) => {
     const code = p.kind === "monospaced";
     const sameCode = (q?: FormatParagraph) => q?.kind === "monospaced" && q.blockQuoteLevel === p.blockQuoteLevel;
-    // A language shares its fence's line.
-    if (code && !sameCode(paragraphs[i - 1]) && !(sameCode(paragraphs[i + 1]) && isLanguage(p.text))) owners.push(null);
+    if (code && !sameCode(paragraphs[i - 1])) owners.push(null);
     owners.push(i);
     if (code && !sameCode(paragraphs[i + 1])) owners.push(null);
   });
@@ -156,8 +155,18 @@ function sharedWith(text: string): (other: string) => number {
     return shared;
   };
 }
-/** How much of a line stayed the same in another, 0 to 1. */
+// A table row's filled cells.
+const cellsOf = (row: string) => row.split(/(?<!\\)\|/).map((c) => c.trim()).filter(Boolean);
+/** How much of a line stayed the same in another, 0 to 1. Table rows compare by their cells, as their pipes and spaces always match. */
 function likenessTo(text: string): (other: string) => number {
+  if (ROW.test(text)) {
+    const cells = cellsOf(text), chars = sharedWith(text);
+    return (other) => {
+      const theirs = ROW.test(other) ? cellsOf(other) : [], shared = cells.filter((c) => theirs.includes(c)).length;
+      // Of rows sharing as many cells, the one with more of the same letters is closer.
+      return shared && (2 * shared) / (cells.length + theirs.length) + chars(other) / (100 * (text.length + other.length));
+    };
+  }
   const shared = text.length <= BY_WORD ? sharedWith(text) : undefined;
   return (other) => {
     if (!text.length && !other.length) return 1;
@@ -177,6 +186,17 @@ export function versionOf(text: string, from: readonly string[], start: number):
   return best;
 }
 
+// The old blocks and the new ones that are versions of them, in order: the most alike pair first, and no two pairs crossing.
+function pairs(olds: string[], news: string[]): [number, number][] {
+  const alike = news.flatMap((text, k) => olds.flatMap((old, at) => {
+    const like = isTable(text) || isTable(old) ? Number(isTable(text) && isTable(old)) : likenessTo(text)(old);
+    return like >= 0.3 ? [{ at, k, like }] : [];
+  }));
+  const out: [number, number][] = [];
+  for (const { at, k } of alike.sort((a, b) => b.like - a.like)) if (out.every(([i, j]) => (at - i) * (k - j) > 0)) out.push([at, k]);
+  return out.sort((a, b) => a[0] - b[0]);
+}
+
 // What `to` changes in `from`, block by block: in a stretch that grew or shrank, each new block meets the old one it is a version of.
 function changes(from: string[], to: string[]): Change[] {
   return inPlace(from, diff(from, to).filter((p) => !p.same).flatMap(({ at: offset, olds, news }) => {
@@ -187,10 +207,7 @@ function changes(from: string[], to: string[]): Change[] {
       else out.push({ start: offset + i, end: offset + oldEnd, to: news.slice(j, newEnd) });
       [i, j] = [oldEnd, newEnd];
     };
-    if (olds.length !== news.length && olds.length * news.length <= MOST_PAIRS) news.forEach((text, k) => {
-      const at = versionOf(text, olds, i);
-      if (at >= 0) { until(at, k); until(at + 1, k + 1); }
-    });
+    if (olds.length * news.length <= MOST_PAIRS) for (const [at, k] of pairs(olds, news)) { until(at, k); until(at + 1, k + 1); }
     until(olds.length, news.length);
     return out;
   }));
@@ -233,22 +250,30 @@ function without(list: Change[], stay: ReadonlySet<number>, base: string[]): Cha
 export const unnumbered = (text: string) => text.replace(/^([^\S\n]*)\d+\. /gm, "$11. ");
 
 const WORDS = /[\p{L}\p{N}]+/gu;
-const wordsIn = (lines: readonly string[]) => new Set(lines.join("\n").toLowerCase().match(WORDS) ?? []);
+// Style tags and link addresses aren't words anyone typed.
+const wordsIn = (lines: readonly string[]) => new Set(lines.join("\n").replace(/<[^>\n]*>|\]\([^)\n]*\)/g, " ").toLowerCase().match(WORDS) ?? []);
 /** Which text the AI rewrote, of those it was shown, newest first. Two chats look the same, so when a rewrite keeps most of an older text and nothing of what came after, it was made from the older one. */
 export function readBy(shown: readonly string[], ai: string): number {
   const lines = (text: string) => unnumbered(text).split("\n").filter((l) => l.trim()), wrote = lines(ai), has = new Set(wrote);
-  const older = (at: number) => {
-    const was = lines(shown[at + 1]!), then = new Set(was), now = lines(shown[at]!), stands = new Set(now);
+  // Whether the rewrite fits the older read better than the newer one; null when it keeps a line typed between them, so it read that far.
+  const older = (newer: number, at: number) => {
+    const was = lines(shown[at]!), then = new Set(was), now = lines(shown[newer]!), stands = new Set(now);
     const typed = now.filter((l) => !then.has(l)), left = was.filter((l) => !stands.has(l));
-    if (was.filter((l) => has.has(l)).length * 2 < was.length || typed.some((l) => has.has(l))) return false;
+    if (typed.some((l) => has.has(l))) return null;
+    if (was.filter((l) => has.has(l)).length * 2 < was.length) return false;
     if (!typed.length) return left.some((l) => has.has(l));
-    // Typed words that the AI put elsewhere or in its own words show that it read them.
-    const old = wordsIn(was), fresh = [...wordsIn(typed)].filter((w) => !old.has(w)), said = wordsIn(wrote.filter((l) => !then.has(l)));
+    // Typed words that the AI put elsewhere or in its own words show that it read them. One or two letters or digits match by chance.
+    const old = wordsIn(was), fresh = [...wordsIn(typed)].filter((w) => w.length > 2 && !old.has(w)), said = wordsIn(wrote.filter((l) => !then.has(l)));
     return !fresh.length || fresh.filter((w) => said.has(w)).length * 2 <= fresh.length;
   };
-  let at = 0;
-  while (at + 1 < shown.length && older(at)) at++;
-  return at;
+  // A read the rewrite keeps little of, as after many lines typed, doesn't hide an older one.
+  let best = 0;
+  for (let at = 1; at < shown.length; at++) {
+    const fits = older(best, at);
+    if (fits === null) break;
+    if (fits) best = at;
+  }
+  return best;
 }
 
 // Puts the AI's changes on the note as it is now. Both sides apply, the user's first at one place. Where both changed
@@ -262,12 +287,34 @@ function weave(base: string[], now: string[], ai: string[], rows = false): { out
   const keptBy = new Map<Change, Kept>();
   const user: Report[] = [];
   // A line the AI moved and the user changed, moved or removed stays as the user has it.
-  const mine = changes(base, ai), added = new Set(mine.flatMap((m) => m.to)), stay = new Set<number>();
+  let mine = changes(base, ai);
+  const stay = new Set<number>(), had = new Set(base);
+  /** What a side turned a line into, when that side took the line from its place, and whether it put it elsewhere. */
+  const became = (side: Change[], i: number) => {
+    const at = side.find((c) => c.start <= i && i < c.end);
+    if (!at || at.to.includes(base[i]!)) return null;
+    // Of the new lines closer to this one than to any other.
+    const fresh = side.flatMap((c) => c.to).filter((l) => !had.has(l) && !isTable(l) && versionOf(l, base, 0) === i), line = fresh[versionOf(base[i]!, fresh, 0)];
+    return { at, line, moved: line !== undefined && !at.to.includes(line) };
+  };
+  // A line both changed, and either moved, stands once as the user has it.
+  base.forEach((line, i) => {
+    if (!line.trim() || isTable(line)) return;
+    const theirs = became(users, i), own = theirs && became(mine, i);
+    if (!theirs || !own || own.line === undefined || own.line === theirs.line || !(own.moved || theirs.moved)) return;
+    mine = mine.map((m) => ({ ...m, to: m.to.filter((l) => l !== own.line) }));
+    stay.add(i);
+    clashed.add(theirs.at);
+    kept.push({ user: flat(theirs.line === undefined ? [] : [theirs.line]), ai: flat([own.line]) });
+  });
+  const added = new Set(mine.flatMap((m) => m.to));
   for (const m of mine) for (let i = m.start; i < m.end; i++) {
     const line = base[i]!, u = line.trim() && added.has(line) && users.find((c) => c.start <= i && i < c.end);
     if (!u) continue;
     stay.add(i);
-    if (!users.some((c) => c.to.includes(line))) { clashed.add(u); kept.push({ user: flat(u.to), ai: flat([line]) }); }
+    // Unless both moved it to the same place, the AI's move didn't land.
+    const landsAt = (c: Change) => c.to.includes(line) && mine.some((a) => a.start === c.start && a.end === c.end && a.to.includes(line));
+    if (!users.some(landsAt)) { clashed.add(u); kept.push({ user: flat(u.to), ai: flat([line]) }); }
   }
   /** The lines a change of the AI takes out that the user left alone. */
   const alone = (m: Change): Change[] => Array.from({ length: m.end - m.start }, (_, k) => m.start + k).filter((i) => !users.some((u) => u.start <= i && i < u.end)).map((i) => ({ start: i, end: i + 1, to: [] }));
@@ -289,17 +336,35 @@ function weave(base: string[], now: string[], ai: string[], rows = false): { out
       dropped.push(m);
       // Every AI change that hits the same user change joins one entry, so the user's lines show once.
       const k = keptBy.get(u);
-      if (k) k.ai.push(...flat(m.to));
-      else { const entry = { user: flat(hit.flatMap((c) => c.to)), ai: flat(m.to) }; keptBy.set(u, entry); kept.push(entry); }
+      // Lines of it that the user left alone stay too, so they are shown with the user's.
+      const stood = flat(alone(m).map(({ start }) => base[start]!));
+      if (!m.to.length) landed.push(...alone(m));
+      if (k) { k.ai.push(...flat(m.to)); if (m.to.length) k.user.push(...stood); }
+      else { const entry = { user: [...flat(hit.flatMap((c) => c.to)), ...(m.to.length ? stood : [])], ai: flat(m.to) }; keptBy.set(u, entry); kept.push(entry); }
     }
   }
   // A line the AI moved to a place that gave way stays where it was.
   const homeless = new Set(dropped.flatMap((m) => m.to).filter((line) => line.trim() && !landed.some((m) => m.to.includes(line))));
+  // Also one it rewrote on the way: it stays as it was, shown with what didn't land.
+  base.forEach((line, i) => {
+    const b = became(mine, i);
+    if (!b?.moved || !dropped.some((m) => m.to.includes(b.line!)) || became(users, i)) return;
+    homeless.add(line);
+    kept.find((k) => k.ai.includes(b.line!))?.user.push(...flat([line]));
+  });
   const home = new Set(landed.flatMap((m) => Array.from({ length: m.end - m.start }, (_, k) => m.start + k)).filter((i) => homeless.has(base[i]!)));
   if (home.size) landed = without(landed, home, base);
   // One it moved elsewhere leaves its old place, also when the rest of the change there gave way.
   const twice = landed.flatMap((m) => m.to);
   for (const m of dropped) landed.push(...alone(m).filter(({ start }) => base[start]!.trim() && twice.includes(base[start]!)));
+  // One it moved and rewrote doesn't land beside itself when its old place gave way.
+  base.forEach((line, i) => {
+    const b = became(mine, i), takes = (c: Change) => c.start <= i && i < c.end && !c.to.includes(line);
+    const into = b?.moved && landed.find((c) => c.to.includes(b.line!));
+    if (!into || users.some(takes) || landed.some(takes)) return;
+    into.to = into.to.filter((l) => l !== b!.line);
+    kept.push({ user: flat([line]), ai: flat([b!.line!]) });
+  });
   // A line both added stands once, where the AI put it.
   for (const u of users) {
     if (clashed.has(u)) continue;
@@ -312,7 +377,8 @@ function weave(base: string[], now: string[], ai: string[], rows = false): { out
     out.push(...base.slice(at, c.start), ...c.to);
     at = c.end;
   }
-  return { out: [...out, ...base.slice(at)], kept, user };
+  out.push(...base.slice(at));
+  return { out: rows ? squared(out) : out, kept, user };
 }
 
 // Which table of `side` each table of `base` became, by the rows they share, else by the same top row: the most alike first.
@@ -322,6 +388,14 @@ function tableVersions(base: string[], side: string[]): Map<number, number> {
   const out = new Map<number, number>(), used = new Set<number>();
   for (const { b, n } of pairs.sort((x, y) => y.like - x.like)) if (!out.has(b) && !used.has(n)) { out.set(b, n); used.add(n); }
   return out;
+}
+
+// Rows from both sides may differ in columns, and a cell past the header's would be dropped, so the header grows to the widest.
+function squared(rows: string[]): string[] {
+  const split = (row: string) => row.split(/(?<!\\)\|/).slice(1, -1);
+  const [head = "", , ...body] = rows, top = split(head), width = Math.max(top.length, ...body.map((r) => split(r).length));
+  const row = (cells: string[], fill: string) => `|${[...cells, ...Array<string>(width - cells.length).fill(fill)].join("|")}|`;
+  return [row(top, "  "), row(Array<string>(width).fill(" - "), ""), ...body];
 }
 
 type Merged = { markdown: string; user: Report[]; kept: Kept[] };

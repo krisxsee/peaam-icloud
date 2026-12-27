@@ -340,6 +340,16 @@ export function isListKind(kind: ParagraphKind): boolean {
   return LIST_KINDS.has(kind);
 }
 
+/** A plain line with the tabs it starts with counted as its indent, as markdown shows it: a device indents such a line with tabs. */
+export function unindented(paragraph: FormatParagraph): FormatParagraph {
+  const tabs = paragraph.kind === "body" ? /^\t*/.exec(paragraph.text)![0].length : 0, text = paragraph.text.slice(tabs);
+  // A file or a divider alone on its line stands at the edge, so its tabs stay part of the text.
+  if (!tabs || ["", "\uFFFC", "---"].includes(text.trim())) return paragraph;
+  let cut = tabs;
+  const spans = paragraph.spans.flatMap((span) => { const drop = Math.min(cut, span.length); cut -= drop; return span.length > drop ? [{ ...span, length: span.length - drop }] : []; });
+  return { ...paragraph, indent: paragraph.indent + tabs, text, spans };
+}
+
 /** Whether a line's indent shows in markdown: a list item, or a plain line with text. */
 export const holdsIndent = (kind: ParagraphKind, text: string): boolean => isListKind(kind) || (kind === "body" && text.trim() !== "");
 

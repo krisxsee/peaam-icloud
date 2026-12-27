@@ -3,7 +3,7 @@ import { EditRefused } from "./edit";
 import { decodeEntities } from "./text";
 
 /** A drawing ready to attach: stroke file, canvas size, the box around its strokes, an svg picture, and the photos and shapes that picture lacks. */
-export type Paper = { bytes: Uint8Array; width: number; height: number; bounds: { x: number; y: number; width: number; height: number }; picture: string; placed: Placed[] };
+export type Paper = { bytes: Uint8Array; width: number; height: number; bounds: { x: number; y: number; width: number; height: number }; picture: string; placed: Placed[]; newerInks: boolean };
 
 type Point = [number, number];
 type Matrix = [number, number, number, number, number, number];
@@ -33,7 +33,7 @@ const LONGEST = 1500; // points in one fill stroke; the rows after start another
 const MOST = 100_000; // points in one drawing
 const READ = 1_000_000; // points taken from one svg, each copy of a shape, mask and clip path counted
 const TILES = 10_000; // pattern tiles in one drawing
-const LONG = 2_000_000; // characters in an svg with its copies written out
+const LONG = 16_000_000; // characters in an svg with its copies written out
 
 const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
 const multiply = (m: Matrix, n: Matrix): Matrix => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
@@ -60,6 +60,7 @@ function attrsOf(raw: string): Record<string, string> {
   for (const rule of (a.style ?? "").split(";")) { const at = rule.indexOf(":"); if (at > 0) a[rule.slice(0, at).trim().toLowerCase()] = rule.slice(at + 1).trim(); }
   return a;
 }
+const clamp = (n: number, low: number, high: number) => Math.min(Math.max(n, low), high);
 // How far a text box's left edge sits from its anchor, for a box `w` wide.
 const anchorShift = (anchor: string, w: number) => (anchor === "middle" ? w / 2 : anchor === "end" ? w : 0);
 
@@ -186,6 +187,19 @@ function resample(points: Point[], step: number, spend: Spend): Point[] {
     spend(n);
     for (let k = 1; k <= n; k++) out.push([a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n]);
   }
+  return out;
+}
+
+// A coarser line: a point goes when it lies under `step` from the last one kept and the line has turned under `bend` since.
+function thinned(points: Point[], step: number, bend: number): Point[] {
+  const out = [points[0]!];
+  for (let i = 1, turned = 0; i < points.length - 1; i++) {
+    const a = points[i - 1]!, p = points[i]!, b = points[i + 1]!, last = out.at(-1)!;
+    const ux = p[0] - a[0], uy = p[1] - a[1], vx = b[0] - p[0], vy = b[1] - p[1];
+    turned += Math.abs(Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy));
+    if (turned >= bend || Math.hypot(p[0] - last[0], p[1] - last[1]) >= step) { out.push(p); turned = 0; }
+  }
+  out.push(points.at(-1)!);
   return out;
 }
 
@@ -371,12 +385,14 @@ function inkOf(text: string | undefined): Ink | undefined {
 const WEIGHTS = ["thin", "medium", "thick"] as const;
 type Weight = (typeof WEIGHTS)[number];
 // Points each ink draws at thin, medium and thick.
-const WIDTH: Record<Ink, [number, number, number]> = { pencil: [1.5, 2.5, 3.5], fountain: [2, 3, 4], pen: [2.5, 4, 7], marker: [5, 7, 10.5], monoline: [2, 4.5, 7], crayon: [7, 9.5, 14], watercolor: [10, 20, 40] };
+const WIDTH: Record<Ink, [number, number, number]> = { pencil: [1.5, 2.5, 3.5], fountain: [2, 3, 4], pen: [2.5, 4, 7], marker: [5, 14.6, 24.7], monoline: [2, 4.5, 7], crayon: [7, 9.5, 14], watercolor: [10, 20, 40] };
 const widthOf = (ink: Ink, weight: Weight) => WIDTH[ink][WEIGHTS.indexOf(weight)]!;
 const weightOf = (text: string | undefined) => WEIGHTS.find((w) => w === text?.trim().toLowerCase());
 // A thin pencil doodle unless the agent names another tool.
 const DEFAULT: { ink: Ink; weight: Weight } = { ink: "pencil", weight: "thin" };
 
+// Inks an older Notes lacks.
+const NEWER = new Set<Ink>(["fountain", "monoline", "crayon", "watercolor"]);
 // Inks that darken where strokes cross, so a fill is thin rows inside one lap.
 const SEE_THROUGH = new Set<Ink>(["marker", "watercolor"]);
 const SHAPES = new Set(["path", "line", "polyline", "polygon", "rect", "circle", "ellipse"]);
@@ -479,10 +495,25 @@ type Read = Omit<Drawn, "strokes" | "texts" | "height"> & { marks: Mark[]; label
 
 // Raised when a drawing passes the point budget at the detail it was drawn with.
 const TOO_HEAVY = new Error("too heavy");
+// The transform that brings ink lying past the page's edge inside it, the user's strokes, `theirs`, not counted.
+function inward({ strokes, parts }: Drawn, theirs: Set<string>): Matrix | undefined {
+  const ink = strokes.filter((s) => !theirs.has(parts[s.part]!.id)), at = boundsOf(ink.map((s) => s.points));
+  if (!(at.minX < -SWAY || at.maxX > CANVAS + SWAY || at.minY < -SWAY)) return;
+  const { minX, minY, maxX } = boundsOf(ink.map((s) => around([s.points], s.width / 2 + EDGE))), k = Math.min(1, CANVAS / (maxX - minX));
+  return [k, 0, 0, k, Math.max(-k * minX, Math.min(0, CANVAS - k * maxX)), Math.max(0, -k * minY)];
+}
+// A read svg as strokes; one whose ink passes the page's edge is read again, moved and shrunk to lie inside.
+function onPage(written: string, read: Read, capped: boolean, coarse: number, theirs: Set<string>): Drawn {
+  const drawn = inked(read, capped, coarse), page = inward(drawn, theirs);
+  return page ? inked(readSvg(written, capped, page), capped, coarse) : drawn;
+}
 // An svg drawn at full detail, or coarser in steps until it fits the point budget.
-function fitted(written: string): Drawn & { coarse: number } {
+function fitted(written: string, theirs = new Set<string>()): Drawn & { coarse: number } {
   for (let coarse = 1, read: Read | undefined; ; coarse *= 2) {
-    try { return { ...inked((read ??= readSvg(written)), true, coarse), coarse }; } catch (e) { if (e !== TOO_HEAVY || !read || coarse >= 16) throw e === TOO_HEAVY ? new EditRefused(`The drawing needs more than ${MOST} points even drawn coarse. Use fewer shapes.`) : e; }
+    try { return { ...onPage(written, (read ??= readSvg(written)), true, coarse, theirs), coarse }; } catch (e) {
+      if (e !== TOO_HEAVY) throw e;
+      if (!read || coarse >= 256) throw new EditRefused(read ? `The drawing needs more than ${MOST} points even drawn coarse. Use fewer shapes.` : `The svg takes more than ${READ} points to read. Use fewer or simpler shapes.`);
+    }
   }
 }
 
@@ -656,7 +687,7 @@ function walk(r: Reading, nodes: Node[], up: Style, groups: Node[]) {
 }
 
 /** An svg's shapes and labels, back to front, each with the element it came from. `capped` stops one that repeats too much. */
-function readSvg(written: string, capped = true): Read {
+function readSvg(written: string, capped = true, page = IDENTITY): Read {
   const { root, ids, svg, left, tall } = plain(written);
   // For dark mode, colors are stored inverted, so Notes shows what the agent chose.
   const dark = root?.a.mode?.toLowerCase() === "dark";
@@ -667,18 +698,35 @@ function readSvg(written: string, capped = true): Read {
   const spend = (n: number) => { if (capped && !((budget -= n) >= 0)) throw TOO_HEAVY; };
   const r: Reading = { ids, svg, dark, capped, spend, marks: [], labels: [], parts: [], tiles: 0, clips: new Map(), masks: new Map() };
   // The root's paint already sits on a group inside it.
-  if (root) walk(r, nodesIn(root), styleOf(r, Object.fromEntries(["ink", "data-ink", "weight", "sway"].flatMap((k) => (root.a[k] === undefined ? [] : [[k, root.a[k]!]]))), BASE), []);
+  if (root) walk(r, nodesIn(root), styleOf(r, Object.fromEntries(["ink", "data-ink", "weight", "sway"].flatMap((k) => (root.a[k] === undefined ? [] : [[k, root.a[k]!]]))), { ...BASE, matrix: page }), []);
   if (!r.marks.length && !r.labels.length) throw new EditRefused("The svg draws nothing: it needs path, line, polyline, polygon, rect, circle, ellipse or text elements.");
   return { marks: r.marks, labels: r.labels, parts: r.parts, dark, left, ...(tall && { tall }), ...(look && { look }), ...(brief && { brief }) };
+}
+
+// A text box's words as the lines it wraps them into.
+function linesOf({ text, size, width }: { text: string; size: number; width: number }): string[] {
+  const most = Math.max(1, Math.floor(width / (size * 0.65) + 0.01));
+  return text.length <= most ? [text] : text.match(new RegExp(`\\s*(?:.{1,${most}}(?=\\s|$)|\\S{${most}})`, "g"))!.map((line) => line.trim()).filter(Boolean);
+}
+// The box a label takes: kept inside the page, its words wrapped when wider than it.
+function boxOf({ text, at: [x, y], size, anchor }: Label) {
+  const letter = size * 0.65, lines = linesOf({ text, size, width: CANVAS });
+  // Wider than its words so a line never wraps by itself, the spare width going first where the edge is near.
+  const words = Math.max(...lines.map((line) => line.length)) * letter, room = anchor === "start" ? CANVAS - x : anchor === "end" ? x : 2 * Math.min(x, CANVAS - x);
+  const width = Math.min(words + 48, Math.max(words, room), CANVAS);
+  return { lines, width, x: clamp(x - anchorShift(anchor, width), 0, CANVAS - width), y: Math.max(0, y - size * 0.95) };
 }
 
 // The room a label's words take, where a line that crosses them opens. A line drawn for the label itself, as a strike or a ring, lies all around its words and stays whole.
 function wordsUnder(line: Point[], labels: Label[]): Eraser[] {
   const at = boundsOf([line]);
-  return labels.flatMap(({ text, at: [x, y], size, anchor }): Eraser[] => {
-    const long = text.trimEnd().length * size * 0.55, left = x - anchorShift(anchor, long), middle = y - size * 0.27, reach = size * 0.55, inset = Math.min(reach / 2, long / 2);
-    if (at.minX >= left - size && at.maxX <= left + long + size && at.minY >= y - size * 2 && at.maxY <= y + size) return [];
-    return [{ points: [[left + inset, middle], [left + long - inset, middle]], reach }];
+  return labels.flatMap((label) => {
+    const { size, anchor } = label, box = boxOf(label), x = box.x + anchorShift(anchor, box.width);
+    return box.lines.flatMap((text, i): Eraser[] => {
+      const y = box.y + size * (0.95 + i * 1.2), long = text.trimEnd().length * size * 0.55, left = x - anchorShift(anchor, long), middle = y - size * 0.27, reach = size * 0.55, inset = Math.min(reach / 2, long / 2);
+      if (at.minX >= left - size && at.maxX <= left + long + size && at.minY >= y - size * 2 && at.maxY <= y + size) return [];
+      return [{ points: [[left + inset, middle], [left + long - inset, middle]], reach }];
+    });
   });
 }
 
@@ -690,12 +738,14 @@ function inked({ marks, labels, ...rest }: Read, capped = true, coarse = 1): Dra
   // The page is as tall as written and grows to hold everything, so a line on its bottom edge shows whole.
   const painted = [
     ...marks.map((m) => ("shapes" in m ? around(m.shapes.map((s) => s.points), 0) : around([m.points], nibWidth(m.ink, m.width) / 2 + EDGE))),
-    ...labels.map((l) => { const long = l.text.length * l.size * 0.55, left = l.at[0] - anchorShift(l.anchor, long); return around([[[left, l.at[1] - l.size], [left + long, l.at[1] + l.size * 0.3]]], 0); }),
+    ...labels.map((l) => { const box = boxOf(l); return around([[[box.x, box.y], [box.x + box.width, box.y + l.size * (1.25 + (box.lines.length - 1) * 1.2)]]], 0); }),
   ];
   const height = Math.ceil(Math.max(rest.tall ?? 1, boundsOf(painted).maxY));
   // Every point counts against one budget, so a heavy svg stops before it takes the memory.
   let budget = MOST;
   const spend = (n: number) => { if (capped && !((budget -= n) >= 0)) throw TOO_HEAVY; };
+  // A coarser drawing also drops points its curves and corners can spare, more of them each step.
+  const sampled = (points: Point[]) => resample(coarse > 1 ? thinned(points, STEP * coarse, (coarse * Math.PI) / 24) : points, STEP * coarse, spend);
   // Strokes as painted, each opaque area noting which lie under it.
   const drawn: (StrokeInput & { sway?: boolean; part: number; cut: Eraser[]; clip: Clip[] })[] = [], covers: { from: number; areas: Area[]; box: ReturnType<typeof boundsOf> }[] = [];
   for (const m of marks) {
@@ -706,7 +756,7 @@ function inked({ marks, labels, ...rest }: Read, capped = true, coarse = 1): Dra
       const onPaper = m.points.every(([x, y]) => x >= 0 && x <= CANVAS && y >= 0);
       const points = onPaper ? m.points.map(([x, y]): Point => [Math.min(Math.max(x, half), CANVAS - half), Math.max(y, half)]) : m.points;
       const cut = SEE_THROUGH.has(m.ink) ? m.cut : [...m.cut, ...wordsUnder(points, labels)];
-      for (const run of dashed(points, dash, width, spend)) drawn.push({ ...line, cut, points: resample(run, STEP * coarse, spend), width });
+      for (const run of dashed(points, dash, width, spend)) drawn.push({ ...line, cut, points: sampled(run), width });
       continue;
     }
     const { shapes, odd } = m;
@@ -720,11 +770,11 @@ function inked({ marks, labels, ...rest }: Read, capped = true, coarse = 1): Dra
     const laps: { by: number; wide: number }[] = [];
     for (let wide = nibWidth(ink, clear ? width : 1), by = wide / 2; by < width * (ink === "fountain" ? 1.5 : 1); by += wide / (ink === "fountain" ? 4 : 2), wide = nibWidth(ink, by * 2)) laps.push({ by, wide });
     const edges = edgesOf(shapes), inside = ([x, y]: Point) => spansAt(edges, y, odd).some(([from, to]) => x >= from && x <= to);
-    for (const s of shapes) for (const { by, wide } of laps) for (const run of inset(s.points, by, inside)) paint(resample(run, STEP * coarse, spend), wide);
+    for (const s of shapes) for (const { by, wide } of laps) for (const run of inset(s.points, by, inside)) paint(sampled(run), wide);
     // Each hole is closed the same way from its edge outward, and each clip path's edge inward, both only inside the shape.
     const rims = [...m.cut.map((e) => (by: number) => eraserRing(e, by)), ...m.clip.filter((c) => !c.tile).flatMap((c) => c.areas.flatMap((a) => a.shapes.map((s) => (by: number) => offsetRing(s.points, -by))))];
     const within = [...m.clip, { areas: [m], slack: 0 }];
-    for (const rim of rims) for (const { by, wide } of laps) { const ring = rim(by + 0.05); paint(resample([...ring, ring[0]!], STEP * coarse, spend), wide, within); }
+    for (const rim of rims) for (const { by, wide } of laps) { const ring = rim(by + 0.05); paint(sampled([...ring, ring[0]!]), wide, within); }
   }
   // Cuts away what a later area covers, a mask erases or a clip path leaves out, so see-through ink never shows it, then sways
   // the drawing. Strokes of one width share each cut.
@@ -738,11 +788,10 @@ function inked({ marks, labels, ...rest }: Read, capped = true, coarse = 1): Dra
       .reduce((runs, cover) => runs.flatMap((run) => uncovered(run, cover)), [stroke.points])
       .map((points) => ({ ...stroke, points: hand ? points.map(drift) : points }));
   });
-  // A text box sits on the label's baseline, wider than its words so a line never wraps, extending from its anchor by its alignment.
+  // A text box sits on the label's baseline, extending from its anchor by its alignment.
   const texts: Drawn["texts"] = labels.map((l) => {
-    const [x, y] = l.at, size = l.size;
-    const width = l.text.length * size * 0.65 + 48;
-    return { text: l.text, anchor: l.anchor, x: x - anchorShift(l.anchor, width), y: y - size * 0.95, width, height: size * 1.2, font: FONT, family: FAMILY, size, color: l.color, part: l.part };
+    const { lines, x, y, width } = boxOf(l);
+    return { text: l.text, anchor: l.anchor, x, y, width, height: l.size * 1.2 * lines.length, font: FONT, family: FAMILY, size: l.size, color: l.color, part: l.part };
   });
   return { ...rest, strokes, texts, height };
 }
@@ -796,21 +845,23 @@ const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;
 const rgba = (c: Color) => `rgba(${c.slice(0, 3).map((v) => Math.round(v * 255)).join(",")},${c[3].toFixed(2)})`;
 // A record's id as the agent sees it: eight hex digits of its uuid.
 const short = (record: string) => record.slice(2, 10);
+// A text box's height, one line or more.
+const tallOf = (box: { text: string; size: number; width: number }) => box.size * 1.2 * linesOf(box).length;
 // An element's text with even spacing, so a copy with other spacing is the same element.
 const normal = (fragment: string) => fragment.replace(/\s+/g, " ").replace(/\s*(\/?>)\s*/g, "$1").trim();
 type Box = { text: string; anchor: "start" | "middle" | "end"; x: number; y: number; width: number; size: number; color: Color };
 
 /** A drawing ready to attach: its stroke file, size and picture. In the picture a stroke in one place is a dot and text lies under strokes, as Notes paints it. */
 function paperOf(bytes: Uint8Array, strokes: StrokeInput[], texts: Box[], height: number, placed: Placed[] = []): Paper {
-  const boxes = [...texts.map((t): Point[] => [[t.x, t.y], [t.x + t.width, t.y + t.size * 1.2]]), ...placed.map((p): Point[] => [[p.x, p.y], [p.x + p.width, p.y + p.height]])];
+  const boxes = [...texts.map((t): Point[] => [[t.x, t.y], [t.x + t.width, t.y + tallOf(t)]]), ...placed.map((p): Point[] => [[p.x, p.y], [p.x + p.width, p.y + p.height]])];
   // Notes shows the drawing cut to this box, so it takes in each line's width.
   const { minX, minY, maxX, maxY } = boundsOf([...strokes.map((s) => around([s.points], s.width / 2 + EDGE)), ...boxes]);
   const tall = Math.ceil(height);
-  const picture = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CANVAS} ${tall}" width="${CANVAS}" height="${tall}"><rect width="100%" height="100%" fill="white"/>${texts.map((t) => `<text x="${(t.x + anchorShift(t.anchor, t.width)).toFixed(1)}" text-anchor="${t.anchor}" y="${(t.y + t.size * 0.95).toFixed(1)}" font-family="${FAMILY}" font-size="${t.size.toFixed(1)}" fill="${rgba(t.color)}">${escape(t.text)}</text>`).join("")}${strokes.map((s) => (s.points.every((p) => Math.hypot(p[0] - s.points[0]![0], p[1] - s.points[0]![1]) < 0.5) ? `<circle cx="${s.points[0]![0].toFixed(1)}" cy="${s.points[0]![1].toFixed(1)}" r="${(s.width / 2).toFixed(1)}" fill="${rgba(s.color)}"/>` : `<polyline points="${s.points.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ")}" fill="none" stroke="${rgba(s.color)}" stroke-width="${s.width.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"/>`)).join("")}</svg>`;
+  const picture = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CANVAS} ${tall}" width="${CANVAS}" height="${tall}"><rect width="100%" height="100%" fill="white"/>${texts.map((t) => `<text x="${(t.x + anchorShift(t.anchor, t.width)).toFixed(1)}" text-anchor="${t.anchor}" y="${(t.y + t.size * 0.95).toFixed(1)}" font-family="${FAMILY}" font-size="${t.size.toFixed(1)}" fill="${rgba(t.color)}">${linesOf(t).map((line, i) => (i ? `<tspan x="${(t.x + anchorShift(t.anchor, t.width)).toFixed(1)}" dy="${(t.size * 1.2).toFixed(1)}">${escape(line)}</tspan>` : escape(line))).join("")}</text>`).join("")}${strokes.map((s) => (s.points.every((p) => Math.hypot(p[0] - s.points[0]![0], p[1] - s.points[0]![1]) < 0.5) ? `<circle cx="${s.points[0]![0].toFixed(1)}" cy="${s.points[0]![1].toFixed(1)}" r="${(s.width / 2).toFixed(1)}" fill="${rgba(s.color)}"/>` : `<polyline points="${s.points.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ")}" fill="none" stroke="${rgba(s.color)}" stroke-width="${s.width.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round"/>`)).join("")}</svg>`;
   return {
     bytes, width: CANVAS, height: tall,
     bounds: { x: Math.floor(minX), y: Math.floor(minY), width: Math.ceil(maxX - minX), height: Math.ceil(maxY - minY) },
-    picture, placed,
+    picture, placed, newerInks: strokes.some((s) => NEWER.has(s.ink)),
   };
 }
 // Room around a shape for its line's width and arrowhead.
@@ -906,7 +957,7 @@ export function drawingSvg(id: string, read: PaperRead, kept: KeptDrawing | null
   const path = (s: StrokeInput, id?: string) => `<path${id ? ` id="${id}"` : ""} d="${pathOf(s.points)}" fill="none" stroke="${hex(seen(s.color))}" stroke-width="${round(s.width)}"${s.color[3] < 1 ? ` stroke-opacity="${round(s.color[3])}"` : ""} ink="${s.ink}"/>`;
   for (const item of read.items) show(item.id, (sid) => (item.strokes.length === 1 ? path(item.strokes[0]!, sid) : `<g id="${sid}">${item.strokes.map((s) => path(s)).join("")}</g>`));
   for (const t of read.texts) show(t.id, (sid) => `<text id="${sid}" x="${round(t.x + anchorShift(t.anchor, t.width))}" y="${round(t.y + t.size * 0.95)}" font-size="${round(t.size)}" text-anchor="${t.anchor}" fill="${hex(seen(t.color))}">${escape(t.text)}</text>`, true);
-  const bottom = Math.max(read.height, ...read.items.flatMap((i) => i.strokes.flatMap((s) => s.points.map((p) => p[1] + s.width / 2))), ...read.texts.map((t) => t.y + t.size * 1.2), ...read.placed.map((p) => p.y + p.height));
+  const bottom = Math.max(read.height, ...read.items.flatMap((i) => i.strokes.flatMap((s) => s.points.map((p) => p[1] + s.width / 2))), ...read.texts.map((t) => t.y + tallOf(t)), ...read.placed.map((p) => p.y + p.height));
   return { svg: [`<svg xmlns="http://www.w3.org/2000/svg" id="${id}"${kept?.dark ? ' mode="dark"' : ""}${kept?.look ?? ""} viewBox="0 0 ${CANVAS} ${Math.ceil(bottom)}">`, ...(kept?.brief ? [kept.brief] : []), ...nest(lines.flatMap((l) => top(l.text))), "</svg>"].join("\n"), records, own: new Set([...order.keys()].map((p) => p.id)) };
 }
 
@@ -961,10 +1012,12 @@ export function redraw(asset: Uint8Array, id: string, svg: string, kept: KeptDra
   if (!read) throw new EditRefused("This drawing holds strokes the service cannot read, so it stays as it is. To add to it, draw a new <svg> with no id.");
   const now = drawingSvg(id, read, kept);
   const { svg: drawnOver, stay } = liftPlaced(svg, read.placed);
-  const next = fitted(drawnOver), said = saidById(next.parts), paints = paintById(next);
+  const theirs = new Set([...now.records.keys()].filter((pid) => !now.own.has(pid)));
+  const next = fitted(drawnOver, theirs), said = saidById(next.parts), paints = paintById(next);
   // An empty drawing draws nothing before.
   let was: Drawn | undefined;
-  try { was = inked(readSvg(liftPlaced(now.svg, read.placed).svg, false), false, next.coarse); } catch (e) { if (!(e instanceof EditRefused)) throw e; }
+  const before = liftPlaced(now.svg, read.placed).svg;
+  try { was = onPage(before, readSvg(before, false), false, next.coarse, theirs); } catch (e) { if (!(e instanceof EditRefused)) throw e; }
   const saidBefore = saidById(was?.parts ?? []), paintsBefore = was ? paintById(was) : saidBefore;
   // The user's strokes stay unless their own text changed. One of the agent's shapes also counts as changed when another
   // moves on or off it, and is drawn whole again.

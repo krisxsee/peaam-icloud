@@ -30,12 +30,12 @@ const WORDS = "temple garden river market lantern вулиця храм снід
 const STYLES = ['<mark color="pink">#</mark>', '<mark color="mint">#</mark>', "**#**", "*#*", "~~#~~", "<u>#</u>", "==#==", '<mark color="purple">#</mark>', '<mark color="blue">#</mark>', "[#](https://peaam.com/?a=1)"];
 const words = (r: Random, n: number) => r.times(n, () => (r.n(5) ? r.pick(WORDS) : r.pick(STYLES).replace("#", r.pick(WORDS)))).join(" ");
 const line = (r: Random) => `${r.pick(["", "", "> ", "- ", "  - ", "+ ", "- [ ] ", "- [x] ", "### "])}Line ${r.n(1e9)} ${words(r, 1 + r.n(6))}`;
-const note = (r: Random, size: number) => ["# Trip", ...r.times(size, (i) => [`## Day ${i}`, ...r.times(r.n(6), () => line(r)), ...r.times(r.n(4), (n) => `${n + 1}. Step ${words(r, 2)}`), ...(r.n(3) ? [] : ["### Code", "```ts", `const day = ${i}; # not a title`, "", "```"]), ...(r.n(4) ? [] : ["", "Next"])]).flat()].join("\n");
+const note = (r: Random, size: number) => ["# Trip", ...r.times(size, (i) => [`## Day ${i}`, ...r.times(r.n(6), () => line(r)), ...r.times(r.n(4), (n) => `${n + 1}. Step ${words(r, 2)}`), ...(r.n(3) ? [] : ["### Code", "```", `const day = ${i}; # not a title`, "", "```"]), ...(r.n(4) ? [] : ["", "Next"])]).flat()].join("\n");
 // Every kind of line, list and block the requirements name, with a link to the note `to`.
 const everything = (r: Random, size: number, to: string) => {
   const text = () => `Line ${r.n(1e9)} ${words(r, 1 + r.n(4))}`, cell = () => words(r, 1 + r.n(2));
   return ["# Trip", ...r.times(size, (i) => [`## Day ${i}`, ...r.times(1 + r.n(5), () => r.pick(["", "> ", "- ", "  - ", "+ ", "- [ ] ", "- [x] ", "### ", "  "]) + text()), ...r.times(r.n(3), (n) => `${n + 1}. ${text()}`),
-    ...r.pick([[], ["---"], ["```ts", `const day = ${i}; # not a title`, "", "```"], [`| ${cell()} | ${cell()} |`, "| - | - |", `| ${cell()} | ${cell()} |`], [`${text()} #trip [[Food|note:${to}]]`], [`price${i} = 40`, `12 + ${i} = ${12 + i}`, `**<u>Line ${r.n(1e9)}</u>**`]])]).flat()].join("\n");
+    ...r.pick([[], ["---"], ["```", `const day = ${i}; # not a title`, "", "```"], [`| ${cell()} | ${cell()} |`, "| - | - |", `| ${cell()} | ${cell()} |`], [`${text()} #trip [[Food|note:${to}]]`], [`price${i} = 40`, `12 + ${i} = ${12 + i}`, `**<u>Line ${r.n(1e9)}</u>**`]])]).flat()].join("\n");
 };
 // Marks that open nothing, close nothing or cross each other, as an AI or a page may send them.
 const MESS = ["**", "*", "_", "~~", "==", "`", "```", "<u>", "</u>", "<mark>", "</mark>", "[", "](", ")", "[[", "]]", "|", "| - |", "\\", "#", "# ", "- ", "> ", "1. ", "- [ ] ", "    ", "\t", "\n", "\n\n", "&amp;", "<", ">", "---", "![", "<svg", "\u200b", "\u00a0", "=", "$", "0.", "a", "word", "слово", "温泉", "🍜"];
@@ -242,6 +242,18 @@ describe("notes", () => {
     expect(asked).toEqual([]);
     expect(unpack(bytes).attributeRuns.some((run) => run.font || run.emphasis || run.attachmentInfo)).toBe(false);
   });
+  test("a reply says when inline code landed plain, in a line, an edit or a table, and only then", async () => {
+    const { call, make } = fresh(), said = async (tool: string, args: object) => { const { text } = await call(tool, args); return [/inline code/i.test(text), /reads as sent/i.test(text)]; };
+    const made = async (markdown: string) => said("create", { folder: "Ideas", markdown });
+    expect(await made("# Setup\nRun `npm test` first")).toEqual([true, false]);
+    expect(await made("# Setup\n| Step | Run |\n|---|---|\n| One | `npm test` |")).toEqual([true, false]);
+    expect(await made("# Setup\nRun npm test first\n```\nnpm test\n```")).toEqual([false, true]);
+    const reference = await make("# Trip\nRun `one`\nTwo\nThree");
+    expect(await made("# Setup\nSee\n| Tag |\n|---|\n| `#build` |")).toEqual([true, false]);
+    expect((await call("search", {})).text).not.toContain("#build ");
+    expect(await said("edit", { reference, edits: [{ old: "Two", new: "Two `2`" }] })).toEqual([true, false]);
+    expect(await said("edit", { reference, edits: [{ old: "Three", new: "Four" }] })).toEqual([false, true]);
+  });
   test("three dashes on their own line are Apple's divider, also one a device made", async () => {
     const { call, make, device, raw, text, embed, records } = fresh(), written = "Trip\n---\nDay 1\n```\n---\n```", reference = await make(written);
     expect(await text(reference)).toBe(`# ${written}`);
@@ -400,6 +412,22 @@ test("a link card is stored as a device stores it: its picture as PNG up to 1024
   } finally { site.mockRestore(); }
 });
 
+test("an account's first note keeps its small card, and a file added again under a new name takes it (37.4, 36.4)", async () => {
+  const site = served({ "https://peaam.com/a": { page: { title: "A" } }, "https://peaam.com/list.txt": {} });
+  try {
+    for (const size of [' "small"', ""]) {
+      const { call, make, text } = fresh(), reference = await make(`# Links\n![A](https://peaam.com/a${size})`);
+      const got = (await call("read", { reference })).text;
+      expect([got.includes('![A](https://peaam.com/a "small")'), /user changed/i.test(got), await text(reference)]).toEqual([true, false, '# Links\n![A](https://peaam.com/a "small")']);
+    }
+    const { call, make, text } = fresh(), reference = await make("# Files\n![a.txt](https://peaam.com/list.txt)\n![b.txt](https://peaam.com/list.txt)");
+    const [a, b] = (await text(reference)).match(/attachment:[0-9A-F-]+/g)!;
+    const done = await call("edit", { reference, edits: [{ old: `![b.txt](${b})`, new: `![c.txt](${a})` }] });
+    expect(done.text).not.toMatch(/differently/);
+    expect((await text(reference)).replace(/attachment:[0-9A-F-]+/g, "FILE")).toBe("# Files\n![a.txt](FILE)\n![c.txt](FILE)");
+  } finally { site.mockRestore(); }
+});
+
 test("the reply names a line that reads differently, and not a file whose name has brackets or is missing (34.5)", async () => {
   const site = served({ "https://peaam.com/f.ttf": { uti: "public.truetype-ttf-font" }, "https://peaam.com/list.txt": {} });
   try {
@@ -408,10 +436,10 @@ test("the reply names a line that reads differently, and not a file whose name h
     const reference = `note:${/note:([0-9A-F-]{36})/.exec(made.text)![1]}`, seen = await text(reference);
     expect(seen.match(/\]\(attachment:/g)).toHaveLength(2);
     expect(seen).toContain("licensed");
-    // Headings deeper than ### land as ###.
-    const deep = await call("edit", { reference, edits: [{ new: "#### Deep" }] });
-    expect(await text(reference)).toContain("\n### Deep");
-    expect(deep.text).toMatch(/differ[\s\S]*Deep/i);
+    // A <br> starts a line of its own.
+    const split = await call("edit", { reference, edits: [{ new: "Upper<br>Lower" }] });
+    expect(await text(reference)).toContain("\nUpper\nLower");
+    expect(split.text).toMatch(/differ[\s\S]*Upper[\s\S]*Lower/i);
   } finally { site.mockRestore(); }
 });
 
@@ -630,6 +658,22 @@ describe("search", () => {
       for (const query of near) expect([word, query, (await find(query)).includes(`n${i}`)]).toEqual([word, query, true]);
     }
   });
+  test("a loose match comes as an excerpt; one with most of the query, or a telling word of its own, comes whole", async () => {
+    const { call, make } = fresh(), filler = "\nThe rest of this note tells about other things, line after line, that nobody asked for just now, down to its very last word: ";
+    const notes: Record<string, string> = { "Kyoto stay": "Kyoto hotel booking price 300", "Kyoto trains": "Kyoto booking price 40", "Work trip": "The hotel in Oslo", "Teeth": "Dentist on Friday", "Books": "Price of paper" };
+    for (const [title, text] of Object.entries(notes)) await make(`# ${title}\n${text}${filler}zz${title.replace(" ", "")}`);
+    for (let i = 0; i < 20; i++) await make(`# Bill ${i}\nElectricity invoice, paid by card`);
+    for (const [query, want] of [
+      ["kyoto hotel booking price", ["Kyoto stay", "Kyoto trains"]], ["kyoto hotel booking price dentist", ["Kyoto stay", "Kyoto trains", "Teeth"]],
+      ["hotel", ["Kyoto stay", "Work trip"]], ["hotel dentist", ["Kyoto stay", "Teeth", "Work trip"]],
+    ] as const) {
+      const got = (await call("search", { query })).text;
+      expect([query, Object.keys(notes).filter((t) => got.includes(`zz${t.replace(" ", "")}`)).sort()]).toEqual([query, [...want].sort()]);
+    }
+    // The loose ones are still found.
+    const got = (await call("search", { query: "kyoto hotel booking price" })).text;
+    for (const title of ["Work trip", "Books"]) expect(got).toContain(title);
+  });
   test("a query names a note by its whole title, and a one-word title only alone", async () => {
     const { call, make } = fresh(), notes = { "Monday team meeting": "Agenda", "Plan": "Flowers", "Rules": "Monday meeting notes, the team plan for the wedding" };
     for (const [title, text] of Object.entries(notes)) await make(`# ${title}\n${text}`);
@@ -785,8 +829,8 @@ describe("writing", () => {
     expect(open(app.raw(reference.slice(5))).format.slice(1, 8).map((p: any) => [p.kind, p.indent, !!p.done])).toEqual([["bulletList", 0, false], ["numberedList", 1, false], ["todoList", 2, true], ["dashList", 3, false], ["todoList", 2, false], ["bulletList", 1, false], ["todoList", 0, true]]);
   });
 
-  test("code blocks stay code with their language (20.5)", async () => {
-    const app = fresh(), want = "# Code\n```python\nprint(1)\n```\nand\n```swift\nlet a = 1\n```\nand\n```\nplain\n```", reference = await app.make(want);
+  test("code blocks stay code, and a language is never a line of the note (20.5)", async () => {
+    const app = fresh(), want = "# Code\n```\nprint(1)\n```\nand\n```\nlet a = 1\n```\nand\n```\nplain\n```", reference = await app.make(want.replace("\n```\nprint", "\n```python\nprint").replace("\n```\nlet", "\n```swift\nlet"));
     expect(await app.text(reference)).toBe(want);
     expect((await app.call("edit", { reference, edits: [{ old: "print(1)", new: "print(2)" }] })).failed).toBe(false);
     expect(await app.text(reference)).toBe(want.replace("print(1)", "print(2)"));
@@ -924,9 +968,10 @@ describe("changing", () => {
     const replies = await Promise.all([first, second].map((to) => app.call("edit", { reference, edits: [{ old: row, new: to }] })));
     return { replies, rows: shownRows(await app.text(reference)) };
   };
-  test("two chats change two cells of one table row at once: both land once (30.1)", async () => {
+  test("two chats change two cells of one table row at once: the first lands, the other is named (30.1)", async () => {
     const { replies, rows } = await both("| Milk | 3 | shop |", "| Milk | 2 | market |");
-    expect([replies.map((r) => r.failed), rows.slice(1)]).toEqual([[false, false], [["Milk", "3", "market"]]]);
+    expect([replies.map((r) => r.failed), rows.slice(1)]).toEqual([[false, false], [["Milk", "3", "shop"]]]);
+    expect(replies[1]!.text).toMatch(/not written:\n.*market/);
   });
   test("two chats change one cell at once: one lands, and the reply shows both texts (30.1)", async () => {
     const { replies, rows } = await both("| Milk | 3 | shop |", "| Milk | 4 | shop |");
@@ -1057,7 +1102,7 @@ describe("changing", () => {
 
   test("each loose form of an input is accepted: one item or a list, a title or a path (50.4)", async () => {
     const app = fresh(), reference = await app.make("# Trip\nHotel");
-    for (const [tool, args] of [["read", { references: reference }], ["read", { references: [reference] }], ["read", { reference: "Trip" }], ["search", { folder: "folder:Ideas" }], ["search", { folder: "Ideas" }], ["edit", { reference: "Trip", edits: { old: "Hotel", new: "Hostel" } }], ["edit", { references: [reference], edits: [{ new: "One" }] }]] as const)
+    for (const [tool, args] of [["read", { references: reference }], ["read", { references: [reference] }], ["read", { reference: "Trip" }], ["search", { folder: "folder:Ideas" }], ["search", { folder: "Ideas" }], ["edit", { reference: "Trip", edits: { old: "Hotel", new: "Hostel", all: "true" } }], ["edit", { references: [reference], edits: [{ new: "One" }] }]] as const)
       expect([args, (await app.call(tool, args)).failed]).toEqual([args, false]);
     expect(await app.text(reference)).toBe("# Trip\nHostel\nOne");
   });

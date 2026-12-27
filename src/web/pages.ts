@@ -374,16 +374,17 @@ const KNOWN_APPS = [
   "https://www.perplexity.ai/rest/connections/oauth_callback", "https://enterprise.perplexity.ai/rest/connections/oauth_callback",
   "https://callback.mistral.ai/v1/integrations_auth/oauth2_callback", "https://grok.com/connectors-oauth-exchange-code/", "https://www.cursor.com/agents/mcp/oauth/callback",
 ];
-const isKnown = (to: URL) => LOCAL.includes(to.hostname) || KNOWN_APPS.includes(to.href.replace(/(?<=\/connector\/oauth\/|\/user_bound_custom-mcp-)[\w-]+$/, "*"));
+export const isKnown = (to: URL) => LOCAL.includes(to.hostname) || KNOWN_APPS.includes(to.href.replace(/(?<=\/connector\/oauth\/|\/user_bound_custom-mcp-)[\w-]+$/, "*"));
 
 export function consentPage(p: PickerInput & { client: OAuthClient; redirect: URL; query: Record<string, string> }): string {
-  const hidden = Object.entries(p.query).map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("");
+  // The tick is the user's own, never one the app's link brings along.
+  const hidden = Object.entries(p.query).filter(([k]) => k !== "trusted").map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("");
   const known = isKnown(p.redirect);
   return page("Allow access", [{
     // An app picks its own name, so an unknown one goes by its address.
     title: `Allow ${esc(known ? p.client.client_name : p.redirect.hostname)}?`, note: CHOOSE, foot: appFoot(`Access goes to ${esc(p.redirect.hostname)}`),
     content: `<form class="stack" method="post" action="/oauth/authorize">
-${known ? "" : `<label class="trust"><input type="checkbox" class="check" required>${BOX_CHECK}<span>I started this myself, in an app I trust.</span></label>`}
+${known ? "" : `<label class="trust"><input type="checkbox" class="check" name="trusted" required>${BOX_CHECK}<span>I started this myself, in an app I trust.</span></label>`}
 ${pickerHtml(p)}
 <div class="pair"><button type="submit" name="decision" value="deny" class="button" formnovalidate>Deny</button><button type="submit" name="decision" value="allow" class="button primary" id="share" data-verb="Allow" disabled>Allow</button></div>
 ${hidden}</form>`,
@@ -437,13 +438,16 @@ export function settingsPage(input: SettingsInput): string {
 
   const apple = { icon: ICONS.apple, title: "Account & devices" } as const;
   const ai = { icon: ICONS.spark, title: "Connect AI" } as const;
+  const devices = [
+    ...input.devices.map((d) => row({ icon: DEVICE_ICONS[d.device ?? ""] ?? ICONS.computer, title: d.device ?? "Browser", sub: d.here ? "This device" : `Used ${ago(d.visited)}`, action: post("/logout", "device", d.id, "Disconnect") })),
+    row({ icon: ICONS.trash, state: "danger", title: "All devices", sub: "Erases all Peaam data", action: `<button type="button" class="link danger" data-click="show" data-show="erase">${bold("Sign out")}</button>` }),
+  ];
   const rows = [
     needs === "signin" ? row({ ...apple, state: "bad", sub: "Apple sign-in expired", action: `<a class="button small primary" href="/?next=%2Fsettings">Reconnect</a>` })
       : needs === "device" ? row({ ...apple, state: "bad", sub: "Needs approval on your device", id: "pcs", action: `<button type="button" class="button small primary" data-click="armPcs" data-busy="Approve">Approve</button>` })
-      : group({ ...apple, state: "ok", sub: account.apple_id }, [
-        ...input.devices.map((d) => row({ icon: DEVICE_ICONS[d.device ?? ""] ?? ICONS.computer, title: d.device ?? "Browser", sub: d.here ? "This device" : `Used ${ago(d.visited)}`, action: post("/logout", "device", d.id, "Disconnect") })),
-        row({ icon: ICONS.trash, state: "danger", title: "All devices", sub: "Erases all Peaam data", action: `<button type="button" class="link danger" data-click="show" data-show="erase">${bold("Sign out")}</button>` }),
-      ], input.open === "devices"),
+      : group({ ...apple, state: "ok", sub: account.apple_id }, devices, input.open === "devices"),
+    // Devices stay listed while Apple needs the user.
+    ...(needs ? devices : []),
     ...(access ? [row({ ...access, state: access.bad ? "bad" : "ok", action: accessAction(access) })] : []),
     apps.length && !needs && !paused
       ? group({ ...ai, state: lastCall ? "ok" : undefined, sub: lastCall ? `Last used ${ago(lastCall)}` : "Connected. Try: “Find my notes about travel.”" }, [

@@ -62,11 +62,10 @@ const DIVIDER = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const LIST = /^([ \t]*)([-+*]|(\d{1,9})[.)])(?:[ \t]+(.*))?$/s;
 const CHECKBOX = /^\[([ xX])\](?:[ \t]+(.*))?$/s;
 
-// Notes code has no language, so a block's first line holds it. Only these names read back as one: any other first line is code.
-const LANGUAGES = new Set("bash c c# c++ clojure cpp cs csharp css csv dart diff docker dockerfile elixir erlang fish fortran go graphql groovy haskell html ini java javascript js json json5 jsonc jsx julia kotlin kt latex lisp lua makefile markdown matlab md mermaid nginx objc objective-c ocaml perl php plaintext powershell proto protobuf ps1 py python r rb rs ruby rust sass scala scss sh shell sql svelte svg swift terraform tex toml ts tsx typescript vb vim vue xml yaml yml zig zsh".split(" "));
-export const isLanguage = (line: string) => LANGUAGES.has(line.trimEnd().toLowerCase());
+// A fence's language, with any settings after it. Notes code has none, so it is left out; other words there are code.
+const LANGUAGE = /^\S*(?:\s+(?:\{|[\w-]+=).*)?$/;
 
-/** What a line is to a code block, with its text as code; the line that opens one has its language. */
+/** What a line is to a code block, with its text as code; the line that opens one has the code written on it. */
 type CodeLine = { at: "opens" | "in" | "closes"; text: string };
 /** Follows a note's code blocks line by line, for every reader of markdown: null for a line outside them. */
 export function codeScanner(): (raw: string) => CodeLine | null {
@@ -85,7 +84,7 @@ export function codeScanner(): (raw: string) => CodeLine | null {
     if (!opens) return null;
     const mark = opens[2]!;
     fence = { close: new RegExp(`^[ \\t]*${mark[0]}{${mark.length},}[ \\t]*$`), indent: new RegExp(`^[ \\t]{0,${opens[1]!.length}}`), quote: count };
-    return { at: "opens", text: opens[3]! };
+    return { at: "opens", text: LANGUAGE.test(opens[3]!) ? "" : opens[3]! };
   };
 }
 
@@ -106,7 +105,14 @@ export function parseNoteMarkdown(source: string): ParseNoteMarkdownResult {
   for (const { inline: marked, code, line, place: _, ...at } of noteLines) {
     const push = (from: LineStart, text: string, spans: InlineSpan[]) => {
       // Trailing whitespace is outside the projection, so an edit deletes it instead of failing verification.
-      const paragraph = trimTrailingWhitespace({ ...from, indent: holdsIndent(from.kind, text) ? from.indent : 0, text, spans, start });
+      const depth = holdsIndent(from.kind, text) ? from.indent : 0;
+      // A device indents a plain line with tabs, not with the indent field.
+      const tabs = from.kind === "body" && text.trim() !== FFFC ? depth : 0;
+      if (tabs) {
+        text = "\t".repeat(tabs) + text;
+        spans = [{ ...(spans[0] ?? PLAIN_STYLE), length: tabs }, ...spans].reduce<InlineSpan[]>((all, s) => (pushSpan(all, s, s.length), all), []);
+      }
+      const paragraph = trimTrailingWhitespace({ ...from, indent: depth - tabs, text, spans, start });
       paragraphs.push(paragraph);
       lines.push(line);
       start += paragraph.text.length + 1;

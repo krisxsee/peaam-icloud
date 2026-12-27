@@ -144,7 +144,7 @@ function isStrictPipeLine(line: string): boolean {
 
 function parseCellContent(cell: TableCell, source: string): FormattedCell {
   const { text, spans } = lineFromPieces(flattenInline(cell.children, source));
-  return { text, spans: spans.every((s) => inlineStylesEqual(s, PLAIN_STYLE)) ? [] : spans };
+  return { text, spans: spans.every((s) => !s.literal && inlineStylesEqual(s, PLAIN_STYLE)) ? [] : spans };
 }
 
 export function formattedCellsEqual(a: FormattedCell, b: FormattedCell): boolean {

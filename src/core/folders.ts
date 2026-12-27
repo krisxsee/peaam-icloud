@@ -2,6 +2,7 @@ import { busyAnswer, CloudKitError, Unsure, type AppleClient } from "../apple/cl
 import type { CloudKitRecord, RecordUpdate } from "../apple/codec/cloudkit";
 import { buildFolderCreateFields, buildFolderMoveFields, buildFolderRenameFields, buildNoteMoveFields, TRASH_FOLDER_RECORD_NAME } from "../apple/codec/encodeNoteRecord";
 import { grants, kept, noteIndex } from "../store";
+import { isGone } from "../apple/codec/decodeNoteRecord";
 import { EditRefused } from "./edit";
 import { QUICK_NOTES, built, descendants, fixedFolder, isTrash, titleOf, folderPath, refreshFolders, rememberFolder, rememberPlacement, stillReading, syncIndex, type AccountIndex } from "./index";
 import { allowedFolders, defaultFolder } from "./scope";
@@ -249,6 +250,7 @@ export async function moveNotes(client: AppleClient, index: AccountIndex, ids: s
   }));
   const moved = await relocate(client, ids, async (r) => {
     const from = refName(r.fields.Folder) === TRASH_FOLDER_RECORD_NAME && kept.get<string>(client.accountId, deletedKey(r.recordName, r.fields.FoldersModificationDate?.value));
+    if (!from && !isGone(r) && refName(r.fields.Folder) === TRASH_FOLDER_RECORD_NAME) throw new EditRefused("This note is in Recently Deleted in Apple Notes. Only the user restores it, there.");
     const current = from && (allowed.has(from) || !index.folders.has(from)) ? TRASH_FOLDER_RECORD_NAME : visibleFolder(client, index, r);
     if (current === QUICK_NOTES) throw new EditRefused(QUICK_NOTES_FIXED);
     dest ??= await resolveOrCreateFolder(client, index, folder, allowed);

@@ -242,20 +242,27 @@ test("per address the connect page takes 30 requests a minute, and a refusal say
 });
 
 describe("tools", () => {
-  test("their names and inputs stay the same (4.8)", async () => {
+  test("an update keeps each tool's name and inputs and requires nothing new, so nobody approves again (4.8)", async () => {
     oauth.saveToken({ token: "tools", kind: "access", client_id: "app", account_id: account("tools@example.test"), scope: "notes", family: "t", ttlMs: 60_000 });
-    const { tools } = (await rpc(server, "tools", "tools/list")).body.result as { tools: { name: string; inputSchema: { properties?: object } }[] };
+    type Listed = { name: string; description?: string; inputSchema: { properties?: object; required?: string[] } };
+    const { tools } = (await rpc(server, "tools", "tools/list")).body.result as { tools: Listed[] };
     // Written out from mcp.md. report_problem comes only when the host files reports.
     const inputs = {
       search: ["query", "folder", "after", "before", "type", "related", "cursor"],
       read: ["reference", "references", "section", "attachments", "svg", "history", "cursor"],
-      create: ["markdown", "notes", "folder"],
-      edit: ["reference", "references", "markdown", "edits", "restore"],
+      create: ["markdown", "notes", "folder", "title", "body"],
+      edit: ["reference", "references", "markdown", "edits", "restore", "old", "new", "all"],
       move: ["reference", "references", "folder", "name"],
       delete: ["reference", "references"],
     };
     const sorted = (all: Record<string, string[]>) => Object.fromEntries(Object.entries(all).map(([name, keys]) => [name, [...keys].sort()]));
     expect(sorted(Object.fromEntries(tools.map((t) => [t.name, Object.keys(t.inputSchema.properties ?? {})])))).toEqual(sorted(inputs));
+    // In mcp.md every input is optional or one of several, so none is required.
+    for (const t of tools) expect([t.name, t.inputSchema.required ?? []]).toEqual([t.name, []]);
+    // Of the tool text, mcp.md fixes only this: delete says to read a described note first, and ask.
+    const remove = tools.find((t) => t.name === "delete")!.description;
+    expect(remove).toMatch(/\bread\b/i);
+    expect(remove).toMatch(/\bask\b/i);
   });
   test("each documented form of an input is accepted", async () => {
     oauth.saveToken({ token: "forms", kind: "access", client_id: "app", account_id: account("inputs@example.test"), scope: "notes", family: "i", ttlMs: 60_000 });
@@ -598,6 +605,8 @@ test("when Apple doesn't answer a sign-in, Peaam asks it once and never again by
   try {
     const res = await authRoutes.request("/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ accountName: "once@example.test" }) });
     expect(res.status).toBeGreaterThanOrEqual(400);
+    // The page names the reason.
+    expect(((await res.json()) as { error: string }).error).toMatch(/Apple can't be reached/);
     await Bun.sleep(700);
     expect(asked).toBe(1);
   } finally { restore(); }
@@ -633,11 +642,6 @@ test("ChatGPT, whose shared client ignores a 401, finds the sign-in challenge in
   const { result } = await res.json() as { result: { isError: boolean; _meta: Record<string, unknown> } };
   expect(result.isError).toBe(true);
   expect(JSON.stringify(result._meta["mcp/www_authenticate"])).toContain("Bearer");
-});
-
-test("no backup outlives an erased account by six days: the disk's copies are kept 5 (57.5)", () => {
-  const fly = readFileSync(join(root, "fly.toml"), "utf8");
-  expect(Number(/^\s*snapshot_retention\s*=\s*(\d+)/m.exec(fly)?.[1])).toBeLessThanOrEqual(5);
 });
 
 test("started again with another key, old data stays closed and sign-in starts fresh (66.2)", async () => {

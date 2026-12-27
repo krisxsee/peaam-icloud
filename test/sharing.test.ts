@@ -104,6 +104,17 @@ describe("shared folders", () => {
     expect([read.error, /not found/i.test(read.text), read.text.includes("shared words")]).toEqual([true, true, false]);
     expect((await user.call("search", { query: "shared words" })).text).not.toContain("ZedOpen");
   }, 15_000);
+  test("a partly ticked folder the AI moves into a fully ticked one keeps what was unticked private (53.2)", async () => {
+    for (const [name, ticked] of [["carried-in", ["Work", "Open", "Home"]], ["carried-deep", ["Work", "Open", "Deep", "Home"]]] as const) {
+      const user = await tree(name);
+      await user.tick(...ticked);
+      const before = await user.sees();
+      expect((await user.call("move", { reference: "folder:Work", folder: "folder:Home" })).error).toBe(false);
+      await sleep(1100);
+      expect((user.zone.get("Work")!.fields.ParentFolder as any).value.recordName).toBe("Home");
+      expect(await user.sees()).toBe(before);
+    }
+  }, 30_000);
   test("a shared folder deleted on a device reads as not found on the next call", async () => {
     const user = await tree("gone");
     await user.tick("Home", "Open");
@@ -169,7 +180,7 @@ describe("private folders", () => {
     const followed = await user.call("read", { reference: `note:${id}` });
     expect([followed.error, followed.text.includes("Kettle"), followed.text.includes("quokka")]).toEqual([true, false, false]);
   }, 15_000);
-  test("of a folder never shared only the name is kept: no note text or drawings (53.7)", async () => {
+  test("of a folder never shared only the name is kept: no note text, tags or drawings (53.7)", async () => {
     // The notes are written on a device into a private folder: made by another account, their records moved here.
     const maker = cloud("maker"), user = cloud("keeper");
     maker.folder("Away");
@@ -190,6 +201,7 @@ describe("private folders", () => {
     const held = JSON.stringify([notes, table, kept.keys(user.id, "").filter((k) => k.includes(made))]);
     expect(held).not.toMatch(/zanzibar|quokka|wombat/i);
     expect(db.query("SELECT key FROM kept WHERE account_id = ? AND instr(key, ?)").all(user.id, made)).toEqual([]);
+    expect(JSON.stringify(kept.keys(user.id, "").map((key) => kept.get(user.id, key)))).not.toMatch(/zanzibar|quokka|wombat/i);
   }, 15_000);
   test("a shared folder with a private one inside is moved and renamed: the private one stays closed to every tool (53.8)", async () => {
     const user = await tree("carried"), id = user.notes.Closed!;
@@ -231,14 +243,16 @@ describe("private folders", () => {
   test("unticking a folder takes its text and earlier versions off Peaam's disk (56.3)", async () => {
     const user = await tree("unkept"), id = await secretIn(user);
     const read = async (args: object = {}) => (await user.call("read", { reference: `note:${id}`, ...args })).text;
-    const version = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/.exec((await user.call("edit", { reference: `note:${id}`, edits: [{ old: "stairs", new: "porch" }] })).text)![0];
+    const version = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/.exec((await user.call("edit", { reference: `note:${id}`, edits: [{ old: "stairs", new: 'porch\n<svg viewBox="0 0 768 100"><rect x="10" y="10" width="50" height="50" fill="#c33"/></svg>' }] })).text)![0];
     expect(await read({ history: true })).toContain(version);
     const keys = () => db.query<{ key: string }, [string, string]>("SELECT key FROM kept WHERE account_id = ? AND instr(key, ?)").all(user.id, id).map((r) => r.key);
-    expect([noteIndex.text(user.id, id) !== null, keys().length > 0]).toEqual([true, true]);
+    await read({ svg: true });
+    const drawings = () => db.query<{ key: string }, [string]>("SELECT key FROM kept WHERE account_id = ? AND (key LIKE 'parts:%' OR key LIKE 'paperfile:%')").all(user.id);
+    expect([noteIndex.text(user.id, id) !== null, keys().length > 0, drawings().length > 0]).toEqual([true, true, true]);
     await user.tick("Work", "Open");
     await user.call("search", {});
     await sleep(1100);
-    expect([noteIndex.text(user.id, id), keys()]).toEqual([null, []]);
+    expect([noteIndex.text(user.id, id), keys(), drawings()]).toEqual([null, [], []]);
     expect(noteIndex.loadNotes(user.id).filter((n) => n.id === id).map((n) => [n.title, n.snippet])).toEqual([["", ""]]);
     await user.tick("Work", "Open", "Closed", "Deep");
     await sleep(1100);

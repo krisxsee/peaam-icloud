@@ -4,7 +4,7 @@ import { getCookie, setCookie } from "hono/cookie";
 import { UA, absorbCookies, cookieHeader, createSession, endSession, getSession, type Session } from "./session";
 import { accounts, signinFails, webSessions } from "../store";
 import { lookupHash } from "../crypto";
-import { accountLogin, AppleClient } from "./client";
+import { accountLogin, AppleClient, Unreachable } from "./client";
 import { dropIndex, resumeIndex } from "../core/index";
 import { WEB_COOKIE, WEB_COOKIE_OPTIONS } from "../config";
 import { alert } from "../alert";
@@ -72,12 +72,15 @@ function appleHeaders(s: Session, extra?: Record<string, string>): Record<string
   };
 }
 
+// A request that gets no answer says so, apart from a fault of this service.
+const answer = (request: Promise<Response>) => request.catch((e) => { throw new Unreachable(true, e); });
+
 async function appleFetch(s: Session, path: string, init: { method?: string; body?: unknown; extra?: Record<string, string> } = {}): Promise<Response> {
-  const res = await fetch(`${APPLE_AUTH}${path}`, {
+  const res = await answer(fetch(`${APPLE_AUTH}${path}`, {
     method: init.method ?? (init.body === undefined ? "GET" : "POST"),
     headers: appleHeaders(s, init.extra),
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
-  });
+  }));
   absorbHeaders(s, res);
   return res;
 }
@@ -131,6 +134,12 @@ function blockedFor(keys: string[]): string | null {
 
 export const authRoutes = new Hono<Env>();
 
+authRoutes.onError((e, c) => {
+  if (!(e instanceof Unreachable)) throw e;
+  refused("no answer", e.cause instanceof Error ? e.cause.message : e.cause);
+  return c.json({ ok: false, error: "Apple can't be reached. Try again in a minute." }, 502);
+});
+
 authRoutes.use("*", async (c, next) => {
   if (c.req.path.endsWith("/start")) return next();
   const body = await c.req.json().catch(() => null);
@@ -154,9 +163,9 @@ authRoutes.post("/start", async (c) => {
   if (wait) return c.json({ ok: false, error: wait }, 429);
   const { sid, session } = createSession(accountName);
 
-  const initRes = await fetch(`${APPLE_AUTH}/authorize/signin?widgetKey=${WIDGET_KEY}`, {
+  const initRes = await answer(fetch(`${APPLE_AUTH}/authorize/signin?widgetKey=${WIDGET_KEY}`, {
     headers: appleHeaders(session),
-  });
+  }));
   absorbHeaders(session, initRes);
   await appleFetch(session, "/federate", { body: { accountName: session.accountName } });
 
@@ -272,7 +281,7 @@ authRoutes.post("/account-login", async (c) => {
   // A page from before the account key existed sends none.
   if (typeof body.vault !== "string" || !body.vault) return c.json({ ok: false, error: "This page changed. Reload it and sign in again." });
   const clientId = crypto.randomUUID();
-  const res = await accountLogin(s.jar, clientId, s.headers["X-Apple-Session-Token"] ?? "", s.trustToken);
+  const res = await answer(accountLogin(s.jar, clientId, s.headers["X-Apple-Session-Token"] ?? "", s.trustToken));
   const data: any = await res.json().catch(() => null);
   if (!res.ok || !data?.dsInfo?.dsid || data.hsaChallengeRequired) {
     refused("iCloud", res.status);

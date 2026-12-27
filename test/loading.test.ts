@@ -217,7 +217,7 @@ test("while Apple is down, AI says so, nothing is lost, and the user stays signe
   expect(found).toContain("Ferry times");
   expect(found).toMatch(/Apple (?!Notes)/);
   const outcome = /on its way|saving/i.test(made) ? next : made;
-  expect(outcome).toMatch(/not (done|sure|saved|confirm)|nothing was (changed|saved)|did not|didn't|may or may not/i);
+  expect(outcome).toMatch(/not (done|saved|confirm)|nothing was (changed|saved)|did not|didn't|send the same call again/i);
   for (const reply of [found, made, next]) expect(reply).not.toContain("/settings");
   await pause(1100);
   const back = await call("search", { query: "ferry" });
@@ -239,6 +239,51 @@ test("while Apple is slow, search says so, and a new note lands once (58.1)", as
   await pause(3500);
   expect(await call("search", { query: "boat trip" })).toContain("Boat trip");
   expect(store.of("Note").length).toBe(2);
+}, 30_000);
+
+test("when Apple takes a save and never confirms it, AI hears Apple is busy and to send again, and sending again makes no second copy (58.6)", async () => {
+  const { store, call } = await ferry("unconfirmed"), answer = store.answer.bind(store);
+  const boat = { folder: "Ideas", markdown: "# Boat trip\nEggs" }, notes = () => store.of("Note").length;
+  // Apple saves the note, then nothing comes back from it, to this request or any later one.
+  let silent = false;
+  store.answer = async (operation, body) => {
+    if (!silent && operation !== "records/modify") return answer(operation, body);
+    if (!silent) await answer(operation, body);
+    silent = true;
+    throw new TypeError("Unable to connect. Is the computer able to access the url?");
+  };
+  const spied = Bun.sleep, timer = globalThis.setTimeout, timeout = AbortSignal.timeout;
+  // Peaam gives up after about 3 minutes of retries, so every long wait runs much faster.
+  const fast = (ms: number) => (ms >= 500 ? ms / 100 : ms);
+  globalThis.setTimeout = ((fn: () => void, ms = 0, ...args: []) => timer(fn, fast(ms), ...args)) as typeof setTimeout;
+  Bun.sleep = ((ms: number) => spied(ms >= 500 ? ms / 10 : ms)) as typeof Bun.sleep;
+  AbortSignal.timeout = (ms) => timeout.call(AbortSignal, fast(ms));
+  const said: string[] = [], unsure = /busy and didn't answer\. Send the same call again/;
+  try {
+    said.push(await call("create", boat));
+    // The retries give up after a few seconds here; the next call then hears how the save ended.
+    for (let i = 0; i < 15 && !/didn't answer for|did not go through/.test(said.at(-1)!); i++) {
+      await new Promise((done) => timer(done, 1500));
+      said.push(await call("search", { query: "ferry" }));
+    }
+  } finally {
+    Object.assign(globalThis, { setTimeout: timer });
+    Bun.sleep = spied;
+    AbortSignal.timeout = timeout;
+  }
+  expect(notes()).toBe(2);
+  expect(said.at(-1)).toMatch(unsure);
+  for (const reply of said) {
+    expect(reply).not.toMatch(/nothing was (changed|saved)|not (done|saved)/i);
+    expect(reply).not.toContain("/settings");
+  }
+  // Apple answers again, and the AI sends the same note once more.
+  store.answer = answer;
+  await pause(1100);
+  await call("create", boat);
+  await pause(1100);
+  await call("search", { query: "boat trip" });
+  expect(notes()).toBe(2);
 }, 30_000);
 
 test("\"yesterday\" is the user's own day when the AI passes their offset (8.3)", async () => {

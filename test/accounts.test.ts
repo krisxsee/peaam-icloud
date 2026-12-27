@@ -226,6 +226,15 @@ test("no log line or sent report holds a title, text, name, path or email, and a
     const words = /zanzibartitle|marmaladetext|pelicantext|walrus|quokkafolder|ocelotname|leaky@example\.test/gi;
     expect([report.match(words), log.match(words)]).toEqual([null, null]);
   } finally { await host.stop(); rmSync(sent, { force: true }); }
+  // Right after a restart, as after a deploy, a report still carries the calls made before it.
+  writeFileSync(addon, `export default () => ({ visit: async () => null, handle: async () => new Response(null, { status: 404 }), access: () => null, report: async (user, report) => { await Bun.write(${JSON.stringify(sent)}, JSON.stringify(report)); return "sent"; } });`);
+  const restarted = await start("src/server.ts", dir);
+  rmSync(addon);
+  try {
+    await fetch(`${restarted.url}/mcp`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "report_problem", arguments: { kind: "bug", summary: "Still failing" } } }) });
+    const { calls } = JSON.parse(readFileSync(sent, "utf8")) as { calls: string[] };
+    expect([calls.some((c) => / edit \d+ms /.test(c)), calls.length <= 20]).toEqual([true, true]);
+  } finally { await restarted.stop(); rmSync(sent, { force: true }); }
   const heard: Fault[] = [];
   hearAlerts((f) => heard.push(f));
   alert("read", new Error(`Note "zanzibar plan" of 'zanzibar' and “zanzibar” for zanzibar@example.test failed`));

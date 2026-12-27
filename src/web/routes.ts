@@ -9,7 +9,7 @@ import { sha256 } from "../crypto";
 import { allowBridge, connectedApp, foreign, issueCode, resolveClient, returnsTo } from "../oauth";
 import { addon, addonUser } from "../addon";
 import { accounts, grants, kept, oauth, webSessions, type Account, type Grant } from "../store";
-import { connectPage, consentPage, expiredPage, foldersPage, settingsPage, signInPage, termsPage, webAccessPage } from "./pages";
+import { connectPage, consentPage, expiredPage, foldersPage, isKnown, settingsPage, signInPage, termsPage, webAccessPage } from "./pages";
 
 type Env = { Variables: { account: Account } };
 
@@ -87,7 +87,7 @@ webRoutes.post("/oauth/authorize", async (c) => {
   const form = await c.req.parseBody({ all: true });
   const q = Object.fromEntries(Object.entries(form).filter(([, v]) => typeof v === "string")) as Record<string, string>;
   // The AI's request without the answer: opening it again signs in if needed and returns to the picker.
-  const { decision: _, folder: __, ...asked } = q;
+  const { decision: _, folder: __, trusted, ...asked } = q;
   const account = webSessions.account(getCookie(c, WEB_COOKIE));
   const client = q.client_id ? await resolveClient(q.client_id) : null;
   if (!account || !client || !q.redirect_uri || !returnsTo(client, q.redirect_uri) || !q.code_challenge) {
@@ -106,8 +106,9 @@ webRoutes.post("/oauth/authorize", async (c) => {
   }
   if (account.apple_status !== "ok") return c.redirect("/settings");
   const ticked = tickedFolders(form);
-  // Allow with nothing ticked would connect an AI that sees nothing: back to the picker instead.
-  if (!ticked.size) return c.redirect(`/oauth/authorize?${new URLSearchParams(asked)}`);
+  // An app at an unknown address needs the user's tick. Allow with nothing ticked would connect an AI that sees nothing:
+  // both go back to the picker instead.
+  if ((!isKnown(new URL(q.redirect_uri)) && !trusted) || !ticked.size) return c.redirect(`/oauth/authorize?${new URLSearchParams(asked)}`);
   const { client: apple, index, tree } = await loadTree(account.id);
   grants.replace(account.id, grantsFromSelection(account.id, index, tree, ticked));
   kept.delete(account.id, "revoked");
@@ -227,7 +228,8 @@ webRoutes.get("/settings", async (c) => {
   if (live.length < current.length && complete) grants.replace(account.id, live);
   const revoked = !!kept.get(account.id, "revoked");
   if (!(complete ? live : current).length && !needs && !revoked) return c.redirect("/folders");
-  return c.html(settingsPage({ account: accounts.get(account.id)!, grants: live, shared: allowedFromGrants(live, index), tree: nodes, lastCall: kept.get<number>(account.id, "last_call"), apps: await Promise.all(oauth.clients(account.id).map(connectedApp)), building, needs, revoked, next, mark: treeMark(index), access: addon?.access(addonUser(account)) ?? null, devices: devices(c, account), open: c.req.query("open") }));
+  // While folders still arrive, one not here yet is still shared.
+  return c.html(settingsPage({ account: accounts.get(account.id)!, grants: complete ? live : current, shared: allowedFromGrants(live, index), tree: nodes, lastCall: kept.get<number>(account.id, "last_call"), apps: await Promise.all(oauth.clients(account.id).map(connectedApp)), building, needs, revoked, next, mark: treeMark(index), access: addon?.access(addonUser(account)) ?? null, devices: devices(c, account), open: c.req.query("open") }));
 });
 
 // Disconnect ends one app: its tokens stop on the next call, the others keep working.

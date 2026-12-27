@@ -25,7 +25,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - When that site is outside this computer and isn't a known AI app, its address is the title, and Allow works only after the user ticks that they started this themselves.
 - When Apple needs something, such as new terms or an approval, the user learns what, and folder choices stay.
 - When iCloud web access is off, only that user sees how to turn it on, and Try again continues.
-- A failed sign-in shows one reason: Apple is busy or refused, wrong password, account locked at Apple, or device limit.
+- A failed sign-in shows one reason: Apple is busy or refused, Apple can't be reached, wrong password, account locked at Apple, or device limit.
 - When Apple refuses an account already signed in on 3 devices, the reason is the device limit.
 - Only a clear refusal from Apple signs the user out, never an outage.
 - When the connection to Apple ends, the AI gets the settings link to pass on.
@@ -43,7 +43,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - What the user hasn't shared stays private, even when an AI moves the folder around it.
 - One choice covers every connected AI. Notes starts ticked.
 - Ticking a folder ticks what is inside, and any of it can be unticked.
-- A folder ticked whole also shares folders added to it later.
+- A folder ticked whole also shares folders the user adds or moves into it later.
 - When a folder is unticked or an app disconnected, access ends on the next call.
 - When everything is unticked, AIs stay connected and see nothing.
 - Notes other people shared with the user can't be reached yet, and the AI says so when asked for one.
@@ -59,13 +59,13 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - Only what was asked changes. What was written reads back the same, and writing a note back as read changes nothing.
 - What a device made stays as the device made it, after any number of edits from both sides.
 - A change lands whole or not at all, and once, even when resent, when Apple is down or slow, or when Peaam restarts in the middle.
-- Every reply says on its way, done, not done or not sure.
+- Every reply says on its way, done, not done, or busy and to send the same call again.
 - A change is answered as soon as it is checked, before Apple saves it. When Apple then doesn't take it, the AI hears so on its next call.
 - When a change removes something the user wrote, the reply names it.
 - When iCloud storage is full, nothing of the change is saved, and the AI hears it with the file that doesn't fit and how to free space.
 - When a note changed since the AI read it, both changes land.
 - When both changed the same line, the user's wins and the reply shows both.
-- When two chats edit one note, the same rules hold, but a rewrite of the whole note wins over the other chat's change.
+- When two chats edit one note, the same rules hold, the first change counting as the user's, but a rewrite of the whole note wins over the other chat's change.
 - AI can't open locked notes or their earlier versions.
 ## Undo
 - For 7 days, the user can bring back an earlier version of a note exactly as it was, files included. Past 50 MB in one account, the oldest go sooner.
@@ -89,7 +89,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 Read and write what Apple Notes has:
 - **Text:** headings H1 to H3, **bold**, *italic*, ~~strikethrough~~, <u>underline</u>, quote, divider (iOS 27+), indented lines.
 - **Lists:** bullet, dashed, numbered, checklist with done state.
-- **Color and code:** five highlight colors, orange by default, code block that keeps its language.
+- **Color and code:** five highlight colors, orange by default, code block.
 - **Tables:** inline styles in cells, rows and columns added and removed.
 - **Links:** plain, small or large preview, small by default. Note links follow renames. Hashtags are real tags, and #café and #cafe are one.
 - **Math:** written as plain text, an expression with its result; Apple Notes works out and updates the answers on a device.

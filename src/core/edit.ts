@@ -7,7 +7,8 @@ import { labelOf } from "../apple/codec/uti";
 const EditSchema = z.object({
   old: z.string().optional(),
   new: z.string(),
-  all: z.boolean().optional(),
+  // A flag written as text counts, as some apps send it so.
+  all: z.preprocess((v) => (v === "true" ? true : v === "false" ? false : v), z.boolean().optional()),
 });
 export type Edit = z.infer<typeof EditSchema>;
 // One edit or a list: models send both.
@@ -35,7 +36,7 @@ export const DRAWING_LINE = new RegExp(`^${DRAWING_EMBED}$`);
 /** A drawing as one line of the note, with the agent's svg in hex. */
 export const drawingLine = (svg: string) => `![Drawing](drawing:${Buffer.from(svg).toString("hex")})`;
 // A name on one line without brackets, which would end it early.
-const label = (name: string) => name.replace(/[\[\]]/g, "").replace(/\s+/g, " ").trim();
+export const label = (name: string) => name.replace(/[\[\]]/g, "").replace(/\s+/g, " ").trim();
 export const fileDisplay = (name: string, id: string, size?: ViewSize) => `![${label(name)}](attachment:${id}${size ? ` "${size}"` : ""})`;
 export const cardDisplay = (title: string, url: string, size: ViewSize) => `![${label(title)}](${url} "${size}")`;
 // Every card on its own line as read shows it: title, address, optional size.

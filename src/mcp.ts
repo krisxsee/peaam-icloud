@@ -97,11 +97,14 @@ function sectionsOf(body: string, wanted: string[]): { text: string; unfit: stri
   for (const name of wanted) {
     const want = plain(name.replace(/^\s*#+/, ""));
     if (!want) continue;
-    const at = [(t: string) => t === want, (t: string) => words(want).trim() !== "" && words(t).includes(words(want)), (t: string) => t.includes(want)].map((fits) => headings.findIndex((h) => fits(h.text))).find((i) => i >= 0);
-    if (at === undefined) { unfit.push(name); continue; }
-    whole.add(at);
-    for (let i = at + 1; i < headings.length && headings[i]!.level > headings[at]!.level; i++) whole.add(i);
-    for (let i = at - 1, level = headings[at]!.level; i >= 0; i--) if (headings[i]!.level < level) { level = headings[i]!.level; above.add(i); }
+    const found = [(t: string) => t === want, (t: string) => words(want).trim() !== "" && words(t).includes(words(want)), (t: string) => t.includes(want)].map((fits) => headings.flatMap((h, i) => (fits(h.text) ? [i] : []))).find((all) => all.length);
+    if (!found) { unfit.push(name); continue; }
+    // A heading that repeats brings each of its sections.
+    for (const at of found) {
+      whole.add(at);
+      for (let i = at + 1; i < headings.length && headings[i]!.level > headings[at]!.level; i++) whole.add(i);
+      for (let i = at - 1, level = headings[at]!.level; i >= 0; i--) if (headings[i]!.level < level) { level = headings[i]!.level; above.add(i); }
+    }
   }
   if (!whole.size) return { text: body, unfit };
   return { text: headings.map((h, i) => (whole.has(i) ? body.slice(h.index, headings[i + 1]?.index) : above.has(i) ? `${h.line}\n\n` : "")).join("").trimEnd(), unfit };
@@ -117,15 +120,15 @@ function fail(message: string) {
 // When the host files reports, a fault ends by pointing the AI to report_problem.
 const REPORT = addon?.report ? " If it keeps happening, offer the user to send a report with report_problem." : "";
 
-// Every answer to a write says done, not done or not sure. `rest` tells why the rest of a change that landed in part did not.
+// Every answer to a write says done, not done, or busy and to send it again. `rest` tells why the rest of a change that landed in part did not.
 function describeError(e: unknown, rest = false): string {
   const none = rest ? "" : " Nothing was changed.";
   if (e instanceof Partly) return `${e.message} ${describeError(e.cause, true)}`;
   if (storageFull(e)) return `Not saved: the user's iCloud storage is full${e instanceof StorageFull && e.file ? `, so ${e.file} does not fit` : ""}.${none} Ask them to free space or get more in iPhone Settings > their name > iCloud, then send the same call again.`;
   if (e instanceof Unreachable) return e.sent
-    ? "Apple can't be reached right now, so this change may or may not be in. Send the same call again: a change already in is not made twice."
+    ? "Apple can't be reached right now. Send the same call again: a change already in is not made twice."
     : `Apple can't be reached right now.${none} Try the same call again in a moment.`;
-  if (e instanceof Unsure) return "Apple did not confirm this change, so it may or may not be in. Send the same call again: a change already in is not made twice.";
+  if (e instanceof Unsure) return "Apple is busy and didn't answer. Send the same call again: a change already in is not made twice.";
   if (e instanceof ReconnectError) return e.message;
   if (e instanceof Gone) return `${e.message} ${GONE}`;
   if (e instanceof Conflict || e instanceof NotFound || e instanceof EditRefused) return e.message;
@@ -142,7 +145,7 @@ function describeError(e: unknown, rest = false): string {
   if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) return `Apple did not answer in time.${none} Try the same call again.`;
   console.error("[tool]", e);
   alert("tool", e);
-  return `Something went wrong on the service, so a change may or may not be in. Send the same call again: a change already in is not made twice.${REPORT}`;
+  return `Something went wrong on the service. Send the same call again: a change already in is not made twice.${REPORT}`;
 }
 
 function renderTree(nodes: FolderNode[], depth = 0): string[] {
@@ -190,10 +193,10 @@ function partOf(body: string, start: number): { shown: string; next?: number } {
 function historyText(ref: string, list: Awaited<ReturnType<typeof noteVersions>>): string {
   if (!list.length) return `${ref} has no versions: nothing changed it through this service in the last 7 days.`;
   const some = (mark: string, lines: string[]) => [...lines.slice(0, 12).map((l) => `  ${mark} ${brief(l)}`), ...(lines.length > 12 ? [`  ${mark} ${lines.length - 12} more lines`] : [])];
-  const all = list.map((v, i) => [`${isoTime(v.at)}, ${ago(v.at)}, ${v.made}${i === list.length - 1 ? ", oldest kept" : ""}:`, ...some("-", v.removed), ...some("+", v.added)].join("\n"));
+  const all = list.map((v, i) => [`${isoTime(v.at)}, ${ago(v.at)}, ${v.made}${i === list.length - 1 ? ", oldest kept" : ""}:`, ...some("-", v.removed), ...some("+", v.added), ...(list[i + 1] ? [`  The note just before this change: ${isoTime(list[i + 1]!.at)}`] : [])].join("\n"));
   let room = NOTE_PART;
   const fit = all.filter((v) => (room -= v.length) > 0), left = all.length - fit.length;
-  return [`${ref}, versions newest first, each with what it changed from the one below it. To go back to before a change, pass edit restore and the time of the version below it; later changes leave and stay here as versions. history with a time reads that version whole, with the files the note no longer has, so look there before you restore. When several fit the request, restore the latest, then name the others by when they were and what changed, and offer them.`,
+  return [`${ref}, changes newest first, - for what left and + for what came. To go back, pass edit restore and the time a change gives for the note just before it; later changes leave and stay here as versions. What the user wants back stood until the newest change that shows it under -, so restore the note just before that change. history with a time reads that version whole, with the files the note no longer has, so look there before you restore. When older versions fit the request too, name them after restoring, by when they were and what changed, and offer them.`,
     ...fit, ...(left ? [`${left} older version(s) not shown: ${list.slice(fit.length).map((v) => isoTime(v.at)).join(", ")}.`] : [])].join("\n");
 }
 // A version's age, since the user's time zone is unknown.
@@ -264,11 +267,9 @@ function noteOutcome(accountId: string, call: string | null) {
 
 // Calls a report carries.
 const RECENT = 20;
-function remember(accountId: string, line: string) {
-  const l = loadIndex(accountId).recent;
-  l.push(`${new Date().toISOString().slice(0, 19)}Z ${line}`);
-  if (l.length > RECENT) l.shift();
-}
+// Kept on disk, so a report sent right after a restart still has them, as long as the call log.
+const recentCalls = (accountId: string) => kept.get<string[]>(accountId, "recent") ?? [];
+const remember = (accountId: string, line: string) => kept.put(accountId, "recent", [...recentCalls(accountId), `${new Date().toISOString().slice(0, 19)}Z ${line}`].slice(-RECENT), 90 * 86_400_000);
 /** Why a call failed, in one line: quotes hold a note's words, titles and paths, so the text from a quote on is dropped. A quote that opens the line is dropped alone. */
 const reason = (reply: string) => scrub(reply.split("\n", 1)[0]!.replace(/^".*"|".*/, '"…"')).slice(0, 160);
 /** Names a refusal by its kind only, so a report carries no titles, paths or words the AI sent. */
@@ -410,12 +411,12 @@ function buildServer(account: string | null, fits = true): McpServer {
       const [afterMs, beforeMs] = days as [number, number], start = cursor ? Number(cursor) || 0 : 0;
       const scopeIn = (index: AccountIndex, allowed: Set<string>) => { const id = folder && findFolder(index, allowed, folder); return !folder ? allowed : id ? scopeOf(index, allowed, id) : null; };
       const among = (index: AccountIndex, scope: Set<string>) => [...index.notes.values()].filter((n) => scope.has(n.folderId) && (!afterMs || n.modified >= afterMs) && (!beforeMs || n.modified < beforeMs) && (!type || n.embeds?.some((e) => kindOf(e.uti) === type)));
-      // The first matches that fit whole, or those the query names when it names any. One named by its whole title comes at any length, cut as read cuts it.
-      const bestOf = (hits: { note: NoteMeta }[]) => {
+      // The first matches worth their whole text, as far as they fit, or those the query names when it names any. One named by its whole title comes at any length, cut as read cuts it.
+      const bestOf = (hits: { note: NoteMeta; apt: boolean }[]) => {
         if (!query || start) return [];
-        const first = hits.slice(0, WHOLE).map((h) => h.note), asked = first.filter((n) => namedBy(n.title, query));
+        const first = hits.slice(0, WHOLE), asked = first.filter((h) => namedBy(h.note.title, query));
         let room = WHOLE_TEXT;
-        return (asked.length ? asked : first).filter((n, i) => {
+        return (asked.length ? asked : first.filter((h) => h.apt)).map((h) => h.note).filter((n, i) => {
           // A note whose text isn't at hand has no size to go by.
           const fits = (n.text.size > 0 && n.text.size <= room) || (!i && (asked.length > 0 || titled(n.title, query)));
           if (fits) room -= n.text.size;
@@ -695,12 +696,16 @@ function buildServer(account: string | null, fits = true): McpServer {
     const said = told.map((r) => (r instanceof Error ? "" : line(r).split("\n", 1)[0]!));
     follow(accountId, said.filter(Boolean).join(" ").slice(0, 300), told.some((r) => !(r instanceof Error) && ctx.index.folders.has(r.id)) ? null : told.flatMap((r) => (r instanceof Error ? [] : [r.id])), async (job) => {
       let todo = list.map((_, i) => i).filter((i) => !(told[i] instanceof Error)), again: Promise<Result[]> = done.then((r) => todo.map((i) => r[i]!));
+      // Items an attempt sent to Apple without hearing back: they may be in, whatever a later attempt says.
+      const maybeIn = new Set<number>();
       for (const pause of [...PAUSES, 0]) {
         const results = await (job.now = again), failed: number[] = [];
         if (!accounts.get(accountId)) return;
         todo.forEach((i, n) => {
           const r = results[n]!, was = told[i] as WriteResult;
+          if (r instanceof Unsure || (r instanceof Unreachable && r.sent)) maybeIn.add(i);
           if (r instanceof Error && pause && passing(r)) failed.push(i);
+          else if (r instanceof Error && maybeIn.has(i) && passing(r)) tellNext(accountId, `Apple didn't answer for an earlier change, though its reply said it would go in. ${said[i]}\n${describeError(new Unsure())}`);
           else if (r instanceof Error) tellNext(accountId, `An earlier change did not go through, though its reply said it would. ${said[i]}\n${describeError(r)}`);
           else if (r.changed && r.summary !== was.summary) tellNext(accountId, `An earlier change went in differently from its reply:\n${line(r)}`);
         });
@@ -908,7 +913,7 @@ function buildServer(account: string | null, fits = true): McpServer {
       if (sent.length >= REPORTS) return fail(`This account already sent ${REPORTS} reports today. Tell the user it can wait until tomorrow, or they can write at ${BASE_URL}/feedback.html.`);
       const user = accounts.get(accountId);
       if (!user) return fail("Sign in again first.");
-      const said = await addon!.report!(addonUser(user), { kind, summary: scrub(summary), code, calls: [...loadIndex(accountId).recent] }).catch((e) => { alert("report", e); return "error" as const; });
+      const said = await addon!.report!(addonUser(user), { kind, summary: scrub(summary), code, calls: recentCalls(accountId) }).catch((e) => { alert("report", e); return "error" as const; });
       if (said === "sent") { reports.set(accountId, [...sent, now]); return { content: [{ type: "text" as const, text: `Sent. Tell the user the report is with Peaam's team, with support code ${code}.` }] }; }
       if (said === "busy") return fail("Peaam is getting many reports right now. Tell the user to try again later.");
       return fail(`The report didn't go through. Tell the user they can write at ${BASE_URL}/feedback.html and mention support code ${code}.`);

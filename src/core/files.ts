@@ -16,7 +16,7 @@ export type FileJob = { url?: string; id: string; name: string; type: string; ow
 // How many characters a page read as a picture counts as.
 export const PICTURE = 6_000;
 /** What the worker that opens files gets: a file's bytes, type and the name it goes by. */
-export type Opening = Pick<FileJob, "id" | "side" | "room" | "from"> & { bytes: Uint8Array; type: string; name: string };
+export type Opening = Pick<FileJob, "id" | "side" | "room" | "from"> & { bytes: Uint8Array; type: string; name: string; /** Only a PDF's words are wanted. */ words?: boolean };
 
 export const text = (t: string): Block => ({ type: "text", text: `\n\n${t}` });
 
@@ -74,6 +74,18 @@ export const placedPicture = async (paper: Paper, before: Uint8Array): Promise<U
 };
 /** A picture's size as shown; none when it is damaged. */
 export const pictureSize = async (bytes: Uint8Array): ReturnType<typeof sizeOf> => (FILES_URL ? await (await away("/size", bytes as Uint8Array<ArrayBuffer>, AbortSignal.timeout(20_000))).json() as Awaited<ReturnType<typeof sizeOf>> : sizeOf(bytes));
+
+/** The words inside a PDF, for search; none when it doesn't open. */
+export async function pdfWords(bytes: Uint8Array): Promise<string> {
+  try {
+    if (FILES_URL) return await (await away("/words", bytes as Uint8Array<ArrayBuffer>, AbortSignal.timeout(20_000))).text();
+    const [got] = await holding(() => opening(() => opened({ bytes, words: true, type: "com.adobe.pdf", name: "", id: "", room: 0, from: 1 })));
+    return got?.type === "text" ? got.text : "";
+  } catch (e) {
+    console.warn("[file] words", e instanceof Error ? e.message : e);
+    return "";
+  }
+}
 
 /** The answer header in which a file server names a file that failed or took too long. */
 export const FAULT = "x-fault";

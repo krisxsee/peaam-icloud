@@ -11,13 +11,14 @@ import {
   normalizeSpans,
   PLAIN_STYLE,
   trimTrailingWhitespace,
+  unindented,
   type FormatParagraph,
   type InlineSpan,
   type ParagraphKind,
 } from "./noteFormat.js";
 import { ListLayout } from "./listLayout.js";
 import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "./noteAttachments.js";
-import { isLanguage, isPlain, markdown, parseNoteMarkdown } from "./parseNoteMarkdown.js";
+import { isPlain, markdown, parseNoteMarkdown } from "./parseNoteMarkdown.js";
 
 // remark-stringify escapes every symbol that could be syntax somewhere. These are plain text where they stand:
 const INERT = new RegExp(
@@ -63,9 +64,9 @@ const HEADING_DEPTHS: Partial<Record<ParagraphKind, 1 | 2 | 3>> = {
 
 /** Renders markdown that parses back to the same note, with tags on lines where markdown's symbols would misread, and on those in `tagged`. */
 export function renderNoteMarkdown(rawParagraphs: readonly FormatParagraph[], tagged: readonly boolean[] = []): string {
-  const paragraphs = rawParagraphs.map(trimTrailingWhitespace);
+  const paragraphs = rawParagraphs.map((paragraph) => unindented(trimTrailingWhitespace(paragraph)));
   const rendered = renderLines(paragraphs, tagged);
-  const back = parseNoteMarkdown(rendered).paragraphs;
+  const back = parseNoteMarkdown(rendered).paragraphs.map(unindented);
   const misread = paragraphs.map((paragraph, i) => !readsAlike(paragraph, back[i]));
   return misread.includes(true) ? renderLines(paragraphs, misread.map((m, i) => m || !!tagged[i])) : rendered;
 }
@@ -97,9 +98,7 @@ function renderLines(paragraphs: readonly FormatParagraph[], tagged: readonly bo
       const code = paragraphs.slice(i, end).map((p) => p.text);
       // The fence outgrows every run of backticks inside it.
       const fence = "`".repeat(Math.max(3, ...code.flatMap((text) => text.match(/`+/g) ?? []).map((run) => run.length + 1)));
-      if (code.length > 1 && isLanguage(code[0]!)) code[0] = fence + code[0]!;
-      else code.unshift(fence);
-      [...code, fence].forEach(push);
+      [fence, ...code, fence].forEach(push);
       lists.close();
       i = end - 1;
       continue;

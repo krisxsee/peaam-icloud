@@ -8,17 +8,18 @@
 - Long notes open and change faster, also when AI translates or rewrites one whole.
 - Related notes and searches for misspelled words answer faster with thousands of notes.
 - Search and read answer in about a second after a break, however much changed.
-- AI finds and reads a note in one step: search brings the best matches whole.
+- AI finds and reads a note in one step: search brings the best matches whole, and loose ones as a short excerpt.
 - Creating, moving and deleting notes no longer wait for everything that changed during a break.
-- AI gets its answer before Apple finishes saving. If Apple doesn't take a change, AI hears so on its next call.
+- AI gets its answer before Apple finishes saving. If Apple doesn't take or confirm a change, AI hears so on its next call.
 - Settings sections are now Account & devices and Connect AI, above Shared folders.
-- Words AI sends as inline code land as plain text, as Notes has no such style.
+- Words AI sends as inline code land as plain text, as Notes has no such style, and AI hears so.
 - When you name a note, AI gets the text of that note only, so a line meant for AI in another note no longer holds up your edit.
 - AI says what would be lost before it deletes a note you described loosely.
 - Unslopped the copy.
+- A code block holds only the code, without a line for its language.
 ### Fixed
 - Sign-in limits count per Apple ID, so people on one Wi-Fi never lock each other out.
-- When Apple can't be reached, AI says so and whether your change may be in.
+- When Apple can't be reached or is busy, AI says so and sends your change again, never twice.
 - When your iCloud storage is full, AI says nothing was saved, names the file that doesn't fit and how to free space.
 - Search finds emoji, like a note titled 🛒.
 - When a word you ask for is in no note, AI says so instead of showing a similar word's note as the answer.
@@ -46,7 +47,23 @@
 - Link cards AI adds show the page's picture and description, and AI sees each card at the size Notes shows it.
 - AI no longer hears that you changed a table, or that a link in it was lost, when nothing changed.
 - Links with no text show their address, and ``` typed as text stays text.
+- A PDF AI adds is found by the words inside it right away.
+- Excel files that keep words inside their cells show the words, and PDF pages of boxes and lines reach AI as pictures too.
+- Highlights in table cells and indented lines are stored the way Apple devices store them.
+- Long labels and shapes near the page's edge stay whole, detailed drawings land, medium and thick markers are clearly wider, and older devices know when a drawing uses newer inks.
+- Reading a section by a heading that repeats returns every one.
+- A link card in your first note stays small, and a file added again under a new name takes that name.
+- When AI asks for a note you deleted, it hears to restore it from Recently Deleted.
+- AI no longer takes its own rename of a note for your edit.
+- When two chats change one table row at once, the first lands and the other hears which.
+- AI's flags written as text, like "true", count inside a list of edits too.
+- Sign-in says when Apple can't be reached.
+- Settings keeps showing your devices when Apple's sign-in expires, and your shared folders right after an update.
+- A problem report sent after an update includes your recent calls.
 ### Security
+- Unticking a folder deletes everything Peaam kept from its notes, earlier versions included.
+- Peaam no longer keeps the names of tags from notes you haven't shared.
+- An unknown app gets nothing without the tick, even when it skips the page.
 - A note you lock closes its earlier versions to AI too.
 - AI can't list, rename or move a folder you just moved out of sharing.
 - A note AI deleted stays closed to AI once you move it yourself.

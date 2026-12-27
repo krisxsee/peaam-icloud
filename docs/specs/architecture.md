@@ -18,15 +18,19 @@ Everything a user wrote or signs in with is sealed with the account's key or has
 | --- | --- |
 | Apple ID, session, trust token | Account |
 | Shared folders | Until changed |
-| Index: all folders, tags, shared text, search table | Text and table drop on untick |
+| Index: all folders, the text and tags of shared notes, search table | Text, tags and table drop on untick |
+| The account's tag names, as keyed hashes and never as text, so no tag is made twice | Account |
 | Drawing strokes and the shapes the AI drew, folder order, replica maps, last call | Account |
 | Versions of each note, kept as Undo in [requirements.md](../requirements.md) says | 7 days, and with all else kept for single notes at most 50 MB for each account, the oldest dropped first |
 | Last 10 copies of each note handed out, web file addresses | 1 day |
+| Each account's last 20 calls with note ids, for a report | 90 days |
 | Create retry keys | 10 minutes |
 | OAuth tokens, browser sign-in | Until they expire |
 | Failed sign-in counts | 1 day |
 | Each tool call's time, tool, duration and outcome, with the reason when it failed, cut before any quoted text | 90 days |
 | Requests to Apple for each account, counted by minute, kind and Apple's answer: resends, background work and file transfers too, the sign-in itself left out | 90 days |
+
+Unticking a folder also drops its notes' versions, handed-out copies, drawing shapes, stroke files and PDF words. A note Peaam deleted keeps them while the folder it came from is shared.
 
 An account and all of this lives until the user signs out all devices or 30 idle days.
 ## Keys
@@ -35,16 +39,17 @@ An account and all of this lives until the user signs out all devices or 30 idle
 - Memory holds an open key until the account idles an hour. After a restart, work waits for the account's next request.
 ## Read
 The note decodes into markdown, and each line maps to its place in the note.
+- A math answer a device wrote is an object of its own: it reads as its text, and Peaam writes none.
 - A note that unpacks to over 10 MB is not opened, nor a drawing over 50 MB.
 - A link card's picture opens one at a time. One over 5 MB or 50 megapixels is left out, and the card stands without it.
 - A note read before comes from memory once the change feed says nothing in it changed, files included. Edits start the same way.
 - A first read asks for the note and its files in one request, by the ids the index keeps, and in one more for each 200 records past the first 200.
-- With `FILES_URL` set, files open on servers running `src/files.ts`, sent only Apple's short-lived link. A drawing being read or changed goes there with its bytes, and a picture from the web to be measured. Fly starts and stops them with demand, per `fly.files.toml`. Without it they open here. Either way in a worker, ended with the file after 20 seconds.
+- With `FILES_URL` set, files open on servers running `src/files.ts`, sent only Apple's short-lived link. A drawing being read or changed goes there with its bytes, a picture from the web to be measured, and a new PDF to have its words read. Fly starts and stops them with demand, per `fly.files.toml`. Without it they open here. Either way in a worker, ended with the file after 20 seconds.
 ## Write
 One path for every change. Create edits an empty note. Moves and deletes fetch the notes and sync the folders first.
 1. Base: for whole markdown, the text it was made from, of the last 4 an AI saw whole, the note now for edits, else the newest copy that holds the old text.
 2. Target: the AI's markdown, or the base with edits applied.
-3. Merge base, target and the note now. A table counts as one block, or merges by rows when both changed it.
+3. Merge base, target and the note now. A table counts as one block, or merges by rows when both changed it, its header widening to its widest row. A line both changed stays the user's also when either side moved it. When the AI replaces several lines and the user edited one, none of that replacement lands.
 4. Parse the merged note whole. Unchanged blocks keep what Apple stored. A changed line keeps what stayed of the old line most like it, compared in steps of 20 ms, so a long rewrite doesn't hold up other accounts.
 5. Verify the round trip, keep the version before and what the request is about to do, commit one atomic batch, update the index. The same request sent again within 10 minutes finds its change already in, known by how far Peaam's own replica clock reaches in the note, or in the table when only cells change. It runs again when the user took the change back.
 6. The answer goes out just before the commit. Until the change is in, the call that made it stays on disk, sealed.
@@ -58,6 +63,7 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 - A search table is built, and its words gone through, in steps of 20 ms, so other accounts keep their speed.
 - Text is fetched newest first, 200 notes at a time, up to 50 MB for each account. Older notes keep their title and first line, and get their text back when they change and there is room.
 - File names and text in files have their own column, so a reply names the file that matched. A file changed on a device is read again.
+- A PDF added through Peaam is searchable at once: Apple holds no words for it until a device reads it, so Peaam reads up to 500,000 characters and keeps them sealed, never in Apple's record.
 - SQLite full-text search ranks by BM25. Its table holds the words, open in memory while used and saved sealed. The notes' text stays in the database, and is opened for the page of results shown. A word found nowhere falls back to the closest words in the notes: one letter off from 4 letters, two from 8. The table keeps each word as written for this, besides its English root.
 - Chinese, Japanese, Thai, Lao, Khmer and Burmese are written without spaces: the table holds each letter as a word, so a word is found anywhere inside a line.
 - Related notes share the target's 20 most telling words: frequent in it, in at most a quarter of the others. Two shared words or one shared tag make a match, and tags count double.
@@ -78,7 +84,7 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 - Dead Apple session: renew from the trust token. Only Apple's clear refusal sends the user to settings, and reaches the host as a fault; an outage keeps the session.
 - Apple answers no call of any account for 10 minutes: the host hears of it as a fault.
 - Apple busy: resend up to three times, after the wait it names. Past 10 seconds the AI is told to try later.
-- Apple doesn't confirm a write: read the record again, then send the change again after half a second, 5 seconds, 30 seconds and 2 minutes. After that the next reply says not sure.
+- Apple doesn't confirm a write: read the record again, then send the change again after half a second, 5 seconds, 30 seconds and 2 minutes. After that the next reply says Apple is busy and to send it again.
 - Peaam stops: open calls get 5 seconds and changes on their way 15. One cut off is sent again on the account's next call within 9 minutes. Past that the reply asks the AI to check, since a resend could make it twice.
 - Writes to one account go to Apple one request at a time, waiting ones together, up to 100 records. When Apple refuses a joined request, each goes alone.
 - The note changed meanwhile: refetch once, then refuse.

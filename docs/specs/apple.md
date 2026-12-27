@@ -43,6 +43,7 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - Folder order: `AccountData.MergeableDataEncrypted` for top folders, the parent's `Folder.MergeableDataEncrypted` for subfolders: ids with sort keys, smallest first. Unlisted folders sit above, by name.
 ## Text
 - Highlight: `AttributeRun.emphasis` 1 purple, 2 pink, 3 orange, 4 mint, 5 blue.
+- A plain line is indented with tabs at its start.
 - Divider: an inline attachment `com.apple.notes.inlinetextattachment.dividerline` (iOS 27+), its `AltTextEncrypted` `---` and its token the type itself.
 - Bold and italic: `fontHints` alone, 1 bold, 2 italic, with no font name. Omit it to clear, since 0 renders a heading thin.
 - Devices style a line by its first character and treat a shared paragraph id as one line, so give each line one style and its own id.
@@ -66,11 +67,12 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - A run whose only child is the next run, with continuing ids, same stamp and deletion state, must be joined.
 - Devices omit a zero replica clock: keep it optional so records re-encode byte for byte.
 ## Drawings
-- `MinimumSupportedNotesVersion` follows the newest ink in `MetadataData`: 9 enhanced canvas only, 10 `hasNewInksKey`, 13 `hasNewInks2023Key`, 14 `hasNewInksSpring2024Key`, 15 `hasMathKey`.
+- `MinimumSupportedNotesVersion` follows the newest ink in `MetadataData`: 9 enhanced canvas only, 10 `hasNewInksKey`, 13 `hasNewInks2023Key`, 14 `hasNewInksSpring2024Key`, 15 `hasMathKey`. Fountain, monoline, crayon and watercolor are the 2023 inks.
 - Canvas: its record id is 0x02 plus the attachment's id. With another id, a device starts an empty canvas and keeps only the text boxes.
 - Root: the record `ff` names the drawing record in field 3, `default` or an id of its own.
 - Photos and shapes sit in the drawing's `subelements` list beside text boxes, each with a `frame`. A photo's file is not in the database: `PaperAssets` on the attachment lists it.
 - Only the drawing's listed children are on the page. An erased stroke keeps its record but leaves the list, or stays with retain count 0.
+- A marker's ink also holds its color at 0.15 and 0.85, opaque, in fields 5 and 6.
 - A device's pen stores no width and its marker width 0: both keep their size as the ink's weight.
 - An ink record may carry a `transform`, six big-endian doubles a, b, c, d, x, y, which moves and scales the stored points and width. Ink may sit down a chain of inherited styles.
 - Lists of strokes and text boxes: field 1 holds the elements in page order, each a value and a stamp, with a clock vector. Field 2 is the order as substrings of character ids (site, clock), chained start to end, where no timestamp means erased. Field 3 has one table entry per element. Sites index the record's uuid table.

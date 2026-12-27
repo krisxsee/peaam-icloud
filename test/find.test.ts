@@ -187,6 +187,17 @@ describe("search", () => {
     expect([ids(got), got.includes("Quittance-zephyr.txt")]).toEqual([[file], true]);
   });
 
+  test("a PDF is found by the words inside it as soon as it is added, and so is its copy (9.1)", async () => {
+    const user = cloud(), id = await noteWith(user, "Flat", [{ name: "lease.pdf", uti: "com.adobe.pdf", bytes: pdf([words("cover page"), words("quillwort deposit")]) }]);
+    const found = (await user.call("search", { query: "quillwort" })).text;
+    expect([ids(found), found.includes("lease.pdf")]).toEqual([[id], true]);
+    // Apple's records hold nothing a device didn't write: the words stay in Peaam.
+    for (const r of user.zone.values()) if (r.recordType === "Attachment") expect(Object.keys(r.fields).filter((k) => /Summary(Encrypted)?$/.test(k))).toEqual([]);
+    const file = /attachment:([\w-]+)/.exec((await user.call("read", { reference: `note:${id}` })).text)![1]!;
+    const copy = await user.make(`# Copy\n![lease.pdf](attachment:${file})`);
+    expect(ids((await user.call("search", { query: "quillwort" })).text).sort()).toEqual([id, copy].sort());
+  });
+
   test("a folder of 110 notes and a search with over one page of matches come page by page, every note once (7.11, 15.2)", async () => {
     const user = cloud(), notes = Array.from({ length: 110 }, (_, i) => `# Receipt ${i}\nquince jam ${i}`);
     const made = ids((await user.call("create", { folder: "Ideas/Receipts", notes })).text).sort();

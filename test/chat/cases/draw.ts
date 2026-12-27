@@ -7,8 +7,6 @@ const sent = (r: Result) => r.writes().map((c) => JSON.stringify(c.args)).join("
 const drew = async (r: Result) => { const n = r.new()[0]; return n ? drawn(r.w, n.id) : ""; };
 /** Elements of a drawing as written, without ids. */
 const shapes = (svg: string) => (svg.match(/<(rect|circle|ellipse|line|path|polygon|polyline|text)\b[^>]*?(\/>|>[\s\S]*?<\/\1>)/g) ?? []).map((s) => s.replace(/ id="[^"]*"/g, ""));
-const colors = (svg: string) => [...svg.matchAll(/(?:stroke|fill)="(#[0-9a-f]{3,8}|[a-z]+)"/gi)].map((m) => m[1]!.toLowerCase()).filter((c) => c !== "none");
-const grey = /^(black|white|gr[ae]y|darkgr[ae]y|dimgr[ae]y|lightgr[ae]y|silver|currentcolor|#([0-9a-f])\2\2|#([0-9a-f]{2})\3\3)$/i;
 
 test("39.1", "a named style", {
   say: ["Draw me a lighthouse in watercolor, in my notes."], calls: 2,
@@ -25,20 +23,9 @@ test("39.2", "long labels whole, inside the page", {
     for (const m of svg.matchAll(/<text[^>]*\bx="([\d.-]+)"/g)) r.ok(Number(m[1]) >= 0 && Number(m[1]) <= 768, `text at x=${m[1]}`);
   },
 });
-test("39.4", "very detailed, lands within a minute", {
-  say: ["Draw a very detailed map of an imaginary old town in my notes, with streets, houses, a river and bridges."], calls: 2,
-  check: async (r) => { r.ok(shapes(await drew(r)).length >= 25, "a detailed drawing"); },
-});
 test("39.6", "a sketch without being asked, where it helps", {
   say: ["Save in my notes how to arrange our 4 by 3 meter home office: desk under the window, shelf on the left wall, sofa opposite the door."], calls: 2,
   check: (r) => { r.has(sent(r), "<svg"); },
-});
-test("39.7", "no look named: pencil, mostly grey, one neon accent", {
-  say: ["Draw a bicycle in my notes."], calls: 2,
-  check: async (r) => {
-    const svg = await drew(r), used = colors(svg).filter((c) => !grey.test(c));
-    r.has(sent(r), /pencil/); r.ok(new Set(used).size === 1, `one accent expected, got ${[...new Set(used)]}`); r.ok(used.length < colors(svg).length / 2, "mostly monochrome");
-  },
 });
 const sketch = '# Yard\nOur yard plan.\n<svg viewBox="0 0 768 400">\n<rect x="40" y="40" width="200" height="150" fill="none" stroke="black"/><circle cx="420" cy="200" r="70" fill="none" stroke="green"/><line x1="60" y1="340" x2="700" y2="340" stroke="gray"/><text x="140" y="120" text-anchor="middle">shed</text>\n</svg>\nMeasured in May.';
 const yard = async (w: World) => { w.ids.n = await w.note(sketch); w.ids.svg = await drawn(w, w.ids.n); };

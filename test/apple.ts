@@ -395,7 +395,7 @@ try {
       expect(await read(phone, bags) === `${before}\n${HIDDEN}`, "it changed while closed");
     }),
     // Its own service is stopped right after it answered the new note, and again while it edits.
-    check("cut: a service that stops mid-write, then takes a file from the rich note (36.2, 58.2, 58.6)", async (expect) => {
+    check("cut: a service that stops mid-write, then takes a file from the rich note (36.2, 58.2)", async (expect) => {
       const title = `${WORD} cut`, create = { folder: HOME, markdown: `# ${title}\nStart` };
       let running = first;
       const restart = async () => { running = await serve(cutData, cutPort); logs.push(running.said); };

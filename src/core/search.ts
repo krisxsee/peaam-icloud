@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { descendants, folderPath, isFile, type AccountIndex, type Embed, type NoteMeta } from "./index";
+import { descendants, folderPath, isFile, type AccountIndex, type Embed, type NoteMeta, tagKey } from "./index";
 import { EditRefused } from "./edit";
 import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "../apple/codec/noteAttachments";
 import { kindOf } from "../apple/codec/uti";
@@ -79,7 +79,7 @@ export function namedBy(title: string, query: string): boolean {
   return words.length > (asked.length > 1 ? 1 : 0) && ` ${asked.join(" ")} `.includes(` ${words.join(" ")} `);
 }
 
-type Hit = { note: NoteMeta; /** How the note starts, or the passage that best matches the query. */ excerpt: string; /** Files the query matches, by kind, name and the words found. */ files: string[] };
+type Hit = { note: NoteMeta; /** How the note starts, or the passage that best matches the query. */ excerpt: string; /** Files the query matches, by kind, name and the words found. */ files: string[]; /** Worth its whole text: it holds enough of the query, a telling word no better match holds, or a title made of the query's words. */ apt: boolean };
 const textOf = (n: NoteMeta, index: AccountIndex) => unpackText(noteIndex.text(index.accountId, n.id), n.embeds);
 // Scripts written without spaces. The table holds each letter as a word, so a word is found anywhere inside a run of them.
 const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]\p{M}*/u, EACH_UNSPACED = new RegExp(UNSPACED, "gu");
@@ -229,7 +229,7 @@ const quoted = (words: string) => `"${spaced(words).replaceAll('"', '""')}"`;
 type Page = { count: number; hits: Hit[]; near?: { asked: string; matched: string[] }[] };
 export async function rank(notes: NoteMeta[], index: AccountIndex, query: string, start = 0, end = 1): Promise<Page> {
   const terms = bare(query).match(WORD) ?? [];
-  if (!query.trim()) return { count: notes.length, hits: [...notes].sort((a, b) => b.modified - a.modified).slice(start, end).map((note) => ({ note, excerpt: note.snippet.slice(0, 100), files: [] })) };
+  if (!query.trim()) return { count: notes.length, hits: [...notes].sort((a, b) => b.modified - a.modified).slice(start, end).map((note) => ({ note, excerpt: note.snippet.slice(0, 100), files: [], apt: true })) };
   if (!terms.length) return { count: 0, hits: [] };
   return withTable(index, (table) => matches(notes, table, index, terms, start, end));
 }
@@ -238,32 +238,51 @@ async function matches(notes: NoteMeta[], table: Table, index: AccountIndex, ter
   // A whole word counts twice, as itself and as a word start; the whole phrase once more.
   // Two words may be one in the note, as "note book".
   const wanted = terms.length > 1 ? [quoted(terms.join(" ")), ...terms.slice(1).map((t, i) => quoted(terms[i]! + t))] : [];
+  // What finds each word of the query.
+  const asked: string[][] = [];
   for (const t of new Set(terms)) {
+    const ways: string[] = [];
+    asked.push(ways);
     // The table knows English endings; in other scripts a long word also matches without its last letters.
     const root = t.length > 4 && !/\p{sc=Latin}/u.test(t) && !UNSPACED.test(t) ? t.slice(0, t.length > 6 ? -2 : -1) : t;
     // Korean adds endings to words of any length.
     const forms = [quoted(t), ...(t.length > 2 || /\p{sc=Hangul}/u.test(t) ? [`${quoted(root)}*`] : [])];
-    wanted.push(...forms);
+    ways.push(...forms);
     if (t.startsWith("#") || has.get(forms.join(" OR "))) continue;
     // A run of unspaced words found nowhere whole is looked for by its pairs of letters.
-    if (UNSPACED.test(t)) { const letters = t.match(/\P{M}\p{M}*/gu)!; wanted.push(...letters.slice(1).map((l, i) => quoted(letters[i]! + l))); continue; }
+    if (UNSPACED.test(t)) { const letters = t.match(/\P{M}\p{M}*/gu)!; ways.push(...letters.slice(1).map((l, i) => quoted(letters[i]! + l))); continue; }
     // Words that hold this one, and those spelled closest to it that a note still has.
     const most = t.length > 7 ? 2 : t.length > 3 ? 1 : 0, close: string[][] = [[], [], []];
     let holding = false;
     await eachInTurn(await wordsIn(table), (word) => {
-      if (t.length > 2 && word.includes(t)) { wanted.push(quoted(word)); holding = true; }
+      if (t.length > 2 && word.includes(t)) { ways.push(quoted(word)); holding = true; }
       else if (most) close[editsApart(word, t, most)]?.push(word);
     });
     const closest = close.slice(0, most + 1).map((words) => words.filter((word) => has.get(quoted(word)))).find((words) => words.length) ?? [];
-    wanted.push(...closest.map(quoted));
+    ways.push(...closest.map(quoted));
     if (closest.length && !holding) near.push({ asked: t, matched: closest });
   }
-  const match = wanted.join(" OR "), among = new Map(notes.map((n) => [table.rows.get(n.id)?.row, n]));
+  const match = [...wanted, ...asked.flat()].join(" OR "), among = new Map(notes.map((n) => [table.rows.get(n.id)?.row, n]));
   const found = (db.query("SELECT rowid FROM notes WHERE notes MATCH ? ORDER BY bm25(notes, 10, 1, 1, 1, 1)").all(match) as { rowid: number }[]).flatMap(({ rowid }) => among.get(rowid) ?? []);
-  return { count: found.length, hits: excerpts(found.slice(start, end), index, match), ...(near.length && { near }) };
+  const page = found.slice(start, end), apt = aptOf(table, page.map((n) => table.rows.get(n.id)!.row), asked), said = terms.join(" ");
+  return { count: found.length, hits: excerpts(page, index, match).map((hit, i) => ({ ...hit, apt: apt[i]! || titled(said, hit.note.title) })), ...(near.length && { near }) };
+}
+// Which matches, best first, are worth their whole text. A word weighs more the fewer notes hold it. A match needs half
+// the weight of the fullest one, or a word of at least average weight that no better match holds.
+function aptOf({ db, rows }: Table, page: number[], asked: string[][]): boolean[] {
+  if (page.length < 2 || asked.length < 2) return page.map(() => true);
+  const holders = db.query<{ notes: number; held: string | null }, [string]>(`SELECT count(*) notes, group_concat(rowid) FILTER (WHERE rowid IN (${page.join()})) held FROM notes WHERE notes MATCH ?`);
+  const words = asked.map((ways) => holders.get(ways.join(" OR "))!).filter((w) => w.notes).map((w) => ({ weight: Math.log(rows.size / w.notes), held: new Set(w.held?.split(",").map(Number)) }));
+  const weigh = (of: typeof words) => of.reduce((sum, w) => sum + w.weight, 0);
+  const holds = page.map((row) => words.filter((w) => w.held.has(row))), most = Math.max(...holds.map(weigh)), average = weigh(words) / words.length, met = new Set<(typeof words)[number]>();
+  return holds.map((has, i) => {
+    const added = has.some((w) => !met.has(w) && w.weight >= average);
+    for (const w of has) met.add(w);
+    return !i || added || weigh(has) * 2 >= most;
+  });
 }
 // The notes of one page with the words found marked, in a table of their own that lasts only for this.
-function excerpts(notes: NoteMeta[], index: AccountIndex, match: string): Hit[] {
+function excerpts(notes: NoteMeta[], index: AccountIndex, match: string): Omit<Hit, "apt">[] {
   using db = new Database(":memory:");
   db.run(`CREATE VIRTUAL TABLE page USING fts5(body, files, ${TOKENS})`);
   const add = db.query("INSERT INTO page (rowid, body, files) VALUES (?, ?, ?)"), rows = notes.map((n) => columns(n, index));
@@ -280,7 +299,7 @@ export async function sharedTags(index: AccountIndex, allowed: Set<string>): Pro
     if (!allowed.has(n.folderId)) return;
     for (const t of new Set(`${n.title}\n${textOf(n, index).body}`.match(HASHTAG_RE) ?? [])) {
       const key = standardTag(t.slice(1));
-      if (!index.tags.has(key)) continue;
+      if (!index.tags.has(tagKey(key))) continue;
       const seen = count.get(key) ?? { tag: t, uses: 0 };
       seen.uses += 1;
       count.set(key, seen);

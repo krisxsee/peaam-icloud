@@ -9,11 +9,11 @@ import type { WebFile } from "./web";
 // Field shapes Apple's own client writes, copied from captured records.
 
 /** A new file's bytes saved at Apple, waiting for their records. */
-export type Upload = { mediaId: string; asset: Record<string, unknown>; fields: Record<string, { value: number }> };
+export type Upload = { mediaId: string; asset: Record<string, unknown>; fields: Record<string, { value: number }>; /** A PDF's words, which only Peaam keeps. */ words?: string };
 /** A file to attach: one just uploaded, or a copy of another note's attachment. */
 type NewFile = { name: string; uti: string; upload: Upload } | { source: AttachmentSource };
 /** An attachment of a shared note, with its Media record when it has a file. */
-export type AttachmentSource = { attachment: CloudKitRecord; media?: CloudKitRecord };
+export type AttachmentSource = { attachment: CloudKitRecord; media?: CloudKitRecord; /** A new file name. */ name?: string };
 export type LinkTarget = { id: string; title: string; owner: string };
 
 /** A new record name, upper case as Apple's clients write them. */
@@ -119,18 +119,21 @@ export function cardFields({ url, title, summary, cover }: Card, picture: unknow
 export async function paperRecord(client: AppleClient, id: string, paper: Paper, png: Promise<Uint8Array>, noteId: string, now: number, versionMap: VersionMap, before?: CloudKitRecord): Promise<RecordCreate> {
   // The photos on an edited drawing are files Apple already stores, listed on its record.
   const photos = ((before?.fields.PaperAssets?.value as unknown[] | undefined) ?? []).map((_, listIndex) => ({ recordName: before!.recordName, fieldName: "PaperAssets", listIndex }));
-  const [fields, assets] = await Promise.all([paperFields(client, id, paper, png), photos.length ? client.reuseAssets(photos) : []]);
-  // Its new inks need Notes 10, the version a device writes for them; what a device drew before may need a later one.
-  const version = Math.max(10, Number(before?.fields.MinimumSupportedNotesVersion?.value ?? 0));
+  const [{ newerInks, ...fields }, assets] = await Promise.all([paperFields(client, id, paper, png, before), photos.length ? client.reuseAssets(photos) : []]);
+  // The version follows the newest ink its metadata names (apple.md); what a device drew before may need a later one.
+  const version = Math.max(newerInks ? 13 : 10, Number(before?.fields.MinimumSupportedNotesVersion?.value ?? 0));
   return attachment(id, noteId, PAPER_UTI, now, { ...fields, PaperAssets: { value: assets }, MinimumSupportedNotesVersion: { value: version } }, versionMap);
 }
 // A drawing's stroke file, picture, size and the canvas metadata a device writes. Devices draw the thumbnails on open.
-async function paperFields(client: AppleClient, id: string, paper: Paper, png: Promise<Uint8Array>) {
+async function paperFields(client: AppleClient, id: string, paper: Paper, png: Promise<Uint8Array>, before?: CloudKitRecord) {
   const upload = (fieldName: string, bytes: Uint8Array | Promise<Uint8Array>) => client.uploadAsset({ recordName: id, recordType: "Attachment", fieldName, bytes });
   const [database, fallback] = await Promise.all([upload("PaperDatabase", paper.bytes), upload("FallbackImage", png)]);
   const b = paper.bounds;
-  const metadata = { paperContentBoundsOriginXKey: b.x, paperContentBoundsOriginYKey: b.y, paperContentBoundsWidthKey: b.width, paperContentBoundsHeightKey: b.height, hasNewInksKey: true, hasEnhancedCanvasKey: true };
-  return { PaperDatabase: { value: database }, FallbackImage: { value: fallback }, Width: { value: paper.width }, Height: { value: paper.height }, MetadataData: { value: b64(JSON.stringify(metadata)) } };
+  // Ink keys a device set stay with its strokes.
+  const was = before?.fields.MetadataData ? JSON.parse(Buffer.from(before.fields.MetadataData.value as string, "base64").toString()) : {};
+  const newerInks: boolean = paper.newerInks || !!was.hasNewInks2023Key;
+  const metadata = { ...(newerInks && { hasNewInks2023Key: true }), ...(was.hasNewInksSpring2024Key && { hasNewInksSpring2024Key: true }), paperContentBoundsOriginXKey: b.x, paperContentBoundsOriginYKey: b.y, paperContentBoundsWidthKey: b.width, paperContentBoundsHeightKey: b.height, hasNewInksKey: true, hasEnhancedCanvasKey: true };
+  return { newerInks, PaperDatabase: { value: database }, FallbackImage: { value: fallback }, Width: { value: paper.width }, Height: { value: paper.height }, MetadataData: { value: b64(JSON.stringify(metadata)) } };
 }
 
 export async function uploadFile(client: AppleClient, { bytes, width, height }: WebFile): Promise<Upload> {
@@ -157,7 +160,8 @@ async function copyAttachmentRecords(client: AppleClient, id: string, source: At
     type === "ASSETID" ? [{ recordName: record.recordName, fieldName }]
     : type === "ASSETID_LIST" ? (value as unknown[]).map((_, listIndex) => ({ recordName: record.recordName, fieldName, listIndex })) : []));
   const reused = stored.length ? await client.reuseAssets(stored) : [];
-  const set: Record<string, unknown> = { Note: recordRef(noteId), ...(source.media ? { Media: recordRef(copies[0]!.recordName) } : {}), CreationDate: now, LastModificationDate: now, Deleted: 0 };
+  const named = source.name ? { TitleEncrypted: b64(source.name), FilenameEncrypted: b64(source.name) } : {};
+  const set: Record<string, unknown> = { ...named, Note: recordRef(noteId), ...(source.media ? { Media: recordRef(copies[0]!.recordName) } : {}), CreationDate: now, LastModificationDate: now, Deleted: 0 };
   return copies.map(({ record, recordName }) => ({
     recordName, recordType: record.recordType, parentRecordName: noteId,
     fields: Object.fromEntries(Object.entries(record.fields).map(([key, field]) => {

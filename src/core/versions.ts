@@ -63,6 +63,12 @@ export const plainLinks = (markdown: string) => markdown.replace(/\|note:[^\]|\s
 const unjoined = (text: string) => text.replace(/[\u200c\u200d\u2000-\u200a\u202f]/g, "");
 // Devices retitle a card from its page, so cards are compared by address and size.
 export const plain = (markdown: string) => unjoined(plainLinks(markdown)).replace(CARD_LINES, (line, _title, url: string, size = "") => (url.startsWith("http") ? `![](${url}${size})` : line));
+// A link's title, before the note's id. A link follows its note's rename, so it isn't a change.
+const LINK_TITLE = /\[\[[^\]|\\\n]*(?=\\?\|\s*note:([\w-]+)\s*\]\])/g;
+const retitled = (was: string, now: string) => {
+  const titles = new Map([...now.matchAll(LINK_TITLE)].map(([title, id]) => [id, title]));
+  return was.replace(LINK_TITLE, (title, id: string) => titles.get(id) ?? title);
+};
 // What devices changed since this service's last write. A device types on an old copy until it syncs, which takes minutes
 // with Notes in the background, and Apple then joins both texts into one line.
 export function changedSince(accountId: string, noteId: string, markdown: string): string {
@@ -70,7 +76,7 @@ export function changedSince(accountId: string, noteId: string, markdown: string
   // A version kept before a write that Apple refused is the user's, not this service's.
   const at = versionTimes(accountId, noteId).findLast((t) => (last = versionAt(accountId, noteId, t)) && last.made !== OUTSIDE);
   if (!at) return "";
-  const was = plain(last!.note), now = plain(toMarkdown(markdown));
+  const current = toMarkdown(markdown), was = plain(retitled(last!.note, current)), now = plain(current);
   if (was === now) return "";
   const lines = [...solid(linesLost(now, was)).map((l) => `+ ${brief(l)}`), ...solid(linesLost(was, now)).map((l) => `- ${brief(l)}`)];
   return lines.length ? `${listed(`The user changed these lines since your write at ${isoTime(at)}, and they stay:`, lines).trim()}\nIf two texts ran together in a line, fix that line here with edit.` : "";

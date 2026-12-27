@@ -172,7 +172,7 @@ export async function lookupMap(client: AppleClient, ids: string[]): Promise<Map
   return new Map((await client.lookup(ids)).map((r) => [r.recordName, r]));
 }
 
-const zoneOwner = (record: CloudKitRecord): string | undefined => (record.fields.Folder?.value as any)?.zoneID?.ownerRecordName;
+export const zoneOwner = (record: CloudKitRecord): string | undefined => (record.fields.Folder?.value as any)?.zoneID?.ownerRecordName;
 // The owner of the account's zone, from any note; it names note links and preview sizes.
 export async function accountOwner(client: AppleClient, index: AccountIndex): Promise<string | undefined> {
   const any = index.owner ? undefined : index.notes.keys().next().value;

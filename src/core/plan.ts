@@ -9,15 +9,15 @@ import type { FormatParagraph } from "../apple/codec/noteFormat";
 import { codeScanner } from "../apple/codec/parseNoteMarkdown";
 import { buildTableDocument } from "../apple/codec/tableSeed";
 import type { ViewSize } from "../apple/codec/attachmentViewSize";
-import { defaultSizeOf, DIVIDER, DIVIDER_UTI, HASHTAG_UTI, kindOf, LINK_UTI, PAPER_UTI, sizesOf, TABLE_UTI, URL_PREVIEW_UTI } from "../apple/codec/uti";
+import { defaultSizeOf, DIVIDER, DIVIDER_UTI, HASHTAG_UTI, kindOf, LINK_UTI, PAPER_UTI, sizesOf, TABLE_UTI, URL_PREVIEW_UTI, utiOfName } from "../apple/codec/uti";
 import { kept } from "../store";
-import { cardDisplay, drawingLine, EditRefused, Fault, fileDisplay, LIST_ITEM, ROW, svgId, withSize } from "./edit";
+import { cardDisplay, drawingLine, EditRefused, Fault, fileDisplay, label, LIST_ITEM, ROW, svgId, withSize } from "./edit";
 import { asLink, standing, linkPin, linkTitle, type Draft, type DraftContext, type Use } from "./draft";
 import { INVISIBLE_RE, readLayout } from "./layout";
-import { titleKey, embedText, folderPath, noteById, refreshIndex, rememberMaps, replicaMaps, syncIndex, type AccountIndex, type Embed, type NoteMeta, type ReplicaMaps } from "./index";
+import { titleKey, embedText, folderPath, noteById, refreshIndex, rememberMaps, replicaMaps, syncIndex, tagKey, wordsKey, type AccountIndex, type Embed, type NoteMeta, type ReplicaMaps } from "./index";
 import type { KeptDrawing } from "./drawing";
 import { gate, Late } from "./worker";
-import { placedPicture } from "./files";
+import { pdfWords, placedPicture } from "./files";
 import { drawingPng } from "./preview";
 import { dividerRecord, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, newId, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
 import { fetchAddress, type Fetched } from "./web";
@@ -55,11 +55,13 @@ export type Plan = {
   newTags: [string, string][];
   /** What the AI should know about how the write went, beyond the lines. */
   warnings: string[];
+  /** Some words came as inline code, which Notes has no style for. */
+  code?: boolean;
   /** The new id of each web address turned into a file, file copied and drawing replaced. */
   sources: [string, string][];
   /** Web addresses that stayed links. */
   missed: string[];
-  /** What the service keeps beside the write: each drawing's elements and strokes. */
+  /** What the service keeps beside the write: each drawing's elements and strokes, each PDF's words. */
   keep: [string, unknown][];
   /** Each drawing this write made, as PNG. */
   pictures: Uint8Array[];
@@ -154,7 +156,7 @@ async function learnMaps(client: AppleClient, index: AccountIndex) {
  */
 /** What a write has gathered so far, for each embed to add its own to. */
 type Writing = Omit<Awaited<ReturnType<typeof gather>>, "warnings"> & Omit<ReturnType<typeof claim>, "foreignIds"> & ReturnType<typeof sizing> & ReturnType<typeof tagging> &
-  Pick<Plan, "slots" | "ops" | "sizes" | "warnings" | "keep"> & {
+  Pick<Plan, "slots" | "ops" | "sizes" | "warnings" | "code" | "keep"> & {
     client: AppleClient; noteId: string; replica: Uint8Array; old?: Decoded; oldSlots: readonly EmbedSlot[]; now: number; versionMap: ReplicaMaps["attachments"];
     /** What each embed reads as, beside its slot. */
     displays: string[];
@@ -169,7 +171,7 @@ type Writing = Omit<Awaited<ReturnType<typeof gather>>, "warnings"> & Omit<Retur
   };
 
 /** Which of the note's embeds each use takes over. */
-function claim(uses: Use[], oldSlots: readonly EmbedSlot[]) {
+function claim(uses: Use[], oldSlots: readonly EmbedSlot[], old?: Decoded) {
   const ownSlot = new Map<string, number>();
   oldSlots.forEach((s, i) => { if (s.kind === "attachment") ownSlot.set(s.ref.attachmentIdentifier, i); });
   const claimed = new Set<number>();
@@ -185,7 +187,9 @@ function claim(uses: Use[], oldSlots: readonly EmbedSlot[]) {
     if (s !== undefined && !claimed.has(s) && slot?.kind === "attachment" && kindOf(slot.ref.typeUti) === "drawing") { claimed.add(s); drawingClaims.set(u, s); }
     else if (svgId(u.svg)) foreignIds.add(svgId(u.svg)!);
   }
-  for (const u of uses) {
+  // The line that keeps the file's name keeps the file, so one under a new name is its copy.
+  const renamed = (u: Use) => u.kind === "file" && u.name !== label(old?.attachments.find((a) => a.id === u.id)?.name ?? "");
+  for (const u of uses.toSorted((a, b) => Number(renamed(a)) - Number(renamed(b)))) {
     if (u.kind !== "file") continue;
     const s = ownSlot.get(u.id);
     if (s !== undefined && !claimed.has(s)) { claimed.add(s); claims.set(u, s); }
@@ -204,7 +208,10 @@ async function gather(client: AppleClient, index: AccountIndex, noteId: string, 
   const loading = gate(PARALLEL_FETCHES);
   const probes = Promise.all(addresses.map((same) => loading(async () => {
     // Each file goes to Apple as soon as it is here, once for each place it takes.
-    const got = await fetchAddress<Upload[]>(same[0]!.url, same[0]!.alt.trim() || undefined, !!same[0]!.photo, (file) => Promise.all(same.map(() => uploadFile(client, file)))).catch((e): Fetched<Upload[]> => {
+    const got = await fetchAddress<Upload[]>(same[0]!.url, same[0]!.alt.trim() || undefined, !!same[0]!.photo, (file) => {
+      const words = file.uti === "com.adobe.pdf" ? pdfWords(file.bytes) : undefined;
+      return Promise.all(same.map(async () => ({ ...await uploadFile(client, file), words: await words })));
+    }).catch((e): Fetched<Upload[]> => {
       if (storageFull(e)) throw new StorageFull(same[0]!.alt.trim() || same[0]!.url);
       // One too slow stays a link, so the rest of the note lands.
       if (!(e instanceof Error && e.name === "TimeoutError")) throw e;
@@ -270,7 +277,7 @@ function tagging(index: AccountIndex, noteId: string, ctx: DraftContext, now: nu
     const id = newId();
     ops.push(hashtagRecord(id, noteId, tag, now));
     const name = standardTag(tag);
-    if (!index.tags.has(name) && !newTags.some(([n]) => n === name)) {
+    if (!index.tags.has(tagKey(name)) && !newTags.some(([n]) => n === name)) {
       const listId = newId();
       ops.push(hashtagListRecord(listId, tag, now));
       newTags.push([name, listId]);
@@ -315,6 +322,7 @@ async function placeTable(w: Writing, u: Use & { kind: "table" }): Promise<void>
     ops.push(tableRecord(id, noteId, buildTableDocument(grid, replica).toString("base64"), now, tableSummary(u.grid), versionMap));
     slots.push(attachmentSlot(id, TABLE_UTI));
   }
+  if (grid.some((row) => row.some((cell) => cell.spans.some((s) => s.literal)))) w.code = true;
   displays.push(renderMarkdownTable(showCellEmbeds(grid, (id) => cellReads.get(id) ?? old?.cellText.get(id) ?? "")).replace(INVISIBLE_RE, ""));
 }
 
@@ -352,12 +360,17 @@ async function placeFile(w: Writing, u: Use & { kind: "file" }): Promise<void> {
   const src = await sources.get(u.id)!;
   const id = newId();
   downloaded.push([u.id, id]);
-  uploads.push(fileRecords(client, id, { source: src.source }, noteId, now, versionMap));
+  // A file added under another name takes it, with its own extension when the new one names none.
+  const was = src.unnamed ? decodeAttachmentFilename(undefined, u.id, src.uti) : src.name, given = label(u.name ?? "");
+  const renamed = given && given !== label(was) && kindOf(src.uti) !== "drawing" ? (utiOfName(given) ? given : `${given}${src.unnamed ? "" : (/\.[^.]+$/.exec(was)?.[0] ?? "")}`) : undefined;
+  uploads.push(fileRecords(client, id, { source: { ...src.source, ...(renamed ? { name: renamed } : {}) } }, noteId, now, versionMap));
   // A copied drawing reads by its shapes, as the one it came from.
   const parts = src.uti === PAPER_UTI && kept.get<KeptDrawing>(client.accountId, partsKey(u.id));
   if (parts) keep.push([partsKey(id), parts]);
+  const words = kept.get<string>(client.accountId, wordsKey(u.id));
+  if (words) keep.push([wordsKey(id), words]);
   slots.push(attachmentSlot(id, src.uti));
-  const name = src.unnamed ? decodeAttachmentFilename(undefined, id, src.uti) : src.name;
+  const name = renamed ?? (src.unnamed ? decodeAttachmentFilename(undefined, id, src.uti) : src.name);
   displays.push(fileDisplay(name, id, newFileSize(id, src.uti, u.size)));
   attached.push(`${name} (attachment:${id})`);
 }
@@ -417,6 +430,7 @@ function placeAddress(w: Writing, u: Use & { kind: "address" }) {
     displays.push(cardDisplay(title, u.url, size));
   } else {
     const { name, uti } = got;
+    if (got.saved.words) w.keep.push([wordsKey(id), got.saved.words]);
     uploads.push(fileRecords(client, id, { name, uti, upload: got.saved }, noteId, now, versionMap));
     slots.push(attachmentSlot(id, uti));
     displays.push(fileDisplay(name, id, newFileSize(id, uti, u.size)));
@@ -427,7 +441,7 @@ function placeAddress(w: Writing, u: Use & { kind: "address" }) {
 
 export async function planWrite(client: AppleClient, index: AccountIndex, noteId: string, drafts: Draft[], replica: Uint8Array, ctx: DraftContext, old?: Decoded): Promise<Plan> {
   const oldSlots = old?.classified.embedSlots ?? [], uses = drafts.flatMap((d) => d.uses);
-  const { foreignIds, ...taken } = claim(uses, oldSlots), { claimed } = taken, gathered = await gather(client, index, noteId, drafts, uses, foreignIds);
+  const { foreignIds, ...taken } = claim(uses, oldSlots, old), { claimed } = taken, gathered = await gather(client, index, noteId, drafts, uses, foreignIds);
   const now = Date.now(), versionMap = (await learnMaps(client, index)).attachments;
   const ops: Plan["ops"] = [], sizes: Plan["sizes"] = new Map(), newTags: Plan["newTags"] = [], tags = tagging(index, noteId, ctx, now, ops, newTags);
   const w: Writing = { client, noteId, replica, old, oldSlots, now, versionMap, ...taken, ...gathered, ...sizing(old, sizes), ...tags, slots: [], displays: [], ops, sizes, keep: [], uploads: [], pictures: [], revived: new Set(), downloaded: [], attached: [] };
@@ -496,7 +510,7 @@ export async function planWrite(client: AppleClient, index: AccountIndex, noteId
 
   const paragraphs = standing(drafts);
   const after = readLayout(paragraphs, displays).markdown;
-  return { paragraphs, text: paragraphs.map((p) => p.text).join("\n"), slots, ops, sizes, after, embeds, newTags, warnings, sources: w.downloaded, missed: w.missed, keep: w.keep, pictures: await Promise.all(w.pictures) };
+  return { paragraphs, text: paragraphs.map((p) => p.text).join("\n"), slots, ops, sizes, after, embeds, newTags, warnings, code: w.code || paragraphs.some((p) => p.spans.some((s) => s.literal)), sources: w.downloaded, missed: w.missed, keep: w.keep, pictures: await Promise.all(w.pictures) };
 }
 
 export const trashed = (att: CloudKitRecord): RecordUpdate => ({ recordName: att.recordName, recordType: att.recordType === "InlineAttachment" ? "InlineAttachment" : "Attachment", recordChangeTag: att.recordChangeTag!, force: true, fields: { Deleted: { value: 1 } }, parentRecordName: att.parentRecordName });

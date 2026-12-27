@@ -3,7 +3,7 @@ import type { ViewSize } from "../apple/codec/attachmentViewSize";
 import type { FormattedCell } from "../apple/codec/decodeTableRecord";
 import { findMarkdownTableBlocks } from "../apple/codec/markdownTable";
 import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "../apple/codec/noteAttachments";
-import { effectiveStart, isListKind, PLAIN_STYLE, type FormatParagraph, type InlineSpan } from "../apple/codec/noteFormat";
+import { effectiveStart, isListKind, PLAIN_STYLE, unindented, type FormatParagraph, type InlineSpan } from "../apple/codec/noteFormat";
 import { HASHTAG_RE, parseNoteMarkdown, plainAt } from "../apple/codec/parseNoteMarkdown";
 import { DIVIDER } from "../apple/codec/uti";
 import { CARD_EMBED, DRAWING_EMBED, DRAWING_LINE, EditRefused, evenRows, Fault, FILE_EMBED, MARKER_EMBED, markerType } from "./edit";
@@ -15,7 +15,7 @@ import { eachInTurn } from "./worker";
 export type Use =
   | { kind: "old"; slot: number; size?: ViewSize }
   | { kind: "table"; slot?: number; grid: FormattedCell[][] }
-  | { kind: "file"; id: string; size?: ViewSize }
+  | { kind: "file"; id: string; name?: string; size?: ViewSize }
   | { kind: "drawing"; svg: string }
   | { kind: "address"; url: string; alt: string; size?: ViewSize; photo?: boolean }
   | { kind: "link"; target: LinkTarget }
@@ -271,7 +271,12 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
     }
     for (const j of made[r]!) {
       const para = parsed.paragraphs[j]!;
-      if (row.from !== undefined && j === made[r]![0]) renumber(para, row.from);
+      if (row.from !== undefined && j === made[r]![0]) {
+        renumber(para, row.from);
+        // A plain line indented without tabs stays so.
+        const was = ctx.paragraphs[row.from]!;
+        if (was.kind === "body" && was.indent && !was.text.startsWith("\t")) Object.assign(para, unindented(para));
+      }
       const queue = row.pre;
       const found: { at: number; use: Use }[] = [];
       for (let p = para.text.indexOf(FFFC); p !== -1; p = para.text.indexOf(FFFC, p + 1)) {
@@ -284,13 +289,13 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
         const hits: ({ start: number; end: number; use: Use } | { start: number; end: number; text: string })[] = [];
         for (const m of para.text.matchAll(SYNTAX)) {
           if (!plainAt(para, m.index)) continue;
-          const [whole, , fileId, fileSize, alt, url, urlSize, link, tag] = m;
+          const [whole, fileName, fileId, fileSize, alt, url, urlSize, link, tag] = m;
           if (row.plainBefore.includes(whole)) continue;
           let use: Use | null = null;
           // "photo" asks for the page's photo, never its card.
           const words = (fileSize ?? urlSize ?? "").split(/\s+/), photo = words.includes("photo"), named = words.find((w) => w && w !== "photo"), size = named ? { size: named as ViewSize } : {};
           if (m.groups?.drawing) use = { kind: "drawing", svg: Buffer.from(m.groups.drawing, "hex").toString() };
-          else if (fileId) use = { kind: "file", id: fileId, ...size };
+          else if (fileId) use = { kind: "file", id: fileId, name: fileName, ...size };
           else if (url) {
             const slot = photo ? undefined : (ctx.cardsByUrl.get(url) ?? []).find((s) => !ctx.claimed.has(s));
             if (slot !== undefined) { ctx.claimed.add(slot); use = { kind: "old", slot, ...size }; }

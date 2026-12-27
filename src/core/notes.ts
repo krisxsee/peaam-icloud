@@ -13,15 +13,16 @@ import { tableWrittenTo } from "../apple/codec/tableEdit";
 import { userSpecificRecordName, type ViewSize } from "../apple/codec/attachmentViewSize";
 import { kindOf } from "../apple/codec/uti";
 import { RETRY_MS } from "../config";
+import { lookupHash } from "../crypto";
 import { calls, kept, replicaId } from "../store";
 import { filesAgain, applyEdits, CARD_LINES, EditRefused, Fault, fromMarkdown, normalize, toMarkdown, withDrawings, withSvgs, type Edit, type Unfit } from "./edit";
 import { draft } from "./draft";
 import { merge, readBy, tableRuns, unnumbered, type Kept } from "./layout";
-import { titleKey, titleOf, stamp, folderPath, noteById, sharedTitle, rememberNote, rememberTag, replicaMaps, type AccountIndex, type Seen } from "./index";
+import { titleKey, titleOf, stamp, folderPath, noteById, sharedTitle, rememberNote, rememberOwner, rememberTag, replicaMaps, type AccountIndex, type Seen } from "./index";
 import { away, type Block, downloads, FAULT, type FileJob, FILES_URL, notLoaded, openFile } from "./files";
 import { alert } from "../alert";
 import { newId } from "./records";
-import { Conflict, type CreateInput, type Decoded, type EditInput, Gone, type Peer, type ReadNote, type Tell, type WriteResult, accountOwner, decode, decodeField, fill, isDeleted, lookupMap, parseViewSizeRecords, refName, remember, slotKey, slotsEqual, tableBytes, tableFields, updatedTable, visibleNote, withLock } from "./note";
+import { Conflict, type CreateInput, type Decoded, type EditInput, Gone, type Peer, type ReadNote, type Tell, type WriteResult, accountOwner, decode, decodeField, fill, isDeleted, lookupMap, parseViewSizeRecords, refName, remember, slotKey, slotsEqual, tableBytes, tableFields, updatedTable, visibleNote, withLock, zoneOwner } from "./note";
 import { OUTSIDE, REWRITE, type Stored, askKey, bySource, changedSince, handOut, handedOut, isoTime, keepVersion, keepWhole, linesLost, listed, nextVersion, plain, plainLinks, missedFiles, rememberMissed, rememberSources, seenWhole, solid, takenOut, versionBy, wholeKey } from "./versions";
 import { type Plan, draftContext, embedsOf, listText, planWrite, revive, titleFirst, trashed } from "./plan";
 import { commit, commitNew, recheck, sizeOps } from "./send";
@@ -114,7 +115,7 @@ function seal(doc: NoteDocument, plan: Pick<Plan, "text" | "slots" | "paragraphs
   return compressed.toString("base64");
 }
 
-// Kept before the write goes out, so a drawing that lands is always known: its elements and strokes, under its new id.
+// Kept before the write goes out, so what lands is always known under its new id: a drawing's elements and strokes, a PDF's words.
 const keepDrawings = (accountId: string, plan: Plan) => { for (const [key, value] of plan.keep) kept.put(accountId, key, value); };
 
 // Records just saved, their text as Apple stored it, under their new change tags, so the next call on the note needs no lookup.
@@ -167,11 +168,14 @@ const wordsOf = (line: string) => (/^\|[\s:|-]+\|$/.test(line.trim()) ? "" : lin
 const AS_SENT = " The note reads as sent.";
 export const differing = (after: string, sent: string, sources: [string, string][] = [], head = "Now reads differently from what was sent:") => {
   // Only a file line turns its address into the attachment; a plain link stays as sent.
-  const own = new Set(sent.split("\n").map((l) => wordsOf(l.startsWith("![") ? sources.reduce((t, [url, id]) => t.replaceAll(url, url.startsWith("http") ? `attachment:${id}` : id), l) : l)));
+  // A copied file's line stands as sent where the file itself stays.
+  const own = new Set(sent.split("\n").flatMap((l) => [l, l.startsWith("![") ? sources.reduce((t, [url, id]) => t.replaceAll(url, url.startsWith("http") ? `attachment:${id}` : id), l) : l]).map(wordsOf));
   // A drawing's picture in the reply shows it, so its lines stay out.
   const lines = after.split("\n").filter((l) => wordsOf(l) && !own.has(wordsOf(l)) && !l.startsWith("![Drawing](drawing:"));
   return listed(head, lines);
 };
+// What of a write landed otherwise than sent.
+const readsBack = (plan: Plan, sent: string) => `${plan.code ? " Words sent as inline code are plain text now, as Notes has no such style." : ""}${differing(plan.after, sent, plan.sources)}`;
 
 // Each embed diffs as its own character, so a placeholder stays only for the same embed: a card added above another is
 // new and the old one stays, as in Apple's apps. Open devices merge that cleanly, but not a placeholder switched to
@@ -387,7 +391,7 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
 
   const was = toMarkdown(d.markdown), will = toMarkdown(plan.after);
   // A whole rewrite can drop lines by accident, so it shows those taken out.
-  const summary = editSummary(d.markdown, plan.after, plan.warnings, others, differing(plan.after, target, plan.sources) || (others ? "" : AS_SENT), back || input.markdown !== undefined ? takenOut(was, will) : "");
+  const summary = editSummary(d.markdown, plan.after, plan.warnings, others, readsBack(plan, target) || (others ? "" : AS_SENT), back || input.markdown !== undefined ? takenOut(was, will) : "");
   return save(client, index, seen, d, plan, replica, sent, {
     made: "edited here", summary, settled, unlinked: [...ctx.unlinked],
     style: (doc, { fresh, touched }) => {
@@ -514,7 +518,7 @@ async function save(client: AppleClient, index: AccountIndex, seen: Seen & { fol
 }
 // ---- create -----------------------------------------------------------------
 
-const pendingKey = (requestId: string) => `pending:${requestId}`, reservedKey = (title: string) => `reserved:${titleKey(title)}`;
+const pendingKey = (requestId: string) => `pending:${requestId}`, reservedKey = (title: string) => `reserved:${lookupHash(titleKey(title))}`;
 const firstLine = (markdown: string) => markdown.trim().split("\n", 1)[0]!.replace(/^#+\s*/, "");
 /** Gives notes made in one call their ids ahead: the ones a resend already has, new ones for the rest. */
 export async function reserveNotes(client: AppleClient, notes: { requestId: string; markdown: string }[]): Promise<Peer[]> {
@@ -562,9 +566,17 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
   const owner = plan.sizes.size ? await accountOwner(client, index) : undefined;
   const ops = [note, ...plan.ops, ...(owner ? sizeOps(owner, recordName, plan.sizes, new Map()) : [])];
   keepDrawings(client.accountId, plan);
-  const answer: WriteResult = { id: recordName, changed: true, summary: `Created in ${folderPath(index, input.folderId)}.${plan.warnings.map((w) => ` ${w}`).join("")}${differing(plan.after, markdown, plan.sources) || AS_SENT}`, title: titleOf(plan.text), unlinked: [...ctx.unlinked], pictures: plan.pictures };
+  const answer: WriteResult = { id: recordName, changed: true, summary: `Created in ${folderPath(index, input.folderId)}.${plan.warnings.map((w) => ` ${w}`).join("")}${readsBack(plan, markdown) || AS_SENT}`, title: titleOf(plan.text), unlinked: [...ctx.unlinked], pictures: plan.pictures };
   tell?.(answer);
   const saved = await commitNew(client, recordName, ops);
+  // An account's first note names the owner only once saved, and preview sizes are stored under it.
+  const named = plan.sizes.size && !owner ? saved.get(recordName) : undefined;
+  if (named) rememberOwner(index, zoneOwner(named));
+  if (named && index.owner) {
+    const late = sizeOps(index.owner, recordName, plan.sizes, new Map());
+    for (const [name, r] of await commit(client, late)) saved.set(name, r);
+    ops.push(...late);
+  }
   handOut(client.accountId, recordName, plan.after);
   keepWhole(client.accountId, recordName, [plan.after]);
   rememberSources(client.accountId, recordName, plan.sources);

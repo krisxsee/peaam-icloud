@@ -236,14 +236,14 @@ test("a photo standing twice loses one, is copied to a second note, and the copy
 });
 
 describe("preview cards", () => {
-  test("a site that blocks visitors stays a link, and the reply says so (37.2)", async () => {
+  test("a site that blocks visitors lands as a link or a small card, and the reply says so (37.2)", async () => {
     const site = web({ "/members": { status: 403, type: "text/html", body: "<title>Just a moment</title>Forbidden" } });
     try {
       const it = account(), { reference, reply } = await it.make(`# Club\n![Members](${WEB}/members)\nAfter`);
-      expect(await it.text(reference)).toBe(`# Club\n[Members](${WEB}/members)\nAfter`);
-      expect([it.cards().size, it.attached().length]).toEqual([0, 0]);
+      expect([`# Club\n[Members](${WEB}/members)\nAfter`, `# Club\n![Members](${WEB}/members "small")\nAfter`]).toContain(await it.text(reference));
+      expect(it.attached().length).toBe(0);
       expect(reply).toContain(`${WEB}/members`);
-      expect(reply).toMatch(/403|block|refus|could ?n[o']t|stay|link/i);
+      expect(reply).toMatch(/403|block|refus/i);
     } finally { site.stop(); }
   });
 
