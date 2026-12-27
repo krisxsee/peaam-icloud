@@ -4,6 +4,9 @@ import type { ViewSize } from "./attachmentViewSize.js";
 export const TABLE_UTI = "com.apple.notes.table";
 export const HASHTAG_UTI = "com.apple.notes.inlinetextattachment.hashtag";
 export const LINK_UTI = "com.apple.notes.inlinetextattachment.link";
+export const DIVIDER_UTI = "com.apple.notes.inlinetextattachment.dividerline";
+/** What a divider reads as. */
+export const DIVIDER = "---";
 export const MATH_RESULT_UTI = "com.apple.notes.inlinetextattachment.calculateresult";
 export const URL_PREVIEW_UTI = "public.url";
 export const PAPER_UTI = "com.apple.paper";

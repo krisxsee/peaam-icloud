@@ -2,6 +2,7 @@ import { diff } from "../diff";
 import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "../apple/codec/noteAttachments";
 import type { FormatParagraph } from "../apple/codec/noteFormat";
 import { codeScanner, isLanguage } from "../apple/codec/parseNoteMarkdown";
+import { DIVIDER } from "../apple/codec/uti";
 import { ROW, SEPARATOR } from "./edit";
 
 // What the reader never sees: control characters, zero-width and direction marks. Joiners shape emoji and letters, so they stay.
@@ -34,9 +35,11 @@ export function layoutNote(paragraphs: readonly FormatParagraph[], rendered: str
 
   const lines: Line[] = [];
   let slot = 0;
-  raw.forEach((source, i) => {
+  raw.forEach((line, i) => {
     const para = owners[i]!;
     const own = para === null ? undefined : paragraphs[para];
+    // A device may leave a divider on a heading or bold line, where it still draws as a plain one.
+    const source = own?.text === FFFC && !own.blockQuoteLevel && displays[slot] === DIVIDER ? FFFC : line;
     const trailing = own && own.kind !== "monospaced" ? (/[ \t]+$/.exec(own.text)?.[0] ?? "") : "";
     let text = "";
     let atoms: Atom[] = [];

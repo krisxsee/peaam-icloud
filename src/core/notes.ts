@@ -15,7 +15,7 @@ import { renderNoteMarkdown } from "../apple/codec/renderNoteMarkdown";
 import { applyTableEdit } from "../apple/codec/tableEdit";
 import { buildTableDocument } from "../apple/codec/tableSeed";
 import { decodeViewSize, encodeViewSize, userSpecificRecordName, type ViewSize } from "../apple/codec/attachmentViewSize";
-import { defaultSizeOf, HASHTAG_UTI, kindOf, LINK_UTI, MATH_RESULT_UTI, mimeOf, PAPER_UTI, sizesOf, TABLE_UTI, URL_PREVIEW_UTI, utiOfName } from "../apple/codec/uti";
+import { defaultSizeOf, DIVIDER, DIVIDER_UTI, HASHTAG_UTI, kindOf, LINK_UTI, MATH_RESULT_UTI, mimeOf, PAPER_UTI, sizesOf, TABLE_UTI, URL_PREVIEW_UTI, utiOfName } from "../apple/codec/uti";
 import { RETRY_MS } from "../config";
 import { calls, grants, kept, noteIndex, replicaId } from "../store";
 import { applyEdits, CARD_LINES, cardDisplay, drawingLine, EditRefused, Fault, fileDisplay, formatEmbedMarker, fromMarkdown, LIST_ITEM, normalize, ROW, SEPARATOR, svgId, toMarkdown, withDrawings, withSize, withSvgs, type Edit, type Unfit } from "./edit";
@@ -29,7 +29,7 @@ import { gate, Late } from "./worker";
 import { away, type Block, download, downloads, draw, FAULT, type FileJob, FILES_URL, notLoaded, openFile } from "./files";
 import { alert } from "../alert";
 import { drawingPng } from "./preview";
-import { cardMetadataSize, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, linkTargetId, newId, resultRecord, resultText, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
+import { cardMetadataSize, dividerRecord, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, linkTargetId, newId, resultRecord, resultText, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
 import { fetchAddress, type Fetched } from "./web";
 
 export class NotFound extends Error {}
@@ -318,6 +318,7 @@ async function decode(client: AppleClient, index: AccountIndex, record: CloudKit
       const url = decodeField(att?.fields.URLStringEncrypted?.value);
       return cardDisplay(decodeField(att?.fields.TitleEncrypted?.value) || url, url, shownSize(typeUti, att, storedSize)!);
     }
+    if (typeUti === DIVIDER_UTI) return DIVIDER;
     if (typeUti === MATH_RESULT_UTI) return decodeField(att?.fields.AltTextEncrypted?.value).replace(INVISIBLE_RE, "");
     if (typeUti === TABLE_UTI) {
       const bytes = tableBytes(att);
@@ -919,6 +920,13 @@ async function planWrite(client: AppleClient, index: AccountIndex, noteId: strin
       case "tag": {
         slots.push(attachmentSlot(newTag(u.tag), HASHTAG_UTI));
         displays.push(`#${u.tag}`);
+        break;
+      }
+      case "divider": {
+        const id = newId();
+        ops.push(dividerRecord(id, noteId, now));
+        slots.push(attachmentSlot(id, DIVIDER_UTI));
+        displays.push(DIVIDER);
         break;
       }
       case "result": {

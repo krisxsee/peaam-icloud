@@ -5,6 +5,7 @@ import { findMarkdownTableBlocks } from "../apple/codec/markdownTable";
 import { OBJECT_REPLACEMENT_CHARACTER as FFFC } from "../apple/codec/noteAttachments";
 import { effectiveStart, isListKind, PLAIN_STYLE, type FormatParagraph, type InlineSpan } from "../apple/codec/noteFormat";
 import { HASHTAG_RE, parseNoteMarkdown, plainAt } from "../apple/codec/parseNoteMarkdown";
+import { DIVIDER } from "../apple/codec/uti";
 import { CARD_EMBED, DRAWING_EMBED, DRAWING_LINE, EditRefused, evenRows, Fault, FILE_EMBED, MARKER_EMBED, markerType } from "./edit";
 import { blocks, carry, carryRange, isTable, sameRuns, tableRuns, versionOf, type Line } from "./layout";
 import type { LinkTarget } from "./records";
@@ -19,6 +20,7 @@ export type Use =
   | { kind: "link"; target: LinkTarget }
   | { kind: "tag"; tag: string }
   | { kind: "result"; value: string }
+  | { kind: "divider" }
   | { kind: "unknown"; typeUti: string };
 export type Draft = { para: FormatParagraph; uses: Use[] };
 
@@ -402,6 +404,8 @@ export async function draft(old: readonly Line[], lines: readonly string[], ctx:
           if (use) hits.push({ start: m.index, end: m.index + whole.length, use });
           else if (link && linkTitle(link)) hits.push({ start: m.index, end: m.index + whole.length, text: linkTitle(link) });
         }
+        // Three dashes on a plain line below the title are Apple's own divider.
+        if (para.text === DIVIDER && para.kind === "body" && !para.blockQuoteLevel && j > 0) hits.push({ start: 0, end: para.text.length, use: { kind: "divider" } });
         // name = number under that name's calculation is its live result, unless Notes would lose its currency.
         edited ||= MATH.test(para.text);
         const math = hits.length || found.length ? null : MATH.exec(para.text);

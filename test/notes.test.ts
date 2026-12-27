@@ -116,6 +116,12 @@ describe("notes", () => {
     expect(asked).toEqual([]);
     expect(unpack(bytes).attributeRuns.some((run) => run.font || run.emphasis || run.attachmentInfo)).toBe(false);
   });
+  test("three dashes on their own line are Apple's divider, and one a device put on a heading line reads the same", async () => {
+    const uses = (await draft([], "Trip\n---\nDay 1\n> ---\n```\n---\n```".split("\n"), context())).map((d) => d.uses.map((u) => u.kind));
+    expect(uses).toEqual([[], ["divider"], [], [], []]);
+    const heading = open(await write("Trip\n## Day 1")).format.map((p) => (p.text === "Day 1" ? { ...p, text: "\uFFFC", spans: [] } : p));
+    expect(layoutNote(heading.slice(0, 2), "# Trip\n## \uFFFC", ["---"]).markdown).toBe("# Trip\n---");
+  });
   test("``` typed as text stays text when another line changes, [[|name]] keeps its words, and a link with no words shows its address", async () => {
     const bytes = await write("Trip\nHotel\n[[|see you]]\n[](https://peaam.com/a)\n\u200b```\nFood"), was = open(bytes).markdown;
     expect(was).toContain("see you");

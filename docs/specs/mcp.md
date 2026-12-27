@@ -91,6 +91,7 @@ A note is one markdown document, and each line break is a paragraph. Beyond stan
 | `#word` | Tag |
 | `[[Title\|note:id]]` | Link to a note. `[[Title]]` works for notes made in the same call, and while the title is unique. |
 | `+ item` | Dashed list |
+| `---` on its own line | Divider |
 | `==text==` | Orange highlight |
 | `<mark color="purple\|pink\|mint\|blue">` | Other highlights |
 | `![name](address)` | The file at its own address, any type, up to 25 MB |
