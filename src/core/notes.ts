@@ -156,13 +156,13 @@ function visibleFolder(client: AppleClient, index: AccountIndex, record: CloudKi
   return folderId;
 }
 
-// A live note inside the grant: the copy last seen while the change feed says it stands, else fetched in one trip with its files.
+// A live note inside the grant: the copy last seen while the change feed says it stands, else fetched in one trip with its files, also when the feed is late.
 async function visibleNote(client: AppleClient, index: AccountIndex, noteId: string): Promise<Seen & { folderId: string }> {
   // A first use asks the feed alongside the note, so a folder just moved out of sharing is known.
-  const synced = index.ready ? syncIndex(client) : undefined;
+  const synced = refreshIndex(client);
   if (index.seen.has(noteId)) await synced;
   const seen = index.seen.get(noteId), meta = index.notes.get(noteId);
-  if (seen && index.ready && seen.record.recordChangeTag === meta?.tag) return { ...seen, folderId: visibleFolder(client, index, seen.record) };
+  if (seen && index.ready && !index.behind && seen.record.recordChangeTag === meta?.tag) return { ...seen, folderId: visibleFolder(client, index, seen.record) };
   const asked = [...new Set([...(seen?.related.keys() ?? []), ...(meta?.embeds ?? []).flatMap((e) => [e.id, ...(index.owner ? [userSpecificRecordName(index.owner, e.id)] : [])])])];
   // Apple answers a lookup record by record, so small parallel lookups beat one large one.
   const batches = [[noteId], ...Array.from({ length: Math.ceil(asked.length / 10) }, (_, i) => asked.slice(i * 10, i * 10 + 10))];
@@ -1567,8 +1567,8 @@ function stayShared(accountId: string, index: AccountIndex, folderId: string) {
 }
 
 // Every folder Apple has now, and which of them are shared.
-async function syncAllowed(client: AppleClient, index: AccountIndex, allowed: Set<string>) {
-  await syncIndex(client);
+async function syncAllowed(client: AppleClient, index: AccountIndex, allowed: Set<string>, sync = syncIndex) {
+  await sync(client);
   allowed.clear();
   for (const id of allowedFolders(client.accountId, index)) allowed.add(id);
 }
@@ -1580,8 +1580,12 @@ export function resolveOrCreateFolder(client: AppleClient, index: AccountIndex, 
 }
 
 async function createPath(client: AppleClient, index: AccountIndex, folderInput: string, allowed: Set<string>, under: number): Promise<{ id: string; made: boolean }> {
-  // Syncs folders first, so one made on a device is found and one deleted there takes no note.
-  if (index.ready) await syncAllowed(client, index, allowed);
+  // Syncs folders first, so one made on a device is found and one deleted there takes no note. When the feed is late, a known folder is asked for itself, and only an unknown one waits.
+  if (index.ready) {
+    await syncAllowed(client, index, allowed, refreshIndex);
+    const known = index.behind ? findFolder(index, allowed, folderInput) : null;
+    if (index.behind && !(known && (await client.lookup([known])).some((r) => !isDeleted(r)))) await syncAllowed(client, index, allowed);
+  }
   if (isTrash(index, folderInput)) throw new EditRefused("Nothing was changed: only the delete tool puts notes and folders in Recently Deleted. Call delete with the same reference.");
   const direct = findFolder(index, allowed, folderInput);
   if (direct === QUICK_NOTES) throw new EditRefused(QUICK_NOTES_FIXED);
@@ -1716,14 +1720,14 @@ type Relocated = { record: CloudKitRecord; tag: string; changed: boolean };
 // meanwhile is fetched once more, and one Apple was too busy for up to four times, with a longer wait each time; found in
 // place after its write went out, it was moved by it.
 const MOVE_TRIES = 5;
-async function relocate(client: AppleClient, index: AccountIndex, ids: string[], target: (record: CloudKitRecord) => Relocation | Promise<Relocation>, tell?: (moving: Map<string, Relocated | Error>) => void): Promise<Map<string, Relocated | Error>> {
+async function relocate(client: AppleClient, ids: string[], target: (record: CloudKitRecord) => Relocation | Promise<Relocation>, tell?: (moving: Map<string, Relocated | Error>) => void): Promise<Map<string, Relocated | Error>> {
   const out = new Map<string, Relocated | Error>();
   const sent = new Map<string, CloudKitRecord>();
   let todo = ids, busy = false;
   for (let attempt = 0; todo.length && attempt < MOVE_TRIES; attempt++) {
     if (busy) await Bun.sleep(500 * 2 ** (attempt - 1));
     busy = false;
-    const fetched = await Promise.all([lookupMap(client, todo), index.ready ? syncIndex(client) : undefined]).then(([notes]) => notes, (e: Error) => e);
+    const fetched = await Promise.all([lookupMap(client, todo), refreshIndex(client)]).then(([notes]) => notes, (e: Error) => e);
     if (fetched instanceof Error) { for (const id of todo) out.set(id, sent.has(id) ? new Unsure() : fetched); break; }
     const again: string[] = [];
     const ops: RecordUpdate[] = [];
@@ -1772,7 +1776,7 @@ export async function moveNotes(client: AppleClient, index: AccountIndex, ids: s
     const where = folderPath(index, dest!.id);
     return [id, { id, changed: m.changed, summary: m.changed ? `Moved to ${where}${dest!.made ? ", a folder made for it" : ""}.` : `Already in ${where}.`, title: titleOf(decodeField(m.record.fields.TitleEncrypted?.value)) }];
   }));
-  const moved = await relocate(client, index, ids, async (r) => {
+  const moved = await relocate(client, ids, async (r) => {
     const from = refName(r.fields.Folder) === TRASH_FOLDER_RECORD_NAME && kept.get<string>(client.accountId, deletedKey(r.recordName, r.fields.FoldersModificationDate?.value));
     const current = from && (allowed.has(from) || !index.folders.has(from)) ? TRASH_FOLDER_RECORD_NAME : visibleFolder(client, index, r);
     if (current === QUICK_NOTES) throw new EditRefused(QUICK_NOTES_FIXED);
@@ -1791,7 +1795,7 @@ export async function trashNotes(client: AppleClient, index: AccountIndex, ids: 
     const was = known.get(id);
     return [id, m.changed ? { id, changed: true, summary: "Moved to Recently Deleted.", title: titleOf(decodeField(m.record.fields.TitleEncrypted?.value)) } : { id, changed: false, summary: "Already in Recently Deleted.", title: was && allowed.has(was.folderId) ? was.title : "" }];
   }));
-  const moved = await relocate(client, index, ids, (r) => {
+  const moved = await relocate(client, ids, (r) => {
     if (isDeleted(r)) return null;
     // Kept before the note goes, so whatever happens after, it can come back.
     const at = Date.now();

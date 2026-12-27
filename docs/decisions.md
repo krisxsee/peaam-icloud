@@ -6,6 +6,7 @@ The choice, then why.
 - Each sign-in goes to Apple once, never retried: Apple locks accounts that retry.
 - Works with Advanced Data Protection: turning it off would weaken the user's iCloud security.
 - Changes are saved the way Apple devices save them: devices then merge them, so Peaam needs no sync of its own.
+- Search brings the best matches whole: Claude spends 3 to 4 seconds of its own on every call, and most reads after a search opened the first match.
 - Ask Apple what changed before reading or changing a note again: an unchanged note needs no second download, and one the user just moved is still found.
 ## Service
 - Deploys only from GitHub: anyone can check that the public code is what runs.

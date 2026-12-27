@@ -11,7 +11,7 @@ import { codeScanner } from "./apple/codec/parseNoteMarkdown";
 import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit";
 import { CANVAS } from "./core/drawing";
 import { BEHIND, changed, STILL_READING, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshIndex, textPending, withRoom, type AccountIndex, type NoteMeta } from "./core/index";
-import { findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote, timeOf } from "./core/search";
+import { findFolder, rank, relatedNotes, scopeOf, sharedTags, skimNote, timeOf, titled } from "./core/search";
 import { brief, Conflict, createNote, reserveNotes, deleteFolders, editNote, Gone, type WriteResult, moveFolder, moveNotes, noteShown, noteVersions, type Tell, isoTime, renameFolder, resolveOrCreateFolder, trashNotes, NotFound, Partly, readFiles, readNote } from "./core/notes";
 import { PICTURE } from "./core/files";
 import { previewImages } from "./core/preview";
@@ -38,6 +38,8 @@ const lenient = (shape: Record<string, z.ZodTypeAny>) => Object.fromEntries(Obje
 }));
 const PAGE = 25;
 const SKIM_PAGE = 100;
+// The first matches of a search come whole, up to this many and about this many characters together.
+const WHOLE = 3, WHOLE_TEXT = 10_000;
 const MANAGE = `${BASE_URL}/folders`;
 const GONE = "It may have been deleted, or it sits outside the shared folders.";
 const PASS_REFS = "Pass reference, or references for several.";
@@ -371,9 +373,9 @@ function buildServer(account: string | null, fits = true): McpServer {
     "search",
     {
       title: "Search notes",
-      description: `Find notes by words in the title, text, tables, tags, file names, text in images, folder or date, ${PAGE} per page, ${SKIM_PAGE} without words. Nothing at all lists the folders, tags in use and newest notes.`,
+      description: `Find notes by words in the title, text, tables, tags, file names, text in images, folder or date, ${PAGE} per page, ${SKIM_PAGE} without words. The best matches come with their whole text, as read gives it, files aside. Nothing at all lists the folders, tags in use and newest notes.`,
       inputSchema: {
-        query: z.string().max(1000).optional().describe("Word starts and close spellings match too."),
+        query: z.string().max(1000).optional().describe("All topics and synonyms together: a note with any of the words is found, those with most first. Word starts and close spellings match too."),
         related: z.string().optional().describe("A note reference or title: lists notes sharing its telling words and tags."),
         folder: z.string().optional().describe("Folder reference, path or name. Subfolders included."),
         after: z.string().optional().describe("YYYY-MM-DD. Notes modified on or after this day."),
@@ -391,17 +393,32 @@ function buildServer(account: string | null, fits = true): McpServer {
         if (value && (!DAY.test(value.trim()) || Number.isNaN(ms))) return fail(`${name} must be a real day like 2026-09-01.`);
         days.push(ms);
       }
-      const [afterMs, beforeMs] = days as [number, number];
+      const [afterMs, beforeMs] = days as [number, number], start = cursor ? Number(cursor) || 0 : 0;
+      const scopeIn = (index: AccountIndex, allowed: Set<string>) => { const id = folder && findFolder(index, allowed, folder); return !folder ? allowed : id ? scopeOf(index, allowed, id) : null; };
+      const among = (index: AccountIndex, scope: Set<string>) => [...index.notes.values()].filter((n) => scope.has(n.folderId) && (!afterMs || n.modified >= afterMs) && (!beforeMs || n.modified < beforeMs) && (!type || n.embeds?.some((e) => kindOf(e.uti) === type)));
+      // The first matches that fit whole. One named by its whole title comes at any length, cut as read cuts it.
+      const bestOf = (hits: { note: NoteMeta }[]) => {
+        let room = WHOLE_TEXT;
+        return !query || start ? [] : hits.slice(0, WHOLE).map((h) => h.note).filter((n, i) => {
+          const fits = n.text.size <= room || (!i && titled(n.title, query));
+          if (fits) room -= n.text.size;
+          return fits;
+        });
+      };
+      const bring = (notes: NoteMeta[]) => (notes.length ? handlers.get("read")!({ references: notes.map((n) => noteRef(n.id)), attachments: false }) : undefined);
+      const same = (a: NoteMeta[], b: NoteMeta[]) => a.map((n) => n.id).join() === b.map((n) => n.id).join();
+      // The best matches as known load while Apple's latest changes arrive; when those change which are best, they load anew.
+      const ahead = query && !related && !start ? (async () => {
+        const index = loadIndex(accountId), scope = scopeIn(index, allowedFolders(accountId, index));
+        const best = scope ? bestOf((await rank(among(index, scope), index, query, 0, WHOLE)).hits) : [];
+        return { best, read: bring(best) };
+      })().catch(() => undefined) : undefined;
       return withAccount(async ({ index, allowed }) => {
         if (!index.ready && allowed.size === 0) return fail(STILL_READING);
         if (allowed.size === 0) return fail(notShared(index, allowed));
-        let scope = allowed;
-        if (folder) {
-          const id = findFolder(index, allowed, folder);
-          if (!id) return fail(`No shared folder "${folder}". ${notShared(index, allowed)}`);
-          scope = scopeOf(index, allowed, id);
-        }
-        let candidates = [...index.notes.values()].filter((n) => scope.has(n.folderId));
+        const scope = scopeIn(index, allowed);
+        if (!scope) return fail(`No shared folder "${folder}". ${notShared(index, allowed)}`);
+        const candidates = among(index, scope);
         if (related) {
           // A loosely remembered title falls back to the best match among the shared notes.
           let ref: Target;
@@ -418,10 +435,7 @@ function buildServer(account: string | null, fits = true): McpServer {
           const partial = textPending(index, scope) ? "Some notes are still being fetched; search again in a moment for the rest.\n" : "";
           return { content: [{ type: "text", text: found.length ? `${partial}${found.length} note(s) related to "${target.title}":\n${lines.join("\n")}` : `${partial}No shared note shares telling words with "${target.title}".` }] };
         }
-        if (afterMs) candidates = candidates.filter((n) => n.modified >= afterMs);
-        if (beforeMs) candidates = candidates.filter((n) => n.modified < beforeMs);
-        if (type) candidates = candidates.filter((n) => n.embeds?.some((e) => kindOf(e.uti) === type));
-        const start = cursor ? Number(cursor) || 0 : 0, overview = !query && !cursor && !folder && !type && !after && !before, end = start + (query || overview ? PAGE : SKIM_PAGE);
+        const overview = !query && !cursor && !folder && !type && !after && !before, end = start + (query || overview ? PAGE : SKIM_PAGE);
         const { count, hits: page } = await rank(candidates, index, query ?? "", start, end);
         const loading = textPending(index, scope);
         const next = end < count ? String(end) : undefined;
@@ -436,13 +450,17 @@ function buildServer(account: string | null, fits = true): McpServer {
             ? `Index build paused: ${index.blocked ? reasonText(index.blocked) : err} Results below are partial.`
             : `Still finding the user's folders in Apple (${index.progress?.pages ?? 0} pages so far). Results are partial; search again in a few minutes for the rest.`);
         }
-        if (index.behind) lines.push(BEHIND);
-        if (loading) lines.push("Some notes in the shared folders are still being fetched; results are partial. Search again in a moment.");
-        lines.push(`${count} note(s)${query ? ` matching "${query}"` : ""}${start ? `, from ${start + 1}` : ""}${page.length ? ". Excerpts only; read a note for the rest:" : "."}`);
-        for (const { note: n, excerpt, files } of page) {
+        const best = bestOf(page), early = await ahead, read = await (early && same(early.best, best) ? early.read : bring(best));
+        const whole = read && !read.isError ? new Set(best.map((n) => n.id)) : undefined, others = page.filter((h) => !whole?.has(h.note.id));
+        const found = `${count} note(s)${query ? ` matching "${query}"` : ""}${start ? `, from ${start + 1}` : ""}`;
+        if (whole) lines.push(`${found}. The best ${whole.size} as they are now, in full:\n\n${read!.content.map((c) => c.text).join("")}\n\n---\n`);
+        if (others.length || !whole) lines.push(`${whole ? "Other matches" : found}${others.length ? ", excerpts only; read a note for the rest:" : "."}`);
+        for (const { note: n, excerpt, files } of others) {
           lines.push(`${listed(index, n, excerpt)}${files.length ? ` · matching files: ${files.join("; ")}` : ""}`);
         }
         if (next) lines.push(`More: pass cursor "${next}".`);
+        if (index.behind) lines.push(BEHIND);
+        if (loading) lines.push(`Some notes are still being fetched, so this list may be partial.${page.length ? "" : " Search again in a moment."}`);
         return { content: [{ type: "text", text: lines.join("\n") }] };
       }, true)();
     },
@@ -580,7 +598,7 @@ function buildServer(account: string | null, fits = true): McpServer {
         }));
         const content = blocks.flat();
         if (left.length) content.push({ type: "text", text: `\n\n---\n\nThis reply is full. Not shown, read next: ${left.join(", ")}.` });
-        await Promise.race([synced, Bun.sleep(1000)]);
+        await synced;
         const shown = new Set(holding.map((h) => h.note.id)), shared = allowedFolders(accountId, index);
         const newest = [...index.notes.values()].filter((n) => shared.has(n.folderId) && !shown.has(n.id)).sort((a, b) => b.modified - a.modified).slice(0, NEWEST);
         if (newest.length) content.push({ type: "text", text: `\n\n---\n\nNewest edits in other notes:\n${newest.map((n) => listed(index, n, n.snippet.slice(0, 100))).join("\n")}` });

@@ -5,7 +5,9 @@
 - AI sees the time a note last changed.
 - AI checks your recent edits before it answers from your notes. The README has a line to paste into Claude's instructions.
 - Long notes open and change faster.
-- Search answers sooner after a break.
+- Search and read answer in about a second after a break, however much changed.
+- AI finds and reads a note in one step: search brings the best matches whole.
+- Creating, moving and deleting notes no longer wait for everything that changed during a break.
 - AI gets its answer before Apple finishes saving. If Apple doesn't take a change, AI hears so on its next call.
 - Settings sections are now Account & devices and Connect AI, above Shared folders.
 - Unslopped the copy.

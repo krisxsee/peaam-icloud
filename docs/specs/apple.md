@@ -27,7 +27,7 @@ Apple's unofficial web API and the rules Notes expects, each checked against rea
 | "Missing X-APPLE-WEBAUTH-TOKEN cookie" | Sign-in is incomplete. |
 ## CloudKit
 Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `Notes`.
-- `changes/zone`: the only source of folders and placement. Pages come in sequence. A rejected sync token is `BAD_REQUEST` inside HTTP 200: walk again.
+- `changes/zone`: the only source of folders and placement. Pages come in sequence, 1 to 2 seconds for each 100 or so changed records, so a break with many changes takes a minute to catch up. A rejected sync token is `BAD_REQUEST` inside HTTP 200: walk again.
 - `records/query`: Note and Folder are not indexable. `SearchIndexes` with `indexName` "recents" lists notes with folders but hides empty folders.
 - `records/lookup`: 200 per call, honors `desiredKeys`. Fetches note text.
 - `records/modify`: atomic batch, `recordChangeTag` per update. `CONFLICT` means a stale tag, `ATOMIC_ERROR` another record in the batch refused, even with `atomic` off, and "try again" when every refused record has it, `TRY_AGAIN_LATER` a device syncing the record. Saves about 7 notes a second. `forceUpdate` saves over any tag. `parent` may point only at a record the batch leaves alone.

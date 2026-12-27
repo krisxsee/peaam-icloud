@@ -64,6 +64,12 @@ function editsApart(a: string, b: string, most: number): number {
 // Latin letters without their accents, as the table matches them.
 const bare = (text: string) => text.toLowerCase().normalize("NFD").replace(/(\p{sc=Latin})\p{M}+/gu, "$1").normalize("NFC");
 
+/** Whether a title holds every word of the query. */
+export function titled(title: string, query: string): boolean {
+  const words = bare(query).match(WORD) ?? [], held = bare(title);
+  return words.length > 0 && words.every((w) => held.includes(w));
+}
+
 type Hit = { note: NoteMeta; /** How the note starts, or the passage that best matches the query. */ excerpt: string; /** Files the query matches, by kind, name and the words found. */ files: string[] };
 const textOf = (n: NoteMeta, index: AccountIndex) => unpackText(noteIndex.text(index.accountId, n.id), n.embeds);
 // Each file on a line of its own, its name apart from the text Apple read in it.

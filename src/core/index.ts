@@ -48,6 +48,8 @@ export type AccountIndex = {
   syncToken: string | undefined;
   ready: boolean;
   syncedAt: number;
+  /** When the sync under way, or the last one, began. */
+  askedAt: number;
   /** Apple's latest changes didn't come in time, so a list may show notes as they were. */
   behind: boolean;
   /** A failed walk waits until then before the next attempt. */
@@ -86,7 +88,8 @@ const TITLE_KEYS = TEXT_KEYS.filter((k) => k !== "TextDataEncrypted");
 const EMBED_TEXT_KEYS = ["MergeableDataEncrypted", "AltTextEncrypted", "SummaryEncrypted", "HandwritingSummaryEncrypted", "TitleEncrypted", "URLStringEncrypted"];
 // Notes whose text is fetched and held at once.
 const TEXT_BATCH = 200;
-const FRESH_MS = 1500;
+// Calls this close together, and the steps of one write, share a sync.
+const FRESH_MS = 1_000;
 const BACKOFF_MS = 30_000;
 const IDLE_MS = 60 * 60 * 1000;
 
@@ -553,7 +556,7 @@ async function walk(client: AppleClient, index: AccountIndex, fromScratch: boole
 export function loadIndex(accountId: string): AccountIndex {
   let index = cache.get(accountId);
   if (!index) {
-    index = { accountId, folders: new Map(), notes: new Map(), syncToken: undefined, ready: false, syncedAt: 0, behind: false, retryAt: 0, usedAt: 0, size: 0, inflight: null, tags: new Map(Object.entries(kept.get<Record<string, string>>(accountId, "tags") ?? {})), paper: new Set(kept.get<string[]>(accountId, "paper") ?? []), order: new Map(Object.entries(kept.get<Record<string, string[]>>(accountId, "order") ?? {})), blocked: null, hydrating: null, hydrateAgain: false, recent: [], progress: null, seen: new Map() };
+    index = { accountId, folders: new Map(), notes: new Map(), syncToken: undefined, ready: false, syncedAt: 0, askedAt: 0, behind: false, retryAt: 0, usedAt: 0, size: 0, inflight: null, tags: new Map(Object.entries(kept.get<Record<string, string>>(accountId, "tags") ?? {})), paper: new Set(kept.get<string[]>(accountId, "paper") ?? []), order: new Map(Object.entries(kept.get<Record<string, string[]>>(accountId, "order") ?? {})), blocked: null, hydrating: null, hydrateAgain: false, recent: [], progress: null, seen: new Map() };
     const stored = noteIndex.syncState(accountId);
     if (stored) {
       for (const f of noteIndex.loadFolders(accountId)) index.folders.set(f.id, f);
@@ -570,6 +573,7 @@ export function loadIndex(accountId: string): AccountIndex {
 
 function sync(client: AppleClient, index: AccountIndex): Promise<void> {
   if (index.inflight) return index.inflight;
+  index.askedAt = Date.now();
   const run = calling.run(supportCode(client.accountId), async () => {
     try {
       // Keys are asked for only when needed: a closed private database answers 403, and the client then fetches them or asks for a reconnect.
@@ -609,10 +613,10 @@ function buildInBackground(client: AppleClient, index: AccountIndex) {
   sync(client, index).catch((e) => failed(client.accountId, "first sync", e));
 }
 
-// The index, partial while building. Once built, it syncs changes first, waiting at most `SYNC_WAIT_MS`; `behind` tells
-// when they didn't come. `text` also waits up to `TEXT_WAIT_MS` for notes with no text yet, which search and folder lists need.
-const SYNC_WAIT_MS = 10_000, TEXT_WAIT_MS = 900;
-export const BEHIND = "Apple hasn't sent the latest changes yet, so notes just added, changed or deleted on a device may be missing or shown as they were. Try again in a moment.";
+// The index, partial while building. Once built, it syncs changes first, waiting until `WAIT_MS` after the sync began while it goes on; `behind` tells
+// when they didn't come. `text` spends what is left of the wait on notes with no text yet, which search and folder lists need.
+const WAIT_MS = 1_000;
+export const BEHIND = "Apple hasn't sent the latest changes yet, so this list may miss a note just added, changed or deleted on a device.";
 export async function refreshIndex(client: AppleClient, text = false): Promise<AccountIndex> {
   const index = loadIndex(client.accountId);
   if (!index.ready) {
@@ -620,25 +624,23 @@ export async function refreshIndex(client: AppleClient, text = false): Promise<A
     return index;
   }
   const began = Date.now(), stale = () => began - index.syncedAt >= FRESH_MS;
-  const wait = (p: Promise<void> | null, ms: number) => p && Promise.race([p.catch(() => {}), Bun.sleep(ms)]);
+  const wait = (p: Promise<void> | null) => p && Promise.race([p.catch(() => {}), Bun.sleep(Math.max(0, index.askedAt + WAIT_MS - Date.now()))]);
   if (stale() && began >= index.retryAt) {
     const run = sync(client, index);
     run.catch((e) => failed(client.accountId, "sync", e));
-    await wait(run, SYNC_WAIT_MS);
+    await wait(run);
   }
   index.behind = stale();
-  if (text && textPending(index, allowedFromGrants(grants.list(client.accountId), index))) await wait(index.hydrating, TEXT_WAIT_MS);
+  if (text && textPending(index, allowedFromGrants(grants.list(client.accountId), index))) await wait(index.hydrating);
   return index;
 }
 
 export const STILL_READING = "Still reading the user's folders from Apple after sign-in, which might take a few minutes. Try again shortly.";
-// The steps of one write share a sync.
-const JUST_SYNCED_MS = 1_000;
 /** The index with every change Apple has, however long it takes, for a write that must see every note, like a folder delete. */
 export async function syncIndex(client: AppleClient): Promise<AccountIndex> {
   const index = loadIndex(client.accountId);
   if (!index.ready) throw new EditRefused(STILL_READING);
-  if (Date.now() - index.syncedAt >= JUST_SYNCED_MS) await sync(client, index);
+  if (Date.now() - index.syncedAt >= FRESH_MS) await sync(client, index);
   return index;
 }
 

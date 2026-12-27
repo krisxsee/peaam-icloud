@@ -33,6 +33,8 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 `{query?, folder?, after?, before?, type?, related?, cursor?}`
 - `query` takes up to 1,000 characters.
 - 25 notes per page, 100 when no words are given, best first, each with an excerpt and up to 3 files that match, by kind, name and the words found in them.
+- The first page brings the text of up to 3 best matches, about 10,000 characters together, as `read` with `attachments: false`. A best match whose title holds every word comes at any length, up to one part.
+- `query` finds a note with any of its words, so one search covers several topics.
 - `type`: image, drawing, scan, pdf, audio, video, link, file.
 - `related` lists notes that share words and tags with one note.
 - With nothing passed: folders, tags and newest notes.
