@@ -58,8 +58,8 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 - A case that depends on how Apple behaves is skipped.
 - A chat test stands in for the Claude app only where calibration showed they match: the same messages sent 10 times in the app and 10 times as chat tests leave the same notes. Elsewhere the journey stays.
 ## User test plan
-76 use cases, 377 corner cases, from the landing page, README, terms, privacy page, requirements and tools.
-- One table per group. Type names the tests that cover a case. Chat: a real AI gets the user's words, in [user journays](<user journays.md>) or a chat test. Auto tests run the local service with made-up accounts and no Apple. Unit tests check one piece of code, with no Apple. Regression is `bun run check` on real Apple Notes. By a person: one step only the user can do, such as Apple's code or looking at a note on the iPhone. None: no test names the case yet.
+73 use cases, 349 corner cases, from the README, requirements and tools.
+- One table per group. Type names the tests that cover a case. Chat: a real AI gets the user's words, in [user journays](<user journays.md>) or a chat test. Auto is `bun test`, with made-up accounts and no Apple. Regression is `bun run check` on real Apple Notes. By a person: one step only the user can do, such as Apple's code or looking at a note on the iPhone. None: no test names the case yet.
 ### Start
 | # | Use case | Corner case | What should happen | Type |
 |---|---|---|---|---|
@@ -97,7 +97,6 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 4.10 |  | A form or sign-in step sent from another site | Refused, and nothing changes | Auto |
 | 4.11 |  | A known AI app at its exact address | Its name is the title, and Allow needs no tick | Auto |
 | 4.12 |  | Add to Claude on the home page | Claude opens with Peaam's name and address filled in | Auto, By a person |
-| 4.13 |  | Add to ChatGPT and Copy on the home page, on a phone too | The steps show, and the address is copied | None |
 | 5.1 | **First chat while notes load** | Search too early | Says how much is read so far | Chat, Auto |
 | 5.2 |  | Asked for a folder that is still loading | Says so, makes no second copy | Chat, Auto |
 | 5.3 |  | An empty account | The first note still lands | Auto |
@@ -180,14 +179,14 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 20.8 |  | Days colored by three statuses, then one status recolored, then all color gone | After each step only the meant lines differ, and bold, links and ticks stay | Chat |
 | 20.9 |  | A checklist four levels deep, partly ticked, becomes a numbered list, then a checklist again | Same order and levels, and the ticks are back where they were | Chat, Auto, Regression |
 | 20.10 |  | One word changes in a line that is bold, underlined, colored, linked and tagged at once | The word is new and every style is still there | Chat, Auto |
-| 20.11 |  | A code block with empty lines, #, [[ and ``` goes in, and the line above it changes | The code is the same to the sign, and nothing in it became a tag, heading or link | Chat, Auto, Unit |
+| 20.11 |  | A code block with empty lines, #, [[ and ``` goes in, and the line above it changes | The code is the same to the sign, and nothing in it became a tag, heading or link | Chat, Auto |
 | 20.12 |  | "Make it look clean, but leave my words" | The words are the same and in the same order, only styles differ | Chat |
 | 20.13 |  | Every heading level, italic, strikethrough, underline, quote, divider and indented lines | Each shows as that native style and reads back the same | Chat, Regression |
 | 20.14 |  | Bullet, dashed, numbered and checklist in one note | Each keeps its own kind | Chat, Regression |
 | 20.15 |  | All five highlight colors, and one with none named | Each shows in its color, the unnamed one orange | Chat, Auto, Regression |
 | 20.16 |  | Headings deeper than ### | Land as the third level, words kept | Chat, Auto |
 | 21.1 | **Tables** | Many columns | All there and readable | Chat, Auto, Regression |
-| 21.3 |  | Rows and columns added, moved, removed | The rest stays | Chat, Auto, Unit |
+| 21.3 |  | Rows and columns added, moved, removed | The rest stays | Chat, Auto |
 | 21.4 |  | A column added, one removed, two rows moved, all sorted by price, with bold, colored and linked cells | Each cell keeps its text, style and link in its own row, and no row is lost or doubled | Chat, Auto |
 | 21.5 |  | Two rows are equal and a third differs by one sign. The second one changes | Only the second row differs | Chat, Auto |
 | 21.6 |  | A big table becomes one per city, then one again with a new column | The same rows, each once, with their styles | Chat |
@@ -229,14 +228,14 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 27.3 |  | Packing first, two cities swapped, all files at the end, in one message | Every line stands once, every file opens, nothing left behind at the old place | Chat |
 | 27.4 |  | From day by day to city by city | Every day is under one city with its plans, photos and links | Chat |
 | 27.5 |  | Half as long, but every price, booking code and open task stays | All of them are there, and the reply names what left | Chat |
-| 27.6 |  | Translated whole into another language | Same lines, ticks, links, sums, files and sketch, in the new language | Chat, Unit |
+| 27.6 |  | Translated whole into another language | Same lines, ticks, links, sums, files and sketch, in the new language | Chat, Auto |
 | 27.7 |  | The AI read one part or section and rewrites the whole note | Refused with what to read, and nothing is lost | Chat, Auto |
 | 27.8 |  | The note is sent back exactly as read | Nothing changes, styles and files included | Chat, Auto |
 | 28.1 | **Tick, sort and move items** | Items with similar names | The right one is ticked | Chat |
 | 28.2 |  | Sort a checklist | Ticks and sub-items move along | Chat, Auto |
-| 29.1 | **Type while AI writes** | Different lines | Both land | Chat, Auto, Unit, Regression |
-| 29.2 |  | The same line or table cell | The user's text wins, the reply shows both | Chat, Auto, Unit, Regression |
-| 29.3 |  | A line the user just deleted | Stays deleted | Chat, Auto, Unit, Regression |
+| 29.1 | **Type while AI writes** | Different lines | Both land | Chat, Auto, Regression |
+| 29.2 |  | The same line or table cell | The user's text wins, the reply shows both | Chat, Auto, Regression |
+| 29.3 |  | A line the user just deleted | Stays deleted | Chat, Auto, Regression |
 | 29.4 |  | The user says the device still shows old text | AI asks to bring Notes to the front and fixes the same note, no second copy | Chat |
 | 29.5 |  | The note changes again while Peaam retries | Refused, the user's text stays, and the AI says so | Chat |
 | 30.1 | **Two chats in one note** | Two chats change one table row at the same moment: first two cells, then the same cell | Two cells: both land once. One cell: one lands, and the reply shows both texts | Chat, Auto |
@@ -399,7 +398,6 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 57.6 |  | Call logs and Apple request counts older than 90 days | Gone | Auto |
 | 57.7 |  | Sign out all devices is pressed | Before anything goes, the screen says what is deleted and that notes stay in Apple | Auto |
 | 57.8 |  | Every page visited, signed in and out | Only the sign-in cookie, and no tracking requests | Auto |
-| 57.9 |  | A written request to see, correct, delete or get a copy of one's data | Answered within 30 days | By a person |
 ### Launch and recovery
 | # | Use case | Corner case | What should happen | Type |
 |---|---|---|---|---|
@@ -418,47 +416,21 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 70.2 |  | Files, pictures and drawings | Same results as in Claude | None |
 | 70.3 |  | Its sign-in ends | ChatGPT asks to sign in again, then goes on | Auto |
 | 70.4 |  | Any other MCP app | Connects, reads and writes | Auto, By a person |
-| 71.1 | **A stranger starts on a phone** | From the post to the first note | A first note within 5 minutes, without help | By a person |
-| 71.2 |  | Apple's code arrives on the same phone | The sign-in page is still there after switching apps | Auto, By a person |
+| 71.2 | **A stranger starts on a phone** | Apple's code arrives on the same phone | The sign-in page is still there after switching apps | Auto, By a person |
 | 71.3 |  | Opened inside a social app's browser | Sign-in works | By a person |
-| 71.4 |  | /duet, /cowork and /dots | Each opens with its app's title, first step and answer | None |
-| 72.1 | **One real payment** | A real card pays | The plan opens at once and a receipt arrives | By a person |
-| 72.2 |  | The bank asks to confirm | The user confirms and the plan opens | By a person |
-| 72.3 |  | Refund | The money returns and the plan ends | By a person |
 | 73.1 | **Older iPhones and Macs** | A divider before iOS 27 | The note opens and stays editable | By a person |
 | 73.2 |  | Drawings, tables and math on an older version | The note opens and nothing is lost | By a person |
 | 74.1 | **A bad release or a lost disk** | Return to the version before | Sign-ins, AI apps and folder choices stay | Auto |
 | 74.2 |  | Restore yesterday's copy of the disk | Browsers stay signed in, AI apps sign in again once, notes made since are found | Auto |
-| 74.3 |  | Someone paid after that copy was made | Choose plan finds their payment at Stripe: the plan opens, and nobody pays twice | None |
 ### Account and money
 | # | Use case | Corner case | What should happen | Type |
 |---|---|---|---|---|
 | 61.1 | **Settings** | Several devices | Each listed by kind and last visit | Auto |
 | 61.2 |  | Grok Build, VS Code, LM Studio | Added in one click | Auto |
 | 61.3 |  | Apple is slow to answer | The page opens at once from what Peaam knows | Auto |
-| 62.1 | **Free trial** | First use | 14 days start, no card | None |
-| 62.2 |  | Day 14 ends, or the paid plan ends | AI pauses and every call gives the settings link, folders and apps stay | Chat |
-| 62.3 |  | The same Apple ID again | No second trial | None |
-| 62.4 |  | The host pauses an account | Every call says why, and the notes stay | Auto |
-| 63.1 | **Pay and cancel** | Monthly, yearly, promo code | Right price, works the same day | None |
-| 63.2 |  | Cancel | Works until the paid day ends, Keep plan undoes it | None |
-| 63.3 |  | A renewal fails | 7 more days, then a pause, Update card reopens it | None |
-| 63.4 |  | A paying user returns after 30 idle days | Signs in, finds the plan, and pays once | None |
-| 63.5 |  | Pay pressed twice or in two tabs, or the browser closes before coming back | One charge, and the plan opens | None |
-| 63.6 |  | A buyer where tax applies | Tax shows before paying | By a person |
-| 64.1 | **Emails and refunds** | Yearly renewal | A reminder email comes first | By a person |
-| 64.2 |  | Refund within 14 days | Full refund, the plan ends | By a person |
-| 64.3 |  | "Sign out all" while paying | Says the plan still renews | None |
-| 64.4 |  | A monthly plan passes one year | A reminder email arrives | By a person |
-| 64.5 |  | A price change | An email 30 days ahead, and the new price only from the next renewal | By a person |
-| 64.6 |  | Apple access is lost for good, or the service closes | The unused part is refunded | By a person |
-| 64.7 |  | A material change to the terms or to how data is used | Subscribers hear of it first by email | By a person |
+| 62.4 | **Free trial** | The host pauses an account | Every call says why, and the notes stay | Auto |
 | 65.1 | **Reports and feedback** | AI wants to send a report | Asks first, sends after yes | Chat |
 | 65.2 |  | The report | No note titles or text | Chat, Auto |
-| 65.3 |  | Photos in the form | Sent without their location | None |
-| 65.4 |  | The feedback form sent with text, an email and a file | It reaches the team, and the page says it was sent | By a person |
-| 65.5 |  | A photo sent 30 days ago | It is gone, and the report text stays | None |
-| 65.6 |  | A mail to the support address | It arrives | By a person |
 | 66.1 | **Self-host** | A fresh install from the README | Works with no plans | Auto |
 | 66.2 |  | Started again with another key | Old data stays closed, and sign-in starts fresh | Auto |
 | 66.3 |  | A production start without BASE_URL or DATA_KEY | It doesn't start and names what's missing | Auto |
@@ -468,7 +440,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 58.1 | **Something breaks** | Apple is slow or down | AI says so, nothing is lost, and the user stays signed in | Chat, Auto |
 | 58.2 |  | Peaam restarts during a save | The change lands once | Regression |
 | 58.3 |  | The file server is down | The note opens, the file is named | Auto |
-| 58.4 |  | The same request sent twice | Done once | Unit |
+| 58.4 |  | The same request sent twice | Done once | Auto |
 | 58.5 |  | The note to be saved would not read back as meant | Nothing is saved, the AI says so, the note is as it was | Auto |
 | 58.6 |  | Apple takes a save and never confirms it | The AI says it is not sure, and sending again makes no second copy | Regression |
 | 58.7 |  | Apple refuses a change already answered "on its way" | The next reply says it did not go through, once | Chat |
