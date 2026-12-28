@@ -12,7 +12,7 @@ import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit"
 import { CANVAS } from "./core/drawing";
 import { BEHIND, DEFAULT_FOLDER, NOT_YET, changed, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshFolders, refreshIndex, stillReading, textPending, withRoom, type AccountIndex, type NoteMeta } from "./core/index";
 import { findFolder, namedBy, rank, relatedNotes, scopeOf, sharedTags, skimNote, timeOf, titled } from "./core/search";
-import { brief, noteShown, noteVersions, isoTime } from "./core/versions";
+import { brief, noteShown, noteVersions, isoTime, readNo, unread } from "./core/versions";
 import { Conflict, Gone, type WriteResult, type Tell, NotFound, Partly } from "./core/note";
 import { createNote, reserveNotes, editNote, readFiles, readNote } from "./core/notes";
 import { deleteFolders, moveFolder, moveNotes, renameFolder, resolveOrCreateFolder, syncAllowed, trashNotes } from "./core/folders";
@@ -58,18 +58,19 @@ const treeText = (index: AccountIndex, allowed: Set<string>, limit = 20) => {
 const notShared = (index: AccountIndex, allowed: Set<string>) =>
   allowed.size === 0 ? `No folders shared yet. The user picks them at ${MANAGE}.` : `Not found in the shared folders. Notes kept On My iPhone or in another account, like Gmail, are outside iCloud: the user moves them into an iCloud folder in Notes. Notes other people shared with the user can't be reached yet.\n${treeText(index, allowed)}`;
 
-const noteRef = (id: string) => `note:${id}`;
+// With `read`, it names the text this chat read, so an edit is joined with what changed since.
+const noteRef = (id: string, read?: string) => `note:${id}${read ? `@${read}` : ""}`;
 const folderRef = (id: string) => `folder:${id}`;
 
-// Resolves a reference as agents send it: note:<id>, folder:<id>, bare id, exact title or folder path.
-function parseRef(reference: string, index: AccountIndex, allowed: Set<string>): { kind: "note" | "folder"; id: string } {
+// Resolves a reference as agents send it: note:<id>, with or without the number of a read, folder:<id>, bare id, exact title or folder path.
+function parseRef(reference: string, index: AccountIndex, allowed: Set<string>): Target {
   const text = reference.trim();
-  const m = /^(?:(note|folder):)?([^/\s:]+)$/.exec(text);
+  const m = /^(?:(note|folder):)?([^/\s:]+?)(?:@(\d+))?$/.exec(text);
   const id = m?.[2];
   // A word after the prefix counts as an id only when it is one; otherwise it is looked up as a title or path.
   if (id && (/^[0-9A-Fa-f]{8}-[0-9A-Fa-f-]{27}$/.test(id) || index.folders.has(id) || noteById(index, id))) {
     if (m[1] !== "note" && index.folders.has(id)) return { kind: "folder", id };
-    if (m[1] !== "folder") return { kind: "note", id: noteById(index, id)?.id ?? id };
+    if (m[1] !== "folder") return { kind: "note", id: noteById(index, id)?.id ?? id, read: m[3] };
     return { kind: "folder", id };
   }
   const title = titleKey(text.replace(/^note:\s*/, ""));
@@ -154,7 +155,7 @@ function renderTree(nodes: FolderNode[], depth = 0): string[] {
 
 type Ctx = { client: AppleClient; index: AccountIndex; allowed: Set<string> };
 type ToolResult = { content: any[]; structuredContent?: Record<string, unknown>; isError?: boolean; _meta?: Record<string, unknown> };
-type Target = { kind: "note" | "folder"; id: string };
+type Target = { kind: "note" | "folder"; id: string; read?: string };
 // A write tool's work on all items of a call at once: an answer or an error per item, in order.
 type Result = WriteResult | Error;
 // Hears an item's answer before Apple has the change, or with `final` once nothing is left to do.
@@ -292,7 +293,7 @@ function listed(index: AccountIndex, n: NoteMeta, excerpt = ""): string {
 }
 
 // Ends every reply, for the user's next message.
-const NOTE_ID = /^(?:note:)?([0-9A-F]{8}-[0-9A-F-]{27})$/i;
+const NOTE_ID = /^(?:note:)?([0-9A-F]{8}-[0-9A-F-]{27})(?:@\d+)?$/i;
 // A title or a link can mean any note.
 const needsOf = (tool: string, input: Record<string, unknown>): Needs => {
   const ids = refsOf(input.reference as string, input.references as string[]).map((r) => NOTE_ID.exec(r.trim())?.[1]?.toUpperCase());
@@ -369,7 +370,7 @@ function buildServer(account: string | null, fits = true): McpServer {
     if (!accounts.get(accountId)) return signInAgain();
     const input = a[0] ?? {}, reply = String(result.content[0]?.text ?? "");
     if (!refusal) noteOutcome(accountId, result.isError ? `${name} ${JSON.stringify(input)} ${reply}` : null);
-    const named = [input.reference, ...(Array.isArray(input.references) ? input.references : []), input.folder].filter((r) => typeof r === "string").map((r: string) => (/^((note|folder):[0-9A-F-]{36}|guide:drawing)$/i.test(r) ? r : "title"));
+    const named = [input.reference, ...(Array.isArray(input.references) ? input.references : []), input.folder].filter((r) => typeof r === "string").map(unread).map((r: string) => (/^((note|folder):[0-9A-F-]{36}|guide:drawing)$/i.test(r) ? r : "title"));
     const ids = [...new Set([...named, ...(reply.match(/\b(?:note|folder):[0-9A-F-]{36}\b/gi) ?? [])])].slice(0, 6).join(" ");
     const ms = Math.round(performance.now() - t0);
     const why = result.isError ? reason(reply) : null;
@@ -380,7 +381,8 @@ function buildServer(account: string | null, fits = true): McpServer {
     if (name !== "report_problem") remember(accountId, `${name} ${ms}ms ${result.isError ? `refused (${refusalKind(reply)})` : "ok"} ${ids}`.trimEnd());
     if (!refusal) before.unshift(...news(accountId, `${JSON.stringify(input)} ${result.content.filter((c) => !c.text?.startsWith(NEWEST_HEAD)).map((c) => c.text ?? "").join("")}`));
     // AIs follow the reply at hand more closely than the server instructions.
-    const last = [...before, ...(result.isError || name === "report_problem" ? [] : [AGAIN])];
+    // Another chat may get news of an earlier change, so that names no read.
+    const last = [...before.map(unread), ...(result.isError || name === "report_problem" ? [] : [AGAIN])];
     return { ...result, content: [...result.content, ...last.map((text) => ({ type: "text" as const, text }))] };
   })) as typeof server.registerTool;
 
@@ -547,7 +549,7 @@ function buildServer(account: string | null, fits = true): McpServer {
   };
   const missingFiles = (ids: string[]) => `No file with id ${ids.join(", ")} on this note.`;
   // The text of a note a read shows. A long note comes in parts cut at a line break; the cursor reads on.
-  const notePart = (note: Holding["note"], { section, attachments, svg, history, start }: { section?: string[]; attachments?: false | string[]; svg?: boolean; history?: true | string; start: number }) => {
+  const notePart = (note: Holding["note"], { section, attachments, svg, history, start, read: named }: { section?: string[]; attachments?: false | string[]; svg?: boolean; history?: true | string; start: number; read?: string }) => {
     const head: string[] = [], picture = attachments === false ? 0 : PICTURE;
     const drawn = svg ? drawingsOf(note.markdown).filter((s) => !attachments || attachments.includes(svgId(s)!)) : [];
     const part = sectionsOf(note.markdown, section ?? []);
@@ -561,14 +563,14 @@ function buildServer(account: string | null, fits = true): McpServer {
     const cost = (ids: string[]) => note.attachments.filter((a) => ids.includes(a.id) && isReadable(a.type)).length * picture;
     const still = note.attachments.filter((a) => note.still?.has(a.id) && body.includes(`attachment:${a.id}`));
     if (still.length && !svg) head.push(`files still in the note now, not repeated here: ${still.map((a) => `${a.name} (attachment:${a.id})`).join(", ")}`);
-    const { shown, next } = partOf(body, start), files = filesIn(shown);
+    const { shown, next } = partOf(body, start), files = filesIn(shown), own = !svg && !history && body === note.markdown, read = own ? readNo(accountId, note, start, named) : named;
     const same = [...(history ? [`history "${history}"`] : []), ...(section?.length ? [`section ${JSON.stringify(section)}`] : []), ...(svg ? ["svg true"] : []), ...(attachments === undefined ? [] : [`attachments ${JSON.stringify(attachments)}`])];
-    const more = next === undefined ? "" : `\n\nMore: read ${noteRef(note.id)} with ${[...same, `cursor "${next}"`].join(", ")}.`;
+    const more = next === undefined ? "" : `\n\nMore: read ${noteRef(note.id, read)} with ${[...same, `cursor "${next}"`].join(", ")}.`;
     if (files.length && attachments === false) head.push(`files: ${files.length}, contents left out.`);
     return {
-      head, files, gone, text: `${start ? `\nfrom character ${start}` : ""}\n\n${shown}${more}`, cut: !!start || next !== undefined,
+      head, read, files, gone, text: `${start ? `\nfrom character ${start}` : ""}\n\n${shown}${more}`, cut: !!start || next !== undefined,
       need: body.length + cost(filesIn(body)), size: shown.length + cost(files),
-      seen: !svg && !history && body === note.markdown ? () => noteShown(accountId, note, start, next ?? body.length) : undefined,
+      seen: own && read ? () => noteShown(accountId, note, start, next ?? body.length, read) : undefined,
     };
   };
   // Every file comes with its note: the more there are, the smaller the pictures and the shorter each document's first part. Documents share what the text and pictures leave.
@@ -612,7 +614,7 @@ function buildServer(account: string | null, fits = true): McpServer {
             const ref = await resolve(ctx, r);
             // A folder among notes lists its notes in its place.
             if (ref.kind !== "note") return { r, list: (await skimFolder(ctx, ref.id)).content[0]!.text as string };
-            return { r, note: await readNote(client, index, ref.id, svg, history) };
+            return { r, read: ref.read, note: await readNote(client, index, ref.id, svg, history) };
           } catch (e) {
             if (one) throw e;
             return { r, error: describeError(e) };
@@ -632,9 +634,9 @@ function buildServer(account: string | null, fits = true): McpServer {
           if ("list" in got && got.list !== undefined) { room -= got.list.length; blocks.push([...block, { type: "text", text: got.list }]); continue; }
           if (!("note" in got) || !got.note) { blocks.push([...block, { type: "text", text: `${got.r}: ${got.error}` }]); continue; }
           const note = got.note;
-          const head = [
+          const head = (read?: string) => [
             `title: ${note.title}`,
-            `reference: ${noteRef(note.id)}`,
+            `reference: ${noteRef(note.id, read)}`,
             `folder: ${note.folder}`,
             ...(history ? [`version: the note as it was at ${isoTime(note.modified)}`] : [`modified: ${timeOf(note.modified)}`]),
             ...(note.editable ? [] : [`editable: no (${note.reason ?? "read-only"})`]),
@@ -642,18 +644,18 @@ function buildServer(account: string | null, fits = true): McpServer {
           ];
           if (attachments && !svg) {
             const files = note.attachments.map((a) => a.id).filter((id) => attachments.includes(id)), unknown = attachments.filter((id) => !files.includes(id));
-            block.push({ type: "text", text: [...head, ...(unknown.length ? [missingFiles(unknown)] : [])].join("\n") });
+            block.push({ type: "text", text: [...head(got.read), ...(unknown.length ? [missingFiles(unknown)] : [])].join("\n") });
             if (unknown.length) asked.push({ entry: block.at(-1), gone: unknown });
             room -= files.length * PICTURE;
             holding.push({ note, files, block });
           } else {
-            const part = notePart(note, { section, attachments, svg, history, start: one && cursor ? Number(cursor) || 0 : 0 });
+            const part = notePart(note, { section, attachments, svg, history, start: one && cursor ? Number(cursor) || 0 : 0, read: got.read });
             // The first note is cut to fit; a later one that doesn't fit whole with its files waits for the next read.
-            if (blocks.length && part.need > room) { left.push(`${note.title} (${noteRef(note.id)})`); continue; }
+            if (blocks.length && part.need > room) { left.push(`${note.title} (${noteRef(note.id, got.read)})`); continue; }
             if (part.seen) count(part.seen);
             if (part.cut) whole = false;
             room -= part.size;
-            block.push({ type: "text", text: `${[...head, ...part.head].join("\n")}${part.text}` });
+            block.push({ type: "text", text: `${[...head(part.read), ...part.head].join("\n")}${part.text}` });
             if (part.gone.length) asked.push({ entry: block.at(-1), gone: part.gone });
             if (attachments !== false) holding.push({ note, files: part.files, block });
           }
@@ -698,7 +700,7 @@ function buildServer(account: string | null, fits = true): McpServer {
   const line = (result: WriteResult, kind: Target["kind"] = "note", many = false) => {
     const [first, ...rest] = result.summary.split("\n");
     const plain = result.unlinked?.length ? ` Kept as plain text, no shared note found: ${result.unlinked.map((t) => `"${t}"`).join(", ")}.` : "";
-    return [`${first}${plain} ${kind === "folder" ? "Folder" : "Note"} "${result.title}" (${(kind === "folder" ? folderRef : noteRef)(result.id)}).`, ...rest, ...(result.at ? [`This version: ${isoTime(result.at)}. The one before, to undo: ${isoTime(result.before!)}.${many ? "" : ` ${FOR_CALLS}`}`] : [])].join("\n");
+    return [`${first}${plain} ${kind === "folder" ? "Folder" : "Note"} "${result.title}" (${kind === "folder" ? folderRef(result.id) : noteRef(result.id, result.read)}).`, ...rest, ...(result.at ? [`This version: ${isoTime(result.at)}. The one before, to undo: ${isoTime(result.before!)}.${many ? "" : ` ${FOR_CALLS}`}`] : [])].join("\n");
   };
   // Runs a write and answers once every item is done, refused or about to go to Apple. What is left goes on by itself:
   // an item Apple didn't take is sent again, and what the answer got wrong waits for the next call.
@@ -771,14 +773,14 @@ function buildServer(account: string | null, fits = true): McpServer {
       }))));
       const live = targets.filter((t): t is Target => !(t instanceof Error));
       const { results: done, early } = await promptly(call, ctx, live, (list, tell) => run(ctx, list, tell));
-      const results = targets.map((t) => (t instanceof Error ? t : done[live.indexOf(t)]!));
+      const results = targets.map((t) => { const r = t instanceof Error ? t : done[live.indexOf(t)]!; return r instanceof Error ? r : { ...r, read: r.read ?? (t as Target).read }; });
       if (refs.length === 1) {
         if (results[0] instanceof Error) throw results[0];
         return reply(line(results[0]!, live[0]!.kind), results, early);
       }
       return batch(verb, { results, early }, (i) => refs[i]!, (i) => (targets[i] as Target).kind);
       // A title may have changed on a device, so names are looked up among notes just synced.
-    }, !refs.every((r) => /^((note|folder):)?[0-9A-F]{8}-[0-9A-F-]{27}$/i.test(r.trim())))();
+    }, !refs.every((r) => /^((note|folder):)?[0-9A-F]{8}-[0-9A-F-]{27}(@\d+)?$/i.test(r.trim())))();
   const references = manyRefs.optional().describe("Several in one call, each answering on its own.");
   const folderArg = z.string().describe("Folder reference, path or name. A missing one is made inside a shared folder.");
 
@@ -854,7 +856,7 @@ function buildServer(account: string | null, fits = true): McpServer {
         ? "Pass one of markdown, edits or restore."
         : !edits && refs.length > 1 ? "markdown and restore take one note per call." : null;
       return items({ tool: "edit", input }, refs, "edited", problem, ({ client, index, allowed }, targets, tell) => writeEach(targets, (t, tell) =>
-        (t.kind === "note" ? editNote(client, index, { noteId: t.id, markdown, edits, restore }, allowed, tell) : Promise.reject(new EditRefused(`folder:${t.id} is a folder. Read it to list its notes.`))), tell));
+        (t.kind === "note" ? editNote(client, index, { noteId: t.id, read: t.read, markdown, edits, restore }, allowed, tell) : Promise.reject(new EditRefused(`folder:${t.id} is a folder. Read it to list its notes.`))), tell));
     },
   );
 
@@ -885,7 +887,7 @@ function buildServer(account: string | null, fits = true): McpServer {
           if (move instanceof Error) throw move;
           if (!name) return move as WriteResult;
           const renamed = await (t.kind === "folder" ? renameFolder(client, index, folderRef(t.id), name, allowed, folder ? undefined : tell)
-            : editNote(client, index, { noteId: t.id, title: name }, allowed, folder ? undefined : (r) => tell(named(r))).then(named))
+            : editNote(client, index, { noteId: t.id, read: t.read, title: name }, allowed, folder ? undefined : (r) => tell(named(r))).then(named))
             .catch((e) => { throw move ? new Partly(`${move.summary} The rename failed.`, e) : e; });
           return move ? { ...renamed, changed: move.changed || renamed.changed, summary: `${move.summary} ${renamed.summary}` } : renamed;
         }, tell);

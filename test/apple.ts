@@ -135,8 +135,9 @@ async function must(to: Client, name: string, args: Record<string, unknown>) {
   if (reply.error) throw new Error(`${name} was refused: ${reply.text.slice(0, 300)}`);
   return reply.text;
 }
-/** The note alone: from its title to what the reply adds after it. A service trusts its last sync for a second, so the other's change is given that long. */
-const read = async (to: Client, reference: string) => { await Bun.sleep(1000); const ask = () => must(to, "read", { reference, attachments: false }); let text = await ask(); if (APPLE.test(text)) text = await ask(); return text.slice(Math.max(0, text.search(/^# /m))).split(/\n+---\n+Newest edits|\n+Notes given in full are as they stand/)[0]!.trimEnd(); };
+/** The note alone, from its title to what the reply adds after it, and the reference that names this read. A service trusts its last sync for a second, so the other's change is given that long. */
+const shown = async (to: Client, reference: string) => { await Bun.sleep(1000); const ask = () => must(to, "read", { reference, attachments: false }); let text = await ask(); if (APPLE.test(text)) text = await ask(); return { note: text.slice(Math.max(0, text.search(/^# /m))).split(/\n+---\n+Newest edits|\n+Notes given in full are as they stand/)[0]!.trimEnd(), own: /^reference: (\S+)$/m.exec(text)?.[1] ?? reference }; };
+const read = async (to: Client, reference: string) => (await shown(to, reference)).note;
 // Words after the command pick the notes: bun run check rich, linked or cut.
 const wanted = process.argv.slice(2);
 /** One check with its note. The three run side by side. */
@@ -321,23 +322,23 @@ try {
       same(back.note, before.note.replace("+ Dashed item", "+ Dashed item\n+ Call hotel"), "undo left a difference, or took the typed line");
       expect(back.svg === before.svg, `undo left the drawing different: ${back.svg}`);
       await must(ai, "edit", { reference: trip, restore: undoOf(undone) });
-      const [redone, first] = await Promise.all([whole(), read(ai, trip)]);
+      const [redone, { note: first, own }] = await Promise.all([whole(), shown(ai, trip)]);
       same(redone.note, after.note, "redo left a difference");
       expect(redone.svg === after.svg, `redo left the drawing different: ${redone.svg}`);
       same(first, redone.note, "the AI and the phone read different notes");
 
       // Both write at once, and both land the first time.
-      await Promise.all(([[ai, "- Cafe", "- Ai line"], [phone, "+ Dashed item", "+ Phone line"]] as const).map(async ([to, line, added]) => {
-        const one = await call(to, "edit", { reference: trip, edits: [{ old: line, new: `${line}\n${added}` }] });
+      await Promise.all(([[ai, own, "- Cafe", "- Ai line"], [phone, trip, "+ Dashed item", "+ Phone line"]] as const).map(async ([to, reference, line, added]) => {
+        const one = await call(to, "edit", { reference, edits: [{ old: line, new: `${line}\n${added}` }] });
         expect(!one.error, `${added} did not land at once: ${one.text.slice(0, 200)}`);
       }));
       // After one more small edit the AI rewrites from its own old read, without the phone's line.
-      await must(ai, "edit", { reference: trip, edits: [{ old: "Towels are at the desk.", new: "Towels are in the room." }] });
+      await must(ai, "edit", { reference: own, edits: [{ old: "Towels are at the desk.", new: "Towels are in the room." }] });
       const mine = first.replace("- Cafe", "- Cafe\n- Ai line").replace("Towels are at the desk.", "Towels are in the room.").replace("2. Rest", "2. Sleep");
       // Another chat reads the note in between, the phone's line included.
       const chat = await read(ai, trip);
       expect(chat.includes("+ Phone line"), `what the user typed doesn't reach the AI's next read: ${chat.slice(0, 600)}`);
-      await must(ai, "edit", { reference: trip, markdown: mine });
+      await must(ai, "edit", { reference: own, markdown: mine });
       const typed = mine.replace("+ Dashed item", "+ Dashed item\n+ Phone line");
       same(await read(phone, trip), typed, "after both wrote at once and a rewrite");
       // And once more with a line it carries itself, while the user changes and deletes lines the AI's text still has.
@@ -349,7 +350,7 @@ try {
       // The AI changes the same line and the same cell, and removes the file that stands twice.
       const carried = typed.replace("2. Sleep", "2. Sleep\n3. Call school").replace("Nakamise street", "Nakamise").replace("Towels are in the room.", "Towels are on the bed.")
         .replace(ROW, ROW.replace("slow", "sleepy")).replace(/!\[Paper\.pdf\]\(attachment:[^)]*\)\n/, "");
-      const told = await must(ai, "edit", { reference: trip, markdown: carried });
+      const told = await must(ai, "edit", { reference: own, markdown: carried });
       const merged = carried.replace("Towels are on the bed.", "Towels are by the door.").replace("\n- [ ] Sunscreen", "").replace(ROW.replace("slow", "sleepy"), ROW.replace("slow", "brisk"));
       same(await read(phone, trip), merged, "a rewrite over what the user just changed and deleted");
       for (const text of ["by the door", "on the bed", "brisk", "sleepy"]) expect(told.includes(text), `the reply doesn't show both texts, "${text}" is missing: ${told.slice(0, 600)}`);

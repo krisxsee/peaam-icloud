@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { useClock } from "./data";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { merge, readBy } from "../src/core/layout";
+import { merge } from "../src/core/layout";
 import { parseTableDocument } from "../src/apple/codec/decodeTableRecord";
 import { applyTextEdit, buildInitialNoteDocument, encodeNoteDocument, parseNoteDocument, writtenTo, type NoteDocument } from "../src/apple/codec/noteDocument";
 import { applyTableEdit, tableWrittenTo } from "../src/apple/codec/tableEdit";
@@ -250,8 +250,9 @@ async function chat(name: string, markdown: string) {
     return result.content[0].text;
   };
   const made = await call("create", { folder: "Ideas", markdown }), reference = `note:${/note:([0-9A-F-]{36})/.exec(made)![1]}`;
-  /** The note as the AI reads it, without what the reply puts around it. */
-  const read = async () => { const text = await call("read", { reference }); return text.slice(text.search(/^# /m)).split(/\n+---\n+Newest edits|\n+Notes given in full/)[0]!.trimEnd(); };
+  /** The note as the AI reads it, without what the reply puts around it, under the reference that reply gives. */
+  const shown = async () => { const text = await call("read", { reference }); return { reference: /^reference: (\S+)$/m.exec(text)![1]!, text: text.slice(text.search(/^# /m)).split(/\n+---\n+Newest edits|\n+Notes given in full/)[0]!.trimEnd() }; };
+  const read = async () => (await shown()).text;
   /** The user changes the note's words on a phone, and Peaam sees it on its next look, a second later. */
   async function phone(change: (lines: string[]) => string[]) {
     await read();
@@ -260,7 +261,7 @@ async function chat(name: string, markdown: string) {
     put(store, { ...record, fields: { ...record.fields, TextDataEncrypted: { value: gzipSync(encodeNoteDocument(doc)).toString("base64") }, ModificationDate: { value: Date.now() } } });
     later(1100);
   }
-  return { call, reference, read, phone };
+  return { call, reference, shown, read, phone };
 }
 const times = (text: string, line: string) => text.split("\n").map(plain).filter((l) => l.replace(/^- (\[.\] )?/, "") === line).length;
 
@@ -268,37 +269,15 @@ describe("two chats on one note", () => {
   test("a rewrite from an older read keeps every line the user typed since", async () => {
     // How often the user typed since the read the AI writes from, how many lines each time, and whether another chat has read the note since the last.
     for (const [reads, typed, seen] of [[1, 1, false], [2, 1, false], [3, 1, false], [2, 5, false], [1, 1, true], [2, 5, true]] as const) {
-      const { call, reference, read, phone } = await chat(`older${reads}-${typed}-${seen}`, "# Trip\nHotel by the river\nTrain at nine\nLunch in Asakusa");
-      const first = await read(), lines = Array.from({ length: reads * typed }, (_, i) => `Call number ${i}`);
+      const { call, shown, read, phone } = await chat(`older${reads}-${typed}-${seen}`, "# Trip\nHotel by the river\nTrain at nine\nLunch in Asakusa");
+      const first = await shown(), lines = Array.from({ length: reads * typed }, (_, i) => `Call number ${i}`);
       for (let i = 0; i < reads; i++) { await phone((l) => [...l, ...lines.slice(i * typed, (i + 1) * typed)]); if (seen || i < reads - 1) await read(); }
-      await call("edit", { reference, markdown: first.replace("river", "park") });
+      await call("edit", { reference: first.reference, markdown: first.text.replace("river", "park") });
       const got = await read();
       for (const line of ["Hotel by the park", "Train at nine", "Lunch in Asakusa", ...lines]) expect([reads, typed, seen, got, line, times(got, line)]).toEqual([reads, typed, seen, got, line, 1]);
       expect(got).not.toContain("river");
     }
   }, 30_000);
-  const now = "# Trip\nHotel by the river\nTrain at nine\nLunch in Asakusa\nCall the bank about the card", old = now.split("\n").slice(0, -1).join("\n");
-  // The base is the read the rewrite was made from, then the three are merged.
-  const rewritten = (shown: string[], note: string, ai: string) => merge(shown[readBy(shown, ai)]!.split("\n"), note.split("\n"), ai.split("\n"), []);
-  test("a rewrite that read the line is free to keep, move, translate or shorten it (27.6)", () => {
-    for (const ai of [now.replace("river", "park"), "# Trip\n- [ ] Bank: call about card\nHotel by the river\nTrain at nine\nLunch in Asakusa", "# Поїздка\nГотель біля річки\nПотяг о дев'ятій\nОбід в Асакусі\nПодзвонити в банк", "# Trip\nHotel, train, lunch"]) expect(rewritten([now, old], now, ai).markdown).toBe(ai);
-  });
-  rule("a rewrite from any of the last 4 reads keeps every line it never saw and lands its own change", 10000, (r, size) => {
-    const line = (by: string) => r.pick(STYLES)(`${by} ${r.n(1e9)} ${r.n(1e9)}`);
-    let note = r.times(6 + r.n(size * 3), () => line("note"));
-    const reads = [[...note]];
-    for (let i = r.n(3); i >= 0; i--) {
-      for (let k = r.n(4); k >= 0; k--) note = note.toSpliced(r.n(note.length + 1), 0, line("user"));
-      reads.unshift([...note]);
-    }
-    // The note now has lines typed after the newest read too.
-    for (let k = r.n(3); k > 0; k--) note = note.toSpliced(r.n(note.length + 1), 0, line("user"));
-    const from = r.pick(reads), at = r.pick(from.flatMap((l, i) => (l.includes("note ") ? [i] : []))), was = from[at]!, fresh = r.n(2) ? line("ai") : null;
-    const ai = fresh ? from.with(at, fresh) : from.toSpliced(at, 1);
-    const got = rewritten(reads.map((x) => x.join("\n")), note.join("\n"), ai.join("\n")).markdown.split("\n").map(plain);
-    const want = (fresh ? note.map((l) => (l === was ? fresh : l)) : note.filter((l) => l !== was)).map(plain);
-    if ([...got].sort().join("\n") !== [...want].sort().join("\n")) throw new Error(`Wrong lines\n${JSON.stringify({ reads, note, ai, got }, null, 1)}`);
-  });
 });
 
 describe("the same edit sent again (58.4)", () => {

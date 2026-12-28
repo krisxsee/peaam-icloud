@@ -83,7 +83,7 @@ describe.skipIf(!existsSync(FILE))("a note from a device", () => {
     }, { preconnect: real.preconnect });
     try {
       const call = async (name: string, args: object) => ((await (await handleMcp(new Request("http://localhost/mcp", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) }), id)).json()) as any).result as { isError?: boolean; content: { type: string; text?: string }[] };
-      const reference = `note:${saved.record.recordName}`, read = await call("read", { reference }), said = read.content.map((c) => c.text ?? "").join("\n");
+      const reference = `note:${saved.record.recordName}`, read = await call("read", { reference }), said = read.content.map((c) => c.text ?? "").join("\n"), own = /^reference: (\S+)$/m.exec(said)![1]!;
       expect(read.isError).toBeFalsy();
       // Every word typed on the device, in the note or in a table.
       const typed = parseNoteDocument(new Uint8Array(decompressNoteDocument(Buffer.from(saved.record.fields.TextDataEncrypted.value, "base64")))).text;
@@ -97,7 +97,7 @@ describe.skipIf(!existsSync(FILE))("a note from a device", () => {
       for (const drawing of drawings) expect(read.content[read.content.findIndex((c) => /^\s*File \d+ of/.test(c.text ?? "") && c.text!.includes(`(attachment:${drawing.recordName})`)) + 1]?.type).toBe("image");
       expect(read.content.filter((c) => c.type === "image").length).toBe(drawings.length);
       const lines = () => stored(open(Buffer.from(zone.get(saved.record.recordName).fields.TextDataEncrypted.value, "base64")), true), before = lines();
-      const edit = await call("edit", { reference, edits: [{ new: "Added after reading" }] });
+      const edit = await call("edit", { reference: own, edits: [{ new: "Added after reading" }] });
       expect(edit.isError).toBeFalsy();
       // The new line is added at the end as plain text, and every other line stays as it was.
       const after = lines(), added = after.at(-2)!;
@@ -105,7 +105,7 @@ describe.skipIf(!existsSync(FILE))("a note from a device", () => {
       expect(after.toSpliced(-2, 1)).toEqual(before);
       // Read again, the text is the first reading's with that line at its end.
       const body = (reply: typeof read) => reply.content[0]!.text!.replace(/^modified: .*$/m, "").trimEnd();
-      expect(body(await call("read", { reference }))).toBe(`${body(read)}\nAdded after reading`);
+      expect(body(await call("read", { reference: own }))).toBe(`${body(read)}\nAdded after reading`);
     } finally { globalThis.fetch = real; }
   }, 30_000);
   test("written from scratch, it is stored as the device stored it", async () => {

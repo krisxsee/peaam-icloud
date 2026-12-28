@@ -38,14 +38,14 @@ rule("a table keeps every cell and style while rows and columns come, go and cha
 // Signs a user types in a cell, which markdown reads as styles, borders or lines of its own.
 const TYPED = ["*stars*", "5 * 3 * 2", "**x**", "a|b", "C:\\new", "\\|", "`code`", "<b>t</b>", "<br>", "a_b_c", "~~no~~", "==eq==", "# title", "- item", "[x](y)", "[[Note]]", "&amp;", "", "two\nlines", "שלום עולם", "مرحبا (١)", "👨‍👩‍👧", "||", "**"];
 rule("a table with typed signs and equal rows: AI and the user each change only their own row (21.5, 21.8)", 30, async (r, size) => {
-  const { call, device, raw, text, embed, records, change, store } = fresh(), extra = r.times(size % 3, () => r.pick(TYPED));
+  const { call, device, raw, reads, embed, records, change, store } = fresh(), extra = r.times(size % 3, () => r.pick(TYPED));
   // Two equal rows, a third one sign apart, and beside them two lines, a bar, an emoji and Arabic.
   const beside = ["two\nlines", "a|b", "👨‍👩‍👧 🍜", "مرحبا (١)"], row = (price: string, note: string) => ["Hotel", price, note, ...extra];
   const grid = [["Name", "Price", "Note", ...extra.map((_, i) => `C${i}`)], ...r.times(1, () => [row("40 €", beside[0]!), row("40 €", beside[0]!), row("40 $", beside[0]!)]).flat(), ...beside.slice(1).map((b) => row("9 €", b))];
   const plain = (g: string[][]) => g.map((c) => c.map((t) => ({ text: t, spans: [] }))), id = device("Trip\n\uFFFC\nEnd"), reference = `note:${id}`, table = "com.apple.notes.table";
   embed(id, unpack(raw(id)), [{ uti: table, type: "Attachment", fields: { MergeableDataEncrypted: { value: buildTableDocument(plain(grid), OTHER).toString("base64") } } }]);
   const stored = () => gridFromTableDocument(parseTableDocument(Buffer.from(records(table)[0]!.fields.MergeableDataEncrypted.value, "base64"))).map((c) => c.map((x) => x.text));
-  const seen = await text(reference), rows = seen.split("\n").flatMap((l, i) => (l.startsWith("|") ? [i] : []));
+  const { reference: own, seen } = await reads(reference), rows = seen.split("\n").flatMap((l, i) => (l.startsWith("|") ? [i] : []));
   expect(stored()).toEqual(grid);
   // The user changes the last row on a device, after the AI's read.
   const record = records(table)[0]!, doc = parseTableDocument(Buffer.from(record.fields.MergeableDataEncrypted.value, "base64")), mine = grid.map((c, i) => (i === grid.length - 1 ? c.with(1, "User") : c));
@@ -55,7 +55,7 @@ rule("a table with typed signs and equal rows: AI and the user each change only 
   // The second row is the third line of the table, under the header and its rule.
   const at = rows[3]!, lines = seen.split("\n"), changed = lines.with(at, lines[at]!.replace("40 €", "55 €"));
   expect(changed[at]).not.toBe(lines[at]);
-  expect((await call("edit", { reference, markdown: changed.join("\n") })).failed).toBe(false);
+  expect((await call("edit", { reference: own, markdown: changed.join("\n") })).failed).toBe(false);
   expect(stored()).toEqual(mine.map((c, i) => (i === 2 ? c.with(1, "55 €") : c)));
 });
 
@@ -157,7 +157,7 @@ test("a new address in place of a file that never downloaded is a file again, an
   const dead = "https://ruter.no/map.pdf", live = "https://oslo.no/m.pdf", other = "https://a.no/t.pdf", site = served({ [live]: { uti: "com.adobe.pdf", name: "m.pdf" } });
   try {
     const note = `# Oslo\n[Metro map](${dead})\n[Terms](${other})`;
-    const start = async () => { const app = fresh(), reference = await app.make(`# Oslo\n![Metro map](${dead})\n[Terms](${other})`); expect(await app.text(reference)).toBe(note); return { ...app, reference }; };
+    const start = async () => { const app = fresh(), { reference, seen } = await app.reads(await app.make(`# Oslo\n![Metro map](${dead})\n[Terms](${other})`)); expect(seen).toBe(note); return { ...app, reference }; };
     for (const [how, input] of [
       ["its address alone", { edits: [{ old: dead, new: live }] }], ["as a link", { edits: [{ old: `[Metro map](${dead})`, new: `[Metro map](${live})` }] }],
       ["a whole rewrite", { markdown: `# Oslo\n[Terms](${other})\nThe map:\n[Metro map](${live})` }],

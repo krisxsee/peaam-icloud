@@ -26,7 +26,7 @@ Made-up accounts on data of their own, and no call to Apple. A failure stops the
 - Random content is new on every run. A failure shows the smallest case it finds and the command that runs it again. `DEEP=20 bun test` tries 20 times as many cases.
 - Rules: a request sent again, shared folders, also while they still load after sign-in, every time limit, and what a fault report leaves out.
 - Merging: 30,000 random notes and tables that the user and the AI change at once. No line of the user's is lost or doubled, and what the AI wrote is in or named.
-- Notes: random ones in every text style, list and language, edited by two writers, edited by the user and the AI at once, and taken back to any version, styles included.
+- Notes: random ones in every text style, list and language, edited by two writers, edited by the user and the AI at once, or by the user and three chats, and taken back to any version, styles included.
 - Broken markdown and damaged notes: no word is lost, the lines beside an edit stay, and nothing crashes.
 - A note made on Apple devices, kept in `data/device-note.json` out of the repository: written from scratch it is stored as the device stored it, and a changed line leaves the others as they were. Without the file this is skipped, as on GitHub.
 - Tables with typed signs, equal rows and one cell. Tables whose rows and columns come, go and move, and drawings where one shape changes and the user's strokes stay.
@@ -243,7 +243,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 29.5 |  | The note changes again while Peaam retries | Refused, the user's text stays, and the AI says so | Chat |
 | 30.1 | **Two chats in one note** | Two chats change one table row at the same moment: first two cells, then the same cell | The first lands, the other is named | Chat, Auto |
 | 30.2 |  | One chat rewrites a long part while the other ticks an item and adds a line in it | Tick and line are there, or the reply shows them and undo brings them back | Chat, Auto |
-| 30.3 |  | One chat rewrites the whole note after the other changed it | The other chat's change stays and the reply names it apart, or the reply shows both | Chat, Auto |
+| 30.3 |  | One chat rewrites or translates the whole note after the user or the other chat changed it, also when the other chat read it since | That change stays and the reply names it apart, or the reply shows both | Chat, Auto |
 | 30.4 |  | One chat attaches a photo and links sibling notes while the other moves those notes to a new folder | The photo's id in the reply opens it, and every link opens | Chat, Auto |
 | 31.3 | **Undo and redo** | Files and sketches | Come back too | Chat, Auto, Regression |
 | 31.4 |  | Old changes brought back after newer ones | Both are in, nothing doubled | Chat |

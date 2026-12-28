@@ -22,7 +22,7 @@ Everything a user wrote or signs in with is sealed with the account's key or has
 | The account's tag names, as keyed hashes and never as text, so no tag is made twice | Account |
 | Drawing strokes and the shapes the AI drew, folder order, replica maps, last call | Account |
 | Versions of each note, kept as Undo in [requirements.md](../requirements.md) says | 7 days, and with all else kept for single notes at most 50 MB for each account, the oldest dropped first |
-| Last 10 copies of each note handed out, web file addresses | 1 day |
+| Last 10 copies of each note handed out and its last 10 reads, web file addresses | 1 day |
 | Each account's last 20 calls with note ids, for a report | 90 days |
 | Create retry keys | 10 minutes |
 | OAuth tokens, browser sign-in | Until they expire |
@@ -30,7 +30,7 @@ Everything a user wrote or signs in with is sealed with the account's key or has
 | Each tool call's time, tool, duration and outcome, with the reason when it failed, cut before any quoted text | 90 days |
 | Requests to Apple for each account, counted by minute, kind and Apple's answer: resends, background work and file transfers too, the sign-in itself left out | 90 days |
 
-Unticking a folder also drops its notes' versions, handed-out copies, drawing shapes, stroke files and PDF words. A note Peaam deleted keeps them while the folder it came from is shared.
+Unticking a folder also drops its notes' versions, handed-out copies, reads, drawing shapes, stroke files and PDF words. A note Peaam deleted keeps them while the folder it came from is shared.
 
 An account and all of this lives until the user signs out all devices or 30 idle days.
 ## Keys
@@ -47,7 +47,7 @@ The note decodes into markdown, and each line maps to its place in the note.
 - With `FILES_URL` set, files open on servers running `src/files.ts`, sent only Apple's short-lived link. A drawing being read or changed goes there with its bytes, a picture from the web to be measured, and a new PDF to have its words read. Fly starts and stops them with demand, per `fly.files.toml`. Without it they open here. Either way in a worker, ended with the file after 20 seconds.
 ## Write
 One path for every change. Create edits an empty note. Moves and deletes fetch the notes and sync the folders first.
-1. Base: for whole markdown, the text it was made from, of the last 8 an AI saw whole, each kept with each later edit, and for 10 minutes without it; the note now for edits, else the newest copy that holds the old text.
+1. Base: for whole markdown, the text of the read its reference names, which each edit under that number moves by that edit alone. For edits, the note now, else the newest copy that holds the old text.
 2. Target: the AI's markdown, or the base with edits applied.
 3. Merge base, target and the note now. A table counts as one block, or merges by rows when both changed it, its header widening to its widest row. A line both changed stays the user's also when either side moved it. When the AI replaces several lines and the user edited one, none of that replacement lands.
 4. Parse the merged note whole. Unchanged blocks keep what Apple stored. A changed line keeps what stayed of the old line most like it, compared in steps of 20 ms, so a long rewrite doesn't hold up other accounts.

@@ -249,33 +249,6 @@ function without(list: Change[], stay: ReadonlySet<number>, base: string[]): Cha
 /** A list's lines without their numbers, which shift when another line comes or goes. */
 export const unnumbered = (text: string) => text.replace(/^([^\S\n]*)\d+\. /gm, "$11. ");
 
-const WORDS = /[\p{L}\p{N}]+/gu;
-// Style tags and link addresses aren't words anyone typed.
-const wordsIn = (lines: readonly string[]) => new Set(lines.join("\n").replace(/<[^>\n]*>|\]\([^)\n]*\)/g, " ").toLowerCase().match(WORDS) ?? []);
-/** Which text the AI rewrote, of those it was shown, newest first. Two chats look the same, so when a rewrite keeps most of an older text and nothing of what came after, it was made from the older one. */
-export function readBy(shown: readonly string[], ai: string): number {
-  const lines = (text: string) => unnumbered(text).split("\n").filter((l) => l.trim()), wrote = lines(ai), has = new Set(wrote);
-  // Whether the rewrite fits the older read better than the newer one; null when it keeps a line typed between them, so it read that far.
-  const older = (newer: number, at: number) => {
-    const was = lines(shown[at]!), then = new Set(was), now = lines(shown[newer]!), stands = new Set(now);
-    const typed = now.filter((l) => !then.has(l)), left = was.filter((l) => !stands.has(l));
-    if (typed.some((l) => has.has(l))) return null;
-    if (was.filter((l) => has.has(l)).length * 2 < was.length) return false;
-    if (!typed.length) return left.some((l) => has.has(l));
-    // Typed words that the AI put elsewhere or in its own words show that it read them. One or two letters or digits match by chance.
-    const old = wordsIn(was), fresh = [...wordsIn(typed)].filter((w) => w.length > 2 && !old.has(w)), said = wordsIn(wrote.filter((l) => !then.has(l)));
-    return !fresh.length || fresh.filter((w) => said.has(w)).length * 2 <= fresh.length;
-  };
-  // A read the rewrite keeps little of, as after many lines typed, doesn't hide an older one.
-  let best = 0;
-  for (let at = 1; at < shown.length; at++) {
-    const fits = older(best, at);
-    if (fits === null) break;
-    if (fits) best = at;
-  }
-  return best;
-}
-
 // Puts the AI's changes on the note as it is now. Both sides apply, the user's first at one place. Where both changed
 // the same blocks, the user's stay and the AI's are kept aside; a table merges by rows.
 function weave(base: string[], now: string[], ai: string[], rows = false): { out: string[]; kept: Kept[]; user: Report[] } {

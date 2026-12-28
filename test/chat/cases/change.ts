@@ -151,3 +151,9 @@ test("30.2", "another chat ticks and adds in a part being rewritten", {
   calls: 4,
   check: (r) => { const md = r.md("Fest"); if (!(md.includes("- [x] print badges") && md.includes("rent chairs"))) { r.says(/chairs/i, /undo|restore|bring/i); } },
 });
+test("30.3", "the user types a line another chat reads, and this one translates the whole note", {
+  seed: async (w) => { w.ids.n = await w.note("# Packing\nPassport\nCharger\nWarm coat"); },
+  say: ["Translate my Packing note into Ukrainian, all of it, in the same note."],
+  hook: { on: "read|search", run: async (w) => { w.type(w.ids.n!, "Charger", "Charger\nTickets 240 euro"); await w.other("read", { reference: `note:${w.ids.n}` }); } },
+  check: (r) => { r.has(r.md("n"), /240/, /[іїє]/); r.lacks(r.md("n"), "Warm coat"); },
+});

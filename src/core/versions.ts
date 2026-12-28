@@ -41,34 +41,28 @@ export function keepVersion(accountId: string, noteId: string, markdown: string,
   kept.put(accountId, versionKey(noteId) + at, { ...now, made } satisfies Version, VERSION_DAYS * DAY);
   return at;
 }
-// The texts agents have seen whole, newest first, kept a day: only those may be replaced whole. A note read in parts counts
-// once every part of the same text was shown from the top.
-export const wholeKey = (noteId: string) => `whole:${noteId}`, partKey = (noteId: string) => `part:${noteId}`;
-// Each text with the time of the oldest edit it lacks. One that lacks an edit stands for another chat's read from before it,
-// which a rewrite follows within minutes; past that, a rewrite without the edit takes it out.
-type Whole = { text: string; lacks?: number };
-const LACKS_MS = 10 * 60_000;
-const wholes = (accountId: string, noteId: string): Whole[] => (kept.get<(string | Whole)[]>(accountId, wholeKey(noteId)) ?? []).map((w) => (typeof w === "string" ? { text: w } : w)).filter((w) => !w.lacks || Date.now() - w.lacks < LACKS_MS);
-export const seenWhole = (accountId: string, noteId: string) => wholes(accountId, noteId).map((w) => w.text);
-export const keepWhole = (accountId: string, noteId: string, texts: (string | Whole)[]) => {
-  const once = new Set<string>();
-  kept.put(accountId, wholeKey(noteId), texts.map((w) => (typeof w === "string" ? { text: w } : w)).filter((w) => !once.has(w.text) && once.add(w.text)).slice(0, 8), DAY);
-};
-/** After an edit, each text gains it, and stays without it too, marked from now. */
-export function wholeAfter(accountId: string, noteId: string, gain: (text: string) => string) {
-  const now = Date.now(), all = wholes(accountId, noteId);
-  keepWhole(accountId, noteId, [...all.map((w) => ({ text: gain(w.text), ...(w.lacks && { lacks: w.lacks }) })), ...all.map((w) => ({ text: w.text, lacks: w.lacks ?? now }))]);
-}
-export function noteShown(accountId: string, note: ReadNote, start: number, end: number) {
-  const of = String(Bun.hash(note.markdown)), part = kept.get<{ of: string; to: number }>(accountId, partKey(note.id));
-  const from = start ? (part?.of === of ? part.to : 0) : end;
-  if (start > from) return;
-  if (Math.max(from, end) >= note.markdown.length) {
-    keepWhole(accountId, note.id, [note.markdown, ...wholes(accountId, note.id)]);
-    // A rewrite sent after a new read is a new change.
-    for (const ask of kept.keys(accountId, askKey(note.id, REWRITE))) kept.delete(accountId, ask);
-  }
-  else kept.put(accountId, partKey(note.id), { of, to: Math.max(from, end) }, DAY);
+// The texts agents read, newest first, kept a day, each under the number its reference carries: chats look the same, so a rewrite
+// names the text it was made from. A long one keeps how far it was shown, and only one shown to its end may be replaced whole.
+type Read = { no: string; text: string; to?: number };
+export const readsKey = (noteId: string) => `whole:${noteId}`;
+// Reads kept by 0.9.5 and before are texts alone.
+const readsOf = (accountId: string, noteId: string): Read[] => (kept.get<(string | Read)[]>(accountId, readsKey(noteId)) ?? []).map((r) => (typeof r === "string" ? { no: "", text: r } : r));
+export const newRead = () => String(Math.floor(Math.random() * 1e9)).padStart(9, "0");
+/** Keeps a read in place of the last one under its number. One shown in part leaves the last whole one until it is whole itself. */
+export const keepRead = (accountId: string, noteId: string, read: Read) =>
+  kept.put(accountId, readsKey(noteId), [read, ...readsOf(accountId, noteId).filter((r) => r.no !== read.no || (read.to !== undefined && r.to === undefined))].slice(0, COPIES), DAY);
+/** The text read whole under a number, or every text read whole, newest first. */
+export const wholeReads = (accountId: string, noteId: string, no?: string) => [...new Set(readsOf(accountId, noteId).flatMap((r) => (r.to === undefined && (!no || r.no === no) ? [r.text] : [])))];
+/** The number for a reply that shows a note from `start`: the one the call names, else of the read it goes on from, or a new one at the top. */
+export const readNo = (accountId: string, note: ReadNote, start: number, named?: string) => named ?? (start ? readsOf(accountId, note.id).find((r) => r.text === note.markdown && (r.to ?? start) >= start)?.no : newRead());
+/** Counts a part of a note as shown. A read in parts is whole once every part of the same text was shown from the top. */
+export function noteShown(accountId: string, { id, markdown: text }: ReadNote, start: number, end: number, no: string) {
+  const shown = Math.max(0, ...readsOf(accountId, id).map((r) => (r.no === no && r.text === text ? r.to ?? text.length : 0)));
+  if (start > shown) return;
+  const to = Math.max(shown, end);
+  keepRead(accountId, id, { no, text, ...(to < text.length && { to }) });
+  // A rewrite sent after a new read is a new change.
+  if (to >= text.length) for (const ask of kept.keys(accountId, askKey(id, REWRITE))) kept.delete(accountId, ask);
 }
 // A link shows its note's id only while that note is there and shared, so texts are compared without it.
 export const plainLinks = (markdown: string) => markdown.replace(/\|note:[^\]|\s]+\]\]/g, "]]");
@@ -85,7 +79,7 @@ export const retitled = (was: string, now: string) => {
 // What devices changed since this service's last write, until a read has shown the note whole as it is. A device types on
 // an old copy until it syncs, which takes minutes with Notes in the background, and Apple then joins both texts into one line.
 export function changedSince(accountId: string, noteId: string, markdown: string): string {
-  if (seenWhole(accountId, noteId).includes(markdown)) return "";
+  if (wholeReads(accountId, noteId).includes(markdown)) return "";
   const { at, added, removed } = changedBy(accountId, noteId, markdown);
   const lines = [...added.map((l) => `+ ${brief(l)}`), ...removed.map((l) => `- ${brief(l)}`)];
   return lines.length ? `${listed(`The user changed these lines since your write at ${isoTime(at)}, and they stay:`, lines).trim()}\nIf two texts ran together in a line, fix that line here with edit.` : "";
@@ -150,6 +144,8 @@ export async function noteVersions(client: AppleClient, index: AccountIndex, not
 // The folder a note was in when this service deleted it: move may bring the note back while that folder is shared or gone.
 // Its key holds the time of that move, so once the user moves the note, it no longer fits.
 export const deletedKey = (noteId: string, at: unknown) => `deleted:${noteId}:${at}`;
+/** An agent's text with each note's id alone, without the number of a read. */
+export const unread = (text: string) => text.replace(/(\bnote:[0-9A-F]{8}-[0-9A-F-]{27})@\d+/gi, "$1");
 // Web addresses turned into files and drawings replaced by an edit, kept a day per note, so an agent can still use the old address or id.
 const sourcesKey = (noteId: string) => `sources:${noteId}`;
 export function rememberSources(accountId: string, noteId: string, sources: [string, string][]) {
@@ -158,7 +154,7 @@ export function rememberSources(accountId: string, noteId: string, sources: [str
 export function bySource(accountId: string, noteId: string, note: string): (text: string) => string {
   const known = Object.entries(kept.get<Record<string, string>>(accountId, sourcesKey(noteId)) ?? {});
   const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return (text) => known.reduce((t, [url, id]) => !url.startsWith("http") ? (note.includes(url) ? t : t.replaceAll(url, id)) : t.replace(new RegExp(`(!\\[[^\\]\\n]*\\]\\()${escape(url)}(?=[\\s)])`, "g"), `$1attachment:${id}`), text);
+  return (text) => known.reduce((t, [url, id]) => !url.startsWith("http") ? (note.includes(url) ? t : t.replaceAll(url, id)) : t.replace(new RegExp(`(!\\[[^\\]\\n]*\\]\\()${escape(url)}(?=[\\s)])`, "g"), `$1attachment:${id}`), unread(text));
 }
 // Web addresses whose download failed, so a new address in their place is known to be the file's.
 const missedKey = (noteId: string) => `missed:${noteId}`;

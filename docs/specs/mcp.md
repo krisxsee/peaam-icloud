@@ -11,7 +11,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - After either, the next call asks every app to sign in again: a 401, or the challenge in the tool's reply for OpenAI's shared client, which ignores the 401.
 ## Rules for every tool
 - Inputs take the forms AIs send: one item or a list, a title or path as reference, a number or a flag written as text, such as `"true"`.
-- References: `note:<id>`, `folder:<id>`, a note title, a folder path or its end.
+- References: `note:<id>`, `folder:<id>`, a note title, a folder path or its end. A reply that shows or writes a whole note gives `note:<id>@<number>`, and the number names that read. A call that names it gets the same number back.
 - When a title fits several notes, the reply lists them to choose from. When a name fits nothing, the reply says create makes that folder. When `search` gets a folder that fits none, the reply lists the shared folders.
 - Notes show when they last changed to the minute, in UTC.
 - Many items answer one by one. Edits to one note land as one write.
@@ -67,7 +67,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - A line copied word for word from the AI's last read of another note, which the user has taken out of that note on a device since, stays out, and the reply names it. A heading, a link that followed its note's rename and a line this service's own write took out never count.
 ### edit
 `{reference | references, markdown? | edits? | restore?}`
-- `markdown` is the whole note. It is refused until every part of the note was shown.
+- `markdown` is the whole note, and what changed since the read its reference names stays. It is refused when it names no read of the last day, and until every part of the note was shown.
 - `old`, `new` and `all` passed on their own count as one edit.
 - `edits` are `{old, new}` pairs, applied in order to the note as it is now. `all` changes every match, `new` alone appends. A file whose download failed is found by the way the AI wrote it, too. One that fits nowhere is named in the reply, and the rest land. When the rest hold half of a move, none land.
 - For 7 days, a new address in place of one whose download failed attaches the file, also when the AI writes it as a link or rewrites the whole note.

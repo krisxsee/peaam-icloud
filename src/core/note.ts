@@ -39,14 +39,14 @@ export type ReadNote = {
   still?: Set<string>;
 };
 /** A drawing just written, as a PNG. */
-export type WriteResult = { id: string; changed: boolean; summary: string; title: string; /** The version this edit made, and the one before it. */ at?: number; before?: number; /** [[Titles]] that name no shared note and stay plain text. */ unlinked?: string[]; /** Each drawing this write made, as PNG. */ pictures?: Uint8Array[] };
+export type WriteResult = { id: string; changed: boolean; summary: string; title: string; /** The number its reference carries. */ read?: string; /** The version this edit made, and the one before it. */ at?: number; before?: number; /** [[Titles]] that name no shared note and stay plain text. */ unlinked?: string[]; /** Each drawing this write made, as PNG. */ pictures?: Uint8Array[] };
 /** Hears what a change will answer once it is checked and about to go to Apple. */
 export type Tell = (r: WriteResult) => void;
 export type TellAll = (results: Map<string, WriteResult | Error>) => void;
 /** A note made in the same call. A [[Title]] means it before any older note of that name, and waits as text until it has an id. */
 export type Peer = { title: string; id: string; fresh?: boolean };
 /** The whole note as it should read, edits on it, a time to bring it back to, or a new title. */
-export type EditInput = { noteId: string; markdown?: string; edits?: Edit[]; /** The requests these edits come from, when several were joined. */ asks?: string[]; restore?: string; title?: string };
+export type EditInput = { noteId: string; /** The number of the read it was made from. */ read?: string; markdown?: string; edits?: Edit[]; /** The requests these edits come from, when several were joined. */ asks?: string[]; restore?: string; title?: string };
 export type CreateInput = { folderId: string; markdown: string; requestId: string; peers?: Peer[] };
 
 export type Decoded = {

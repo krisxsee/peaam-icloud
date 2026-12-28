@@ -8,7 +8,7 @@ useApple();
 
 describe("notes", () => {
   rule("a note reads back as written, and after each edit by either writer only what was asked differs (20.4, 27.8)", 40, async (r, size) => {
-    const { call, make, raw, store, text, written, used } = fresh(), food = await used("Food\nRamen");
+    const { call, make, raw, store, text, reads, written, used } = fresh(), food = await used("Food\nRamen");
     let want = everything(r, size, food);
     const reference = await make(want), id = reference.slice(5);
     expect(await text(reference)).toBe(want);
@@ -30,8 +30,8 @@ describe("notes", () => {
       }
       expect(await text(reference)).toBe(want);
     }
-    const before = written();
-    expect((await call("edit", { reference, markdown: await text(reference) })).failed).toBe(false);
+    const before = written(), chat = await reads(reference);
+    expect((await call("edit", { reference: chat.reference, markdown: chat.seen })).failed).toBe(false);
     expect([await text(reference), written()]).toEqual([want, before]);
   });
   rule("any earlier version comes back exactly, styles and files too, and so does the one it replaced (31.3)", 20, async (r, size) => {
@@ -59,7 +59,7 @@ describe("notes", () => {
   });
   rule("the user and the AI change one note at once: the user's lines all stay, and the AI's are in or named (29.1, 29.2, 29.3)", 40, async (r, size) => {
     // One line between two that stay, which both writers change in every case.
-    const shared = "Line 0 both", { call, make, raw, store, text } = fresh(), reference = await make(`${note(r, size)}\n### Both\nAbove\n${shared}\nBelow`), id = reference.slice(5), base = await text(reference);
+    const shared = "Line 0 both", { call, make, raw, store, text, reads } = fresh(), reference = await make(`${note(r, size)}\n### Both\nAbove\n${shared}\nBelow`), id = reference.slice(5), { reference: chat, seen: base } = await reads(reference);
     const change = (by: string) => {
       const lines = base.split("\n"), wrote: string[] = [], gone: string[] = [], at = new Map<string, string>(), mine = new Set<string>();
       for (let i = 0; i < 1 + r.n(size); i++) {
@@ -78,7 +78,7 @@ describe("notes", () => {
     };
     const user = change("User"), ai = change("AI");
     store(id, (await save(raw(id), open(raw(id)).markdown, user.text, OTHER)).bytes);
-    const reply = await call("edit", { reference, markdown: ai.text });
+    const reply = await call("edit", { reference: chat, markdown: ai.text });
     expect(reply.failed).toBe(false);
     const got = (await text(reference)).split("\n"), times_ = (l: string) => got.filter((g) => g === l).length, named = (l: string) => reply.text.includes(/(User|AI) Line \d+|Line \d+/.exec(l)![0]);
     for (const l of user.wrote) expect([l, times_(l)]).toEqual([l, 1]);
@@ -134,7 +134,7 @@ describe("notes", () => {
     expect([records(divider).length, unpack(raw(id)).text.includes("\uFFFC")]).toEqual([2, true]);
   });
   test("text a user typed that looks like markdown stays as typed", async () => {
-    const { call, device, raw, text, written } = fresh(), typed = "Trip\nHotel\n```\n[[see you]]\n**not bold**\n# not a heading\n- [ ] not a box\n| not | a table |\nFood", id = device(typed), reference = `note:${id}`, was = await text(reference);
+    const { call, device, raw, text, reads, written } = fresh(), typed = "Trip\nHotel\n```\n[[see you]]\n**not bold**\n# not a heading\n- [ ] not a box\n| not | a table |\nFood", id = device(typed), { reference, seen: was } = await reads(`note:${id}`);
     const before = written();
     expect((await call("edit", { reference, markdown: was })).failed).toBe(false);
     expect([unpack(raw(id)).text.trimEnd(), written()]).toEqual([typed, before]);

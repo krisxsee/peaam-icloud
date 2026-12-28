@@ -226,7 +226,7 @@ describe("as an AI app gets it", () => {
       expect(files(both)).toHaveLength(2);
       // The first one and its line go, the one under Middle stays.
       const second = files(both)[1]!;
-      expect((await call("edit", { reference, markdown: both.slice(both.indexOf("# Packing"), both.indexOf(second) + second.length).replace(`${files(both)[0]}\n`, "") })).failed).toBe(false);
+      expect((await call("edit", { reference: /^reference: (\S+)$/m.exec(both)![1]!, markdown: both.slice(both.indexOf("# Packing"), both.indexOf(second) + second.length).replace(`${files(both)[0]}\n`, "") })).failed).toBe(false);
       const left = await read();
       expect(files(left)).toHaveLength(1);
       expect(left).toMatch(/Middle\n!\[[^\]]*\]\(attachment:/);
@@ -388,12 +388,12 @@ describe("changing", () => {
     const site = served({ "https://peaam.com/list.txt": { name: "List.txt" } });
     try {
       const app = fresh(), reference = await app.make("# Trip\nHotel by the river\n- [ ] Passport\n![List.txt](https://peaam.com/list.txt)"), id = reference.slice(5);
-      const seen = await app.text(reference), file = /^!\[List\.txt\].*$/m.exec(seen)![0], same = app.written();
-      expect((await app.call("edit", { reference, markdown: seen })).failed).toBe(false);
+      const { reference: own, seen } = await app.reads(reference), file = /^!\[List\.txt\].*$/m.exec(seen)![0], same = app.written();
+      expect((await app.call("edit", { reference: own, markdown: seen })).failed).toBe(false);
       expect(app.written()).toBe(same);
       const now = open(app.raw(id)).markdown;
       app.store(id, (await save(app.raw(id), now, now.replace("Hotel by the river", "Hotel by the river\nCall Anna").replace("- [ ] Passport", "- [x] Passport"), OTHER)).bytes);
-      expect((await app.call("edit", { reference, markdown: seen.replace("river", "park") })).failed).toBe(false);
+      expect((await app.call("edit", { reference: own, markdown: seen.replace("river", "park") })).failed).toBe(false);
       const got = lines(await app.text(reference));
       for (const line of ["Hotel by the park", "Call Anna", "- [x] Passport", file]) expect([line, got.filter((l) => l === line).length]).toEqual([line, 1]);
     } finally { site.mockRestore(); }
@@ -401,18 +401,118 @@ describe("changing", () => {
 
   test("a rewrite that removes lines names them in the reply (27.2)", async () => {
     const app = fresh(), reference = await app.make("# Trip\nTrain at nine\nLunch in Asakusa\nCall the bank");
-    await app.text(reference);
-    const done = await app.call("edit", { reference, markdown: "# Trip\nTrain at nine" });
+    const { reference: own } = await app.reads(reference), done = await app.call("edit", { reference: own, markdown: "# Trip\nTrain at nine" });
     expect(await app.text(reference)).toBe("# Trip\nTrain at nine");
     for (const line of ["Lunch in Asakusa", "Call the bank"]) expect(done.text).toContain(line);
   });
 
+  // The user changes the note on a device.
+  const typed = async (app: ReturnType<typeof fresh>, reference: string, change: (markdown: string) => string) => { const id = reference.slice(5, 41), now = open(app.raw(id)).markdown; app.store(id, (await save(app.raw(id), now, change(now), OTHER)).bytes); };
+  const PACK = "# Trip\n- Pack bags\n- Buy tickets\n- Call Anna", PACK_UK = "# Подорож\n- Спакувати валізи\n- Купити квитки\n- Подзвонити Анні";
+  test("one chat translates the whole note from its older read: a line the user typed since stays, also when another chat has read it (30.3)", async () => {
+    for (const between of [false, true]) {
+      const app = fresh(), reference = await app.make(PACK), chat = await app.reads(reference);
+      await typed(app, reference, (now) => now.replace("- Buy tickets", "- Buy tickets\n- Ask Oleh about the van"));
+      if (between) await app.reads(reference);
+      const done = await app.call("edit", { reference: chat.reference, markdown: PACK_UK }), got = lines(await app.text(reference));
+      expect([between, done.failed, got.filter((l) => l === "- Ask Oleh about the van").length, done.text.includes("Ask Oleh about the van")]).toEqual([between, false, 1, true]);
+      for (const line of PACK_UK.split("\n")) expect([between, line, got.includes(line) || done.text.includes(line)]).toEqual([between, line, true]);
+    }
+  });
+
+  test("one chat translates the whole note from its older read: a price another chat added stays, and the reply shows both texts (30.3)", async () => {
+    const app = fresh(), reference = await app.make(PACK), chat = await app.reads(reference), other = await app.reads(reference);
+    expect((await app.call("edit", { reference: other.reference, edits: [{ old: "- Buy tickets", new: "- Buy tickets, 240 euro" }] })).failed).toBe(false);
+    const done = await app.call("edit", { reference: chat.reference, markdown: PACK_UK });
+    expect([done.failed, lines(await app.text(reference)).filter((l) => l.includes("240 euro"))]).toEqual([false, ["- Buy tickets, 240 euro"]]);
+    for (const line of ["240 euro", "Купити квитки"]) expect(done.text).toContain(line);
+  });
+
+  test("two chats each add a column by rewriting the whole note from the same text: the first one's stays, the other's values are in their column or named (30.3)", async () => {
+    const app = fresh(), reference = await app.make("# Shop\n| Item | Count |\n| - | - |\n| Milk | 1 |\n| Eggs | 6 |"), [one, two] = [await app.reads(reference), await app.reads(reference)];
+    const wider = (seen: string, cells: string[]) => { const left = [cells[0]!, "-", ...cells.slice(1)]; return seen.split("\n").map((l) => (l.startsWith("|") ? `${l} ${left.shift()} |` : l)).join("\n"); };
+    expect((await app.call("edit", { reference: one.reference, markdown: wider(one.seen, ["Price", "2", "3"]) })).failed).toBe(false);
+    const done = await app.call("edit", { reference: two.reference, markdown: wider(two.seen, ["Shop", "Spar", "Aldi"]) }), [head, ...rows] = shownRows(await app.text(reference));
+    expect([done.failed, rows.map((r) => ["Item", "Count", "Price"].map((name) => r[head!.indexOf(name)]))]).toEqual([false, [["Milk", "1", "2"], ["Eggs", "6", "3"]]]);
+    ["Spar", "Aldi"].forEach((shop, i) => expect([shop, rows[i]![head!.indexOf("Shop")] === shop || new RegExp(`not written:[^]*${shop}`).test(done.text)]).toEqual([shop, true]));
+  });
+
+  test("a chat that read the user's line may keep, move, translate or shorten it: its rewrite stands as written (27.6)", async () => {
+    for (const again of [false, true]) for (const ai of ["# Trip\n- Ask Oleh about the van\n- Pack bags\n- Buy tickets\n- Call Anna", `${PACK_UK}\n- Спитати Олега про бус`, "# Trip\n- Pack, tickets, Anna, van"]) {
+      const app = fresh(), reference = await app.make(PACK), first = await app.reads(reference);
+      await typed(app, reference, (now) => now.replace("- Call Anna", "- Call Anna\n- Ask Oleh about the van"));
+      // The second read names the note by the first one's reference, or by the plain one a list gives.
+      const { reference: own } = await app.reads(again ? first.reference : reference), done = await app.call("edit", { reference: own, markdown: ai });
+      expect([again, done.failed, await app.text(reference)]).toEqual([again, false, ai]);
+    }
+  });
+
+  test("a rewrite that doesn't say which read it comes from is refused with what to send, and lands under its read's reference (30.3)", async () => {
+    const app = fresh(), reference = await app.make(PACK), chat = await app.reads(reference);
+    await typed(app, reference, (now) => now.replace("- Buy tickets", "- Buy tickets\n- Ask Oleh about the van"));
+    await app.reads(reference);
+    const before = app.written(), refused = await app.call("edit", { reference, markdown: PACK_UK });
+    expect([refused.failed, refused.text.includes("note:<id>@<number>"), app.written()]).toEqual([true, true, before]);
+    expect((await app.call("edit", { reference: chat.reference, markdown: PACK_UK })).failed).toBe(false);
+    expect(lines(await app.text(reference))).toContain("- Ask Oleh about the van");
+  });
+
+  test("a chat that edits part of the note and then rewrites it whole keeps what others changed since, and may change its own line again (30.3)", async () => {
+    const app = fresh(), reference = await app.make(PACK), chat = await app.reads(reference);
+    const small = await app.call("edit", { reference: chat.reference, edits: [{ old: "- Call Anna", new: "- Call Anna at 5" }] });
+    await typed(app, reference, (now) => now.replace("- Buy tickets", "- Buy tickets\n- Ask Oleh about the van"));
+    const other = await app.reads(reference);
+    expect((await app.call("edit", { reference: other.reference, edits: [{ new: "- Book the hotel" }] })).failed).toBe(false);
+    // The reference from the edit's reply and the one from the read are the same.
+    for (const [from, at] of [[/\((note:\S+?)\)/.exec(small.text)![1]!, "6"], [chat.reference, "7"]] as const) {
+      expect((await app.call("edit", { reference: from, markdown: PACK.replace("Call Anna", `Call Anna at ${at}`) })).failed).toBe(false);
+      expect(await app.text(reference)).toBe(`# Trip\n- Pack bags\n- Buy tickets\n- Ask Oleh about the van\n- Call Anna at ${at}\n- Book the hotel`);
+    }
+  });
+
+  rule("three chats and the user change one note, each chat from its own read: what a chat never saw stays, and what it wrote is in or named (30.3)", 60, async (r, size) => {
+    const line = (by: string) => `${by} ${r.n(1e9)}`, app = fresh(), reference = await app.make(["# Trip", ...r.times(4 + r.n(size * 2), () => line("Note"))].join("\n"));
+    const chats = await Promise.all(r.times(3, () => app.reads(reference)));
+    for (let step = 0; step < 8; step++) {
+      const chat = r.pick(chats), now = lines(await app.text(reference)), what = r.n(4);
+      if (!what) {
+        const at = 1 + r.n(now.length), how = r.n(3);
+        await typed(app, reference, () => (how === 0 && at < now.length ? now.toSpliced(at, 1) : how === 1 && at < now.length ? now.with(at, `Typed ${now[at]}`) : now.toSpliced(at, 0, line("User"))).join("\n"));
+      } else if (what === 1) Object.assign(chat, await app.reads(r.n(2) ? chat.reference : reference));
+      else {
+        const known = lines(chat.seen), at = 1 + r.n(known.length), small = what === 2, fresh = line("Chat");
+        const sent = at < known.length && r.n(2) ? known.with(at, fresh) : at < known.length && r.n(2) && !small ? known.toSpliced(at, 1) : known.toSpliced(at, 0, fresh);
+        // A chat may name its read, or the note alone.
+        const by = r.n(4) ? chat.reference : reference, old = known[Math.min(at, known.length - 1)]!;
+        const done = await app.call("edit", { reference: by, ...(small ? { edits: [{ old, new: `${old}\n${fresh}` }] } : { markdown: sent.join("\n") }) }), after = lines(await app.text(reference));
+        const fail = (why: string) => { throw new Error(`${why}\n${JSON.stringify({ known, now, sent: small ? { old, fresh } : sent, by, after, reply: done.text.slice(0, 900) }, null, 1)}`); };
+        if (!small && by === reference && !done.failed) fail("Landed without naming its read");
+        if (done.failed) { if (after.join("\n") !== now.join("\n")) fail("Refused, and the note changed"); Object.assign(chat, await app.reads(reference)); continue; }
+        for (const l of now) if ((small || !known.includes(l) || sent.includes(l)) && after.filter((x) => x === l).length !== 1) fail(`Lost or doubled: ${l}`);
+        for (const l of small ? [fresh] : sent) if (!known.includes(l) && !after.includes(l) && !done.text.includes(l)) fail(`Not in the note and not named: ${l}`);
+        if (!small) for (const l of known) if (!sent.includes(l) && after.includes(l) && !done.text.includes(l)) fail(`Taken out by the chat, still there: ${l}`);
+        if (!small) for (const l of sent) if (known.includes(l) && !now.includes(l) && after.includes(l)) fail(`Taken out since the read, back again: ${l}`);
+        // The chat goes on from what it wrote, and reads again when some of it wasn't written.
+        const own = /\((note:[^)\s]+)\)/.exec(done.text)![1]!;
+        Object.assign(chat, /not written|No change/.test(done.text) || by === reference ? await app.reads(reference) : { reference: own, seen: (small ? known.flatMap((l) => (l === old ? [l, fresh] : [l])) : sent).join("\n") });
+      }
+    }
+  });
+
+  test("the reference a read gives works in every tool, and a link made with it opens (4.8, 24.1)", async () => {
+    const app = fresh(), plain = await app.make("# Kyoto\nTemples"), { reference } = await app.reads(plain);
+    const wiki = await app.make(`# Wiki\n- [[Kyoto|${reference}]]`);
+    expect(await app.text(wiki)).toBe(`# Wiki\n- [[Kyoto|${plain}]]`);
+    expect((await app.call("edit", { reference: wiki, edits: [{ old: `[[Kyoto|${reference}]]`, new: `[[Kyoto|${reference}]] in May` }] })).failed).toBe(false);
+    expect(await app.text(wiki)).toBe(`# Wiki\n- [[Kyoto|${plain}]] in May`);
+    for (const [tool, args] of [["read", { reference }], ["read", { references: [reference, wiki] }], ["search", { related: reference }], ["move", { reference, name: "Kyoto in May" }], ["delete", { reference }]] as const) expect([tool, (await app.call(tool, args)).failed]).toEqual([tool, false]);
+  });
+
   test("a whole rewrite from a read made before another chat's change keeps that change and names it apart (30.3)", async () => {
-    const plan = "# Japan\n| Day | Plan |\n| - | - |\n| 7 | Osaka castle |\n| 8 | Kyoto temples |\n| 9 | Nara deer |\nHotel in Namba\nTrain passes", app = fresh(), reference = await app.make(plan);
-    const seen = await app.text(reference);
+    const plan = "# Japan\n| Day | Plan |\n| - | - |\n| 7 | Osaka castle |\n| 8 | Kyoto temples |\n| 9 | Nara deer |\nHotel in Namba\nTrain passes", app = fresh(), reference = await app.make(plan), { reference: own, seen } = await app.reads(reference);
     // Another chat adds to day 8, then this one rewrites the note whole from its older read.
     expect((await app.call("edit", { reference, edits: [{ old: "| 8 | Kyoto temples |", new: "| 8 | Kyoto temples, aquarium |" }] })).failed).toBe(false);
-    const done = await app.call("edit", { reference, markdown: seen.replace("Hotel in Namba", "Hotel in Umeda").replace("Train passes\n", "").replace(/\nTrain passes$/, "") });
+    const done = await app.call("edit", { reference: own, markdown: seen.replace("Hotel in Namba", "Hotel in Umeda").replace("Train passes\n", "").replace(/\nTrain passes$/, "") });
     const got = lines(await app.text(reference));
     expect([done.failed, got.includes("| 8 | Kyoto temples, aquarium |"), got.includes("Hotel in Umeda"), got.includes("Train passes")]).toEqual([false, true, true, false]);
     expect(done.text).toMatch(/Changed since that read, and kept:[^]*aquarium/);
@@ -425,7 +525,7 @@ describe("changing", () => {
     expect((await app.call("edit", { reference, edits: [{ old: "Kenroku-en", new: "Kenroku-en\nKanazawa Castle at dusk" }] })).failed).toBe(false);
     // Next message: the AI reads the note again and rewrites it without the line its own chat added.
     later(15 * 60_000);
-    const seen = await app.text(reference), done = await app.call("edit", { reference, markdown: seen.replace("Kanazawa Castle at dusk\n", "").replace("Omicho Market", "Omicho Market at 9") });
+    const { reference: own, seen } = await app.reads(reference), done = await app.call("edit", { reference: own, markdown: seen.replace("Kanazawa Castle at dusk\n", "").replace("Omicho Market", "Omicho Market at 9") });
     expect([done.failed, await app.text(reference), done.text]).toEqual([false, "# Kanazawa\nKenroku-en\nOmicho Market at 9", expect.not.stringMatching(/Changed since that read/)]);
   });
 
@@ -456,10 +556,10 @@ describe("changing", () => {
   });
 
   test("one chat rewrites a long part while another ticks an item and adds a line in it: both are there, or named and undo brings them back (30.2)", async () => {
-    const app = fresh(), reference = await app.make("# Trip\n## Pack\n- [ ] Passport\nSocks and shirts\nA warm coat\n## Food\nRamen"), seen = await app.text(reference);
+    const app = fresh(), reference = await app.make("# Trip\n## Pack\n- [ ] Passport\nSocks and shirts\nA warm coat\n## Food\nRamen"), { reference: own, seen } = await app.reads(reference);
     const other = await app.call("edit", { reference, edits: [{ old: "- [ ] Passport", new: "- [x] Passport\nCharger" }] });
     expect(other.failed).toBe(false);
-    const done = await app.call("edit", { reference, markdown: seen.replace("Socks and shirts\nA warm coat", "Three shirts, socks\nOne coat, warm") });
+    const done = await app.call("edit", { reference: own, markdown: seen.replace("Socks and shirts\nA warm coat", "Three shirts, socks\nOne coat, warm") });
     const got = await app.text(reference);
     expect(done.failed).toBe(false);
     for (const l of ["Three shirts, socks", "One coat, warm"]) expect(lines(got)).toContain(l);
@@ -473,7 +573,7 @@ describe("changing", () => {
     const site = served({ "https://peaam.com/list.txt": { name: "List.txt" } });
     try {
       const app = fresh(), reference = await app.make('# Map\n<svg viewBox="0 0 768 300" ink="pen">\n<circle id="sun" cx="600" cy="90" r="40" fill="none" stroke="#222222"/>\n</svg>\n![List.txt](https://peaam.com/list.txt)');
-      const was = await app.text(reference, { svg: true }), gone = await app.call("edit", { reference, markdown: "# Map\nNothing" });
+      const was = await app.text(reference, { svg: true }), { reference: own } = await app.reads(reference), gone = await app.call("edit", { reference: own, markdown: "# Map\nNothing" });
       expect([gone.failed, was.includes('cx="600"'), await app.text(reference)]).toEqual([false, true, "# Map\nNothing"]);
       expect((await app.call("edit", { reference, restore: times(gone.text)[1] })).failed).toBe(false);
       expect(await app.text(reference, { svg: true })).toBe(was);
@@ -541,7 +641,7 @@ describe("changing", () => {
     const app = fresh(), reference = await app.make("# Trip\n## Pack\n- [ ] Coin purse\n- [x] Socks\nRoute"), id = reference.slice(5), was = await app.text(reference);
     app.store(id, (await save(app.raw(id), open(app.raw(id)).markdown, open(app.raw(id)).markdown.replace("- [ ] Coin purse\n", "").replace("- [x] Socks", "- [ ] Socks"), OTHER)).bytes);
     const made = await app.call("create", { folder: "Ideas", markdown: was.replace("# Trip\n## Pack", "# Packing").replace("\nRoute", "") });
-    expect([made.failed, await app.text(`note:${/Note "Packing" \(note:([0-9A-F-]{36})\)/.exec(made.text)![1]}`)]).toEqual([false, "# Packing\n- [x] Socks"]);
+    expect([made.failed, await app.text(`note:${/Note "Packing" \(note:([0-9A-F-]{36})/.exec(made.text)![1]}`)]).toEqual([false, "# Packing\n- [x] Socks"]);
     expect(made.text).toMatch(/took them out[^\n]*\n- \[ \] Coin purse/);
   });
 
@@ -550,7 +650,7 @@ describe("changing", () => {
     await app.text(wiki);
     expect((await app.call("move", { reference: kyoto, name: "Kanazawa and Kyoto" })).failed).toBe(false);
     const made = await app.call("create", { folder: "Ideas", markdown: `# Kyoto\n[[Kanazawa and Kyoto|${kyoto}]]\nFushimi Inari at dawn` });
-    const id = /Note "([^"]*)" \(note:([0-9A-F-]{36})\)/.exec(made.text)!;
+    const id = /Note "([^"]*)" \(note:([0-9A-F-]{36})/.exec(made.text)!;
     expect([made.failed, made.text, id[1], await app.text(`note:${id[2]}`)]).toEqual([false, expect.not.stringMatching(/Left out/), "Kyoto", `# Kyoto\n[[Kanazawa and Kyoto|${kyoto}]]\nFushimi Inari at dawn`]);
   });
 
@@ -648,7 +748,7 @@ describe("changing", () => {
     const both = await app.call("create", { folder: "Ideas", notes: ["Ideas\n- A podcast", "Shopping\n- Bread"] });
     const other = await app.call("create", { folder: "Ideas", markdown: "Ideas\n- Paint the hallway" });
     saved();
-    const [first, second] = [both.text, other.text].map((t) => `note:${/Note "Ideas" \(note:([0-9A-F-]{36})\)/.exec(t)![1]}`);
+    const [first, second] = [both.text, other.text].map((t) => `note:${/Note "Ideas" \(note:([0-9A-F-]{36})/.exec(t)![1]}`);
     expect(first).not.toBe(second);
     expect([await app.text(first!), await app.text(second!)]).toEqual(["# Ideas\n- A podcast", "# Ideas\n- Paint the hallway"]);
     expect((await app.call("read", { reference: first })).text).not.toMatch(/user changed/i);
@@ -679,8 +779,26 @@ describe("changing", () => {
     expect((await app.call("read", { reference, section: "Monday" })).text).not.toContain("Harbor");
     const before = app.written(), refused = await app.call("edit", { reference, markdown: "# Trip\n## Monday\nPark" });
     expect([refused.failed, /read/i.test(refused.text), app.written()]).toEqual([true, true, before]);
-    expect(await app.text(reference)).toBe("# Trip\n## Monday\nMuseum\n## Tuesday\nHarbor");
-    expect((await app.call("edit", { reference, markdown: "# Trip\n## Monday\nPark" })).failed).toBe(false);
+    const { reference: own, seen } = await app.reads(reference);
+    expect(seen).toBe("# Trip\n## Monday\nMuseum\n## Tuesday\nHarbor");
+    expect((await app.call("edit", { reference: own, markdown: "# Trip\n## Monday\nPark" })).failed).toBe(false);
+  });
+
+  test("a long note is rewritten whole only after its last part was read, and a new look at its first part changes nothing of that (27.7)", async () => {
+    const long = (n: number) => `# Diary\n${Array.from({ length: n }, (_, i) => `Day ${i}: walked along the river, over the old bridge and back through the market before the rain`).join("\n")}`, app = fresh(), id = app.device("Diary"), reference = `note:${id}`;
+    app.store(id, await write(long(900)));
+    // Another chat reads the start too, and each goes on under its own reference.
+    const part = async (at: string, cursor?: string) => { const { text } = await app.call("read", { reference: at, attachments: false, ...(cursor && { cursor }) }), more = /More: read (note:\S+) with .*cursor "([^"]+)"/.exec(text); return { reference: /^reference: (\S+)$/m.exec(text)![1]!, more }; };
+    const first = await part(reference), other = await part(reference);
+    expect(first.more![1]).toBe(first.reference);
+    expect((await app.call("edit", { reference: first.reference, markdown: "# Diary\nOne line" })).failed).toBe(true);
+    let more: RegExpExecArray | null = first.more;
+    while (more) ({ more } = await part(more[1]!, more[2]));
+    expect((await app.call("edit", { reference: other.reference, markdown: "# Diary\nOne line" })).failed).toBe(true);
+    app.store(id, (await save(app.raw(id), open(app.raw(id)).markdown, open(app.raw(id)).markdown.replace("Day 5:", "Call Anna\nDay 5:"), OTHER)).bytes);
+    await part(first.reference);
+    const done = await app.call("edit", { reference: first.reference, markdown: long(900).replace("Day 7:", "Day seven:") }), now = open(app.raw(id)).markdown;
+    expect([done.failed, now.includes("\nCall Anna\nDay 5:"), now.includes("Day seven:"), now.includes("Day 7:")]).toEqual([false, true, true, false]);
   });
 
   test("each loose form of an input is accepted: one item or a list, a title or a path (50.4)", async () => {

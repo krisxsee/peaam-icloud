@@ -106,12 +106,12 @@ test("an svg of over 1,000,000 points is refused with the fix, and one just unde
 test("a long note translated whole lands, and another account is served meanwhile (51.4)", async () => {
   const lines = (from: string) => Array.from({ length: 400 }, (_, i) => Array.from({ length: 10 }, (_, k) => from.split(" ")[(i * 7 + k * k + (i >> 3)) % 8]).join(" ")).join("\n");
   const one = fresh(), two = fresh(), long = await one.make(`# Trip\n${lines("река город фонарь улица завтрак поезд билет письмо")}`), small = await two.make("# Shop\nMilk");
-  await one.text(long);
+  const { reference: own } = await one.reads(long);
   await two.text(small);
   const want = `# Trip\n${lines("river city lantern street breakfast train ticket letter")}`;
   // The other account reads again and again until the rewrite is answered; a gap between two answers is time it was held up.
   let last = performance.now(), slowest = 0, done = false;
-  const rewrite = one.call("edit", { reference: long, markdown: want }).finally(() => { done = true; });
+  const rewrite = one.call("edit", { reference: own, markdown: want }).finally(() => { done = true; });
   do {
     await Bun.sleep(1);
     expect(await two.text(small)).toBe("# Shop\nMilk");

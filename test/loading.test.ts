@@ -115,13 +115,13 @@ test("a new address for a file that failed to download attaches it: in an edit, 
       const made = await call("create", { folder: "Ideas", markdown: `# Ferry ${n}\n![Tickets.pdf](${dead(n)})\n[Site](${dead(7)})` });
       expect(made).toContain(dead(n));
       const reference = noteIn(made);
-      return { reference, read: async () => await call("read", { reference, attachments: false }) };
+      return { reference, own: /note:[0-9A-F-]{36}@\d+/.exec(made)![0], read: async () => await call("read", { reference, attachments: false }) };
     };
     const [a, b, c] = [await note(1), await note(2), await note(3)];
     const attached = /!\[Tickets\.pdf\]\(attachment:[0-9A-F-]{36}/;
     await call("edit", { reference: a.reference, edits: [{ old: dead(1), new: good(1) }] });
     await call("edit", { reference: b.reference, edits: [{ old: `![Tickets.pdf](${dead(2)})`, new: `[Tickets.pdf](${good(2)})` }] });
-    await call("edit", { reference: c.reference, markdown: `# Ferry 3\nBoard at nine\n[Tickets.pdf](${good(3)})\n[Site](${dead(7)})` });
+    await call("edit", { reference: c.own, markdown: `# Ferry 3\nBoard at nine\n[Tickets.pdf](${good(3)})\n[Site](${dead(7)})` });
     for (const [way, { read }] of [["edit", a], ["plain link", b], ["rewrite", c]] as const) expect([way, await read()]).toEqual([way, expect.stringMatching(attached)]);
     expect(store.of("Media").length).toBe(3);
     // A new address that fails too stays a link, and the reply names it.

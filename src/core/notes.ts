@@ -17,13 +17,13 @@ import { lookupHash } from "../crypto";
 import { calls, kept, replicaId } from "../store";
 import { filesAgain, applyEdits, CARD_LINES, EditRefused, Fault, fromMarkdown, normalize, toMarkdown, withDrawings, withSvgs, type Edit, type Unfit } from "./edit";
 import { draft } from "./draft";
-import { merge, readBy, tableRuns, unnumbered, type Kept } from "./layout";
+import { merge, tableRuns, unnumbered, type Kept } from "./layout";
 import { titleKey, titleOf, stamp, folderPath, noteById, sharedTitle, rememberNote, rememberOwner, rememberTag, replicaMaps, type AccountIndex, type Seen } from "./index";
 import { away, type Block, downloads, FAULT, type FileJob, FILES_URL, notLoaded, openFile } from "./files";
 import { alert } from "../alert";
 import { newId } from "./records";
 import { Conflict, type CreateInput, type Decoded, type EditInput, Gone, type Peer, type ReadNote, type Tell, type WriteResult, accountOwner, decode, decodeField, fill, isDeleted, lookupMap, parseViewSizeRecords, refName, remember, slotKey, slotsEqual, tableBytes, tableFields, updatedTable, visibleNote, withLock, zoneOwner } from "./note";
-import { OUTSIDE, REWRITE, type Stored, askKey, bySource, changedBy, changedSince, handOut, handedOut, isoTime, keepVersion, keepWhole, linesLost, listed, nextVersion, plain, plainLinks, retitled, missedFiles, rememberMissed, rememberSources, seenWhole, solid, takenOut, versionBy, wholeAfter, wholeKey } from "./versions";
+import { OUTSIDE, REWRITE, type Stored, askKey, bySource, changedBy, changedSince, handOut, handedOut, isoTime, keepRead, keepVersion, linesLost, listed, newRead, nextVersion, plain, plainLinks, readsKey, retitled, missedFiles, rememberMissed, rememberSources, solid, takenOut, unread, versionBy, wholeReads } from "./versions";
 import { type Plan, draftContext, embedsOf, listText, planWrite, revive, titleFirst, trashed } from "./plan";
 import { commit, commitNew, recheck, sizeOps } from "./send";
 
@@ -270,15 +270,15 @@ const attempt = (client: AppleClient, index: AccountIndex, input: EditInput, all
 type Waiting = { input: EditInput; tell?: Tell; answer: (r: WriteResult | Error) => void };
 const joining = new Map<string, Waiting[]>();
 export function editNote(client: AppleClient, index: AccountIndex, input: EditInput, allowed: Set<string>, tell?: Tell): Promise<WriteResult> {
-  const key = `${client.accountId}:${input.noteId}`;
-  if (!input.edits?.length) return withLock(key, () => attempt(client, index, input, allowed, tell));
+  const lock = `${client.accountId}:${input.noteId}`, key = `${lock}@${input.read}`;
+  if (!input.edits?.length) return withLock(lock, () => attempt(client, index, input, allowed, tell));
   return new Promise((resolve, reject) => {
     const waiting = { input, tell, answer: (r: WriteResult | Error) => (r instanceof Error ? reject(r) : resolve(r)) };
     const group = joining.get(key);
     if (group) return void group.push(waiting);
     const inputs: Waiting[] = [waiting];
     joining.set(key, inputs);
-    void withLock(key, async () => {
+    void withLock(lock, async () => {
       joining.delete(key);
       // The same request waiting twice goes out once.
       const asks = new Map(inputs.map((w) => [askOf(w.input.edits!), w.input.edits!]));
@@ -303,7 +303,9 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   drawn ||= /<svg\b|\]\(drawing:/i.test(JSON.stringify(input));
   const d = await decode(client, index, record, related, drawn);
   const copies = handedOut(accountId, noteId), alike = (c: string) => (drawn ? withDrawings(c, [...copies, d.markdown]) : toMarkdown(c)), copied = copies.map(alike);
-  const whole = seenWhole(accountId, noteId), asks = asksOf(input);
+  const whole = wholeReads(accountId, noteId), asks = asksOf(input);
+  // The text this chat read whole. Chats look the same, so only the number in the reference tells.
+  const from = input.read ? wholeReads(accountId, noteId, input.read)[0] : undefined;
   const unchanged = async (summary: string): Promise<WriteResult> => { handOut(accountId, noteId, d.markdown); return { id: noteId, changed: false, summary, title: d.classified.titleLine }; };
   if (d.readOnly || !d.layout) throw new EditRefused(`This note is read-only here: ${d.readOnly ?? "its content has no markdown form"}. Edit it in Apple Notes.`);
   if (sent.after === d.markdown) return sent.finish!(d.classified.titleLine);
@@ -330,8 +332,8 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   let ai = d.markdown;
   if (input.markdown !== undefined) {
     // The agent's markdown is based on a text it saw whole, so later device changes merge instead of being undone.
-    if (!whole.length) throw new EditRefused("markdown replaces the whole note, and you have not read all of it. Read every part first, or change it with edits.");
-    base = alike(whole[readBy(whole.map((w) => plain(toMarkdown(w))), plain(input.markdown))]!);
+    if (from === undefined) throw new EditRefused(input.read || !whole.length ? "markdown replaces the whole note, and you have not read all of it. Read every part first, or change it with edits." : "markdown replaces the whole note, so its reference has to name the read it was written from. Send it again with the reference that read gave, note:<id>@<number>.");
+    base = alike(from);
     ai = fromMarkdown(withSvgs(bySource(accountId, noteId, toMarkdown(d.markdown))(input.markdown), base), base);
   } else if (input.title !== undefined) {
     const [first = "", ...rest] = base.split("\n");
@@ -402,9 +404,8 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
       return styled.changed;
     },
     asking: asking(),
-    // Each text an agent knows gains this change, so a rewrite from it keeps the lines the user typed since. Chats look the same,
-    // so the texts without it stay too: a rewrite from another chat's read then keeps this change.
-    after: () => { if (whole.length) wholeAfter(accountId, noteId, (w) => merge(d.markdown.split("\n"), plan.after.split("\n"), alike(w).split("\n"), tableRuns(now)).markdown); },
+    // The chat's read gains this change alone, so its next rewrite keeps the lines the user typed since. Other chats' reads stay without it.
+    after: () => { if (from !== undefined) keepRead(accountId, noteId, { no: input.read!, text: merge(d.markdown.split("\n"), plan.after.split("\n"), alike(from).split("\n"), tableRuns(now)).markdown }); },
   });
 }
 
@@ -444,7 +445,7 @@ async function goBack(client: AppleClient, index: AccountIndex, seen: Seen & { f
     style: (now) => putStyles(now, runs, replica),
     asking,
     // The version came back unseen.
-    after: () => kept.delete(client.accountId, wholeKey(noteId)),
+    after: () => kept.delete(client.accountId, readsKey(noteId)),
   });
 }
 
@@ -554,7 +555,7 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
   // A reserved id goes to one note, so another note with the same title made meanwhile gets its own. It is free again when this one fails.
   const taken = kept.get<string>(client.accountId, reserved) === recordName;
   if (taken) kept.delete(client.accountId, reserved);
-  const left = await takenOutSince(client, index, input.markdown, allowed, recordName);
+  const left = await takenOutSince(client, index, unread(input.markdown), allowed, recordName);
   return made(client, index, { ...input, markdown: left.markdown }, allowed, recordName, tell, left.said).catch((e) => {
     if (taken) kept.put(client.accountId, reserved, recordName, RETRY_MS);
     throw e;
@@ -607,7 +608,7 @@ async function made(client: AppleClient, index: AccountIndex, input: CreateInput
   const owner = plan.sizes.size ? await accountOwner(client, index) : undefined;
   const ops = [note, ...plan.ops, ...(owner ? sizeOps(owner, recordName, plan.sizes, new Map()) : [])];
   keepDrawings(client.accountId, plan);
-  const answer: WriteResult = { id: recordName, changed: true, summary: `Created in ${folderPath(index, input.folderId)}.${plan.warnings.map((w) => ` ${w}`).join("")}${readsBack(plan, markdown) || AS_SENT}${said}`, title: titleOf(plan.text), unlinked: [...ctx.unlinked], pictures: plan.pictures };
+  const answer: WriteResult = { id: recordName, changed: true, summary: `Created in ${folderPath(index, input.folderId)}.${plan.warnings.map((w) => ` ${w}`).join("")}${readsBack(plan, markdown) || AS_SENT}${said}`, title: titleOf(plan.text), read: newRead(), unlinked: [...ctx.unlinked], pictures: plan.pictures };
   tell?.(answer);
   const saved = await commitNew(client, recordName, ops);
   // An account's first note names the owner only once saved, and preview sizes are stored under it.
@@ -619,7 +620,7 @@ async function made(client: AppleClient, index: AccountIndex, input: CreateInput
     ops.push(...late);
   }
   handOut(client.accountId, recordName, plan.after);
-  keepWhole(client.accountId, recordName, [plan.after]);
+  keepRead(client.accountId, recordName, { no: answer.read!, text: plan.after });
   rememberSources(client.accountId, recordName, plan.sources);
   rememberMissed(client.accountId, recordName, plan.missed);
   rememberWrite(client, index, recordName, undefined, ops, saved, plan, input.folderId, now);

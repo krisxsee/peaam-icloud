@@ -389,7 +389,7 @@ export function allowedFromGrants(list: Grant[], index: AccountIndex): Set<strin
 export const textPending = (index: AccountIndex, scope: Set<string>) => [...index.notes.values()].some((n) => scope.has(n.folderId) && n.textTag === undefined);
 
 // What is kept for single notes: texts handed out and kept as versions, pending rewrites and web addresses.
-const NOTE_KEPT = ["copies:", "version:", "whole:", "part:", "ask:", "sources:", "missed:"];
+const NOTE_KEPT = ["copies:", "version:", "whole:", "ask:", "sources:", "missed:"];
 // All of it goes once a note is no longer shared, with what is kept for its files and drawings: those of `purged` notes and
 // of their versions. A note this service deleted keeps it all while the folder it came from is shared, so it can come back whole.
 function forgetUnshared(accountId: string, index: AccountIndex, allowed: Set<string>, purged: NoteMeta[]) {

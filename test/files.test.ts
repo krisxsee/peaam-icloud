@@ -51,7 +51,7 @@ function account(name = randomUUID().slice(0, 13), folder = "Ideas") {
   const make = async (markdown: string) => {
     const made = await call("create", { folder, markdown }), found = /note:([0-9A-F-]{36})/.exec(made.text);
     expect([made.failed, made.text.slice(0, 300), !!found]).toEqual([false, made.text.slice(0, 300), true]);
-    return { reference: `note:${found![1]}`, reply: made.text };
+    return { reference: `note:${found![1]}`, reply: made.text, /** The reference the chat that made it goes on under. */ own: /note:[0-9A-F-]{36}@\d+/.exec(made.text)![0] };
   };
   /** The note as the AI reads it, without the reply's header and tail. */
   const text = async (reference: string, more = {}) => {
@@ -210,9 +210,9 @@ describe("files from the web", () => {
     const site = web({ "/old.pdf": pdf, "/new.pdf": { type: "application/pdf", body: `${PDF}\n%new` } });
     try {
       for (const rewrite of [false, true]) {
-        const it = account(), { reference } = await it.make(`# Ferry\nBefore\n![Old.pdf](${WEB}/old.pdf)\nAfter`);
+        const it = account(), { reference, own } = await it.make(`# Ferry\nBefore\n![Old.pdf](${WEB}/old.pdf)\nAfter`);
         const was = await it.text(reference), line = was.match(FILE_LINE)![0], [old] = ids(was), next = `![New.pdf](${WEB}/new.pdf)`;
-        expect((await it.call("edit", { reference, ...(rewrite ? { markdown: was.replace(line, next) } : { edits: [{ old: line, new: next }] }) })).failed).toBe(false);
+        expect((await it.call("edit", { reference: own, ...(rewrite ? { markdown: was.replace(line, next) } : { edits: [{ old: line, new: next }] }) })).failed).toBe(false);
         const now = await it.text(reference);
         expect(now.replace(FILE_LINE, "FILE")).toBe("# Ferry\nBefore\nFILE\nAfter");
         const got = it.attached().find((f) => f.name === "New.pdf")!;
@@ -229,10 +229,10 @@ test("a photo standing twice loses one, is copied to a second note, and the copy
   try {
     const it = account(), one = await it.make(`# Kyoto\n![Temple.png](${WEB}/temple.png)\nMiddle`), two = await it.make("# Album\nBest");
     const line = (await it.text(one.reference)).match(FILE_LINE)![0];
-    expect((await it.call("edit", { reference: one.reference, edits: [{ old: "Middle", new: `Middle\n${line}` }] })).failed).toBe(false);
+    expect((await it.call("edit", { reference: one.own, edits: [{ old: "Middle", new: `Middle\n${line}` }] })).failed).toBe(false);
     const both = await it.text(one.reference);
     expect(ids(both)).toHaveLength(2);
-    expect((await it.call("edit", { reference: one.reference, markdown: both.replace(`${both.match(FILE_LINE)![0]}\n`, "") })).failed).toBe(false);
+    expect((await it.call("edit", { reference: one.own, markdown: both.replace(`${both.match(FILE_LINE)![0]}\n`, "") })).failed).toBe(false);
     const [left, more] = ids(await it.text(one.reference));
     expect([!!left, more]).toEqual([true, undefined]);
     expect((await it.call("edit", { reference: two.reference, edits: [{ new: (await it.text(one.reference)).match(FILE_LINE)![0] }] })).failed).toBe(false);

@@ -97,6 +97,8 @@ export function icloud(name: string) {
   const change = (recordName: string, fields: Record<string, unknown>) => { ahead += 5_000; const r = zone.get(recordName)!; put({ ...r, fields: { ...r.fields, ...fields } }); };
   const store = (noteId: string, bytes: Buffer) => change(noteId, { TextDataEncrypted: { value: bytes.toString("base64") } });
   const text = async (reference: string, more = {}) => body((await call("read", { reference, attachments: false, ...more })).text);
+  // One chat's read: the text, and the reference its reply gives, which the chat's whole rewrite carries.
+  const reads = async (reference: string) => { const reply = (await call("read", { reference, attachments: false })).text; return { reference: /^reference: (\S+)$/m.exec(reply)![1]!, seen: body(reply) }; };
   // A device's inline things: each stands where the note's text has its mark.
   const embed = (noteId: string, doc: NoteDocument, things: { uti: string; fields: Record<string, unknown>; type?: string; id?: string }[]) => {
     let at = -1;
@@ -117,7 +119,7 @@ export function icloud(name: string) {
   const record = (recordName: string) => zone.get(recordName)!;
   // A folder as a device made it, inside another when one is named.
   const folder = (recordName: string, title: string, parent?: string) => put({ recordName, recordType: "Folder", fields: { TitleEncrypted: b64(title), ...(parent && { ParentFolder: { value: { recordName: parent, zoneID: { zoneName: "Notes" } } } }) } });
-  return { id, call, device, make, raw, change, store, text, embed, records, record, folder, gate, file, keep, used, written };
+  return { id, call, device, make, raw, change, store, text, reads, embed, records, record, folder, gate, file, keep, used, written };
 }
 const apples = new Map<string, (path: string, body: any) => Promise<Response>>();
 // How far the clock has moved past a device's change.

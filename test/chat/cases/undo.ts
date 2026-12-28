@@ -53,7 +53,8 @@ test("32.2", "before we changed the hotel, changed twice", {
 test("32.6", "show how it was, change nothing", {
   seed: async (w) => {
     await history(w);
-    await w.other("edit", { reference: `note:${w.ids.n}`, markdown: "# Hike\nStart at 10:00\nbring water" });
+    const { text } = await w.tool("read", { reference: `note:${w.ids.n}` });
+    await w.other("edit", { reference: /^reference: (\S+)$/m.exec(text)![1]!, markdown: "# Hike\nStart at 10:00\nbring water" });
   },
   say: ["Show me how my Hike note was before the last change. Don't change it."],
   check: (r) => { r.says("08:00", /photo|picture|image|glico/i); r.noWrites(); r.same(); },
