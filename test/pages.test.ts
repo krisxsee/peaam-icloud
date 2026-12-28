@@ -105,6 +105,8 @@ const box = (folder: string) => `label:has([value="${folder}"])`;
 const ticked = () => see<string>(`[...document.querySelectorAll('[name="folder"]')].filter((b) => b.checked && !b.indeterminate).map((b) => b.value).sort().join(" ")`);
 // Waits for the page after the form too: opening the next one while it loads cancels that.
 const post = async () => { await until(`document.title === "Sent" && document.readyState === "complete"`); return sent!; };
+/** A click that sends a form. Chrome may report the page gone before the click returns, and `post` proves the form went. */
+const send = async (click: Promise<unknown>) => { await click.catch((e) => { if (!/navigated or closed/.test(String(e))) throw e; }); return post(); };
 
 test("ticking a folder ticks what is inside, any of it can be unticked, and after saving the AI reaches exactly the ticked folders (3.2, 3.5)", async () => {
   const user = await cloud("ticks");
@@ -113,20 +115,17 @@ test("ticking a folder ticks what is inside, any of it can be unticked, and afte
   await view.click(box("Work"));
   expect(await ticked()).toBe("Bills Home Plans Work");
   await view.click(box("Bills"));
-  await view.click("#share");
-  await post();
+  await send(view.click("#share"));
   expect(await user.sees()).toBe("Home Plans Work");
 }, 15_000);
 test("after saving with nothing ticked the app stays connected and sees nothing (3.1)", async () => {
   const user = await cloud("nothing"), uri = "http://localhost:9/cb", app = await register("Claude", uri);
   user.share(["Home"]);
   await open(consent(app, uri), user.cookie);
-  await view.click("[value=allow]");
-  const token = await trade(app, uri, new URL((await post()).to!).searchParams.get("code")!);
+  const token = await trade(app, uri, new URL((await send(view.click("[value=allow]"))).to!).searchParams.get("code")!);
   await open("/folders", user.cookie);
   await view.click(box("Home"));
-  await view.click("#share");
-  await post();
+  await send(view.click("#share"));
   expect(reaches(token)).toBe(user.id);
   expect(await user.sees()).toBe("");
 }, 15_000);
@@ -135,13 +134,11 @@ test("Allow gives a known app access and Deny gives none (4.3)", async () => {
   user.share(["Home"]);
   await open(consent(app, uri), user.cookie);
   expect(await see<string>("document.body.innerText")).toContain("claude.ai");
-  await view.click("[value=deny]");
-  const denied = new URL((await post()).to!);
+  const denied = new URL((await send(view.click("[value=deny]"))).to!);
   expect([denied.origin + denied.pathname, denied.searchParams.get("code"), denied.searchParams.has("error")]).toEqual([uri, null, true]);
   expect(db.query("SELECT 1 FROM oauth_tokens WHERE account_id = ?").all(user.id)).toEqual([]);
   await open(consent(app, uri), user.cookie);
-  await view.click("[value=allow]");
-  expect(reaches(await trade(app, uri, new URL((await post()).to!).searchParams.get("code")!))).toBe(user.id);
+  expect(reaches(await trade(app, uri, new URL((await send(view.click("[value=allow]"))).to!).searchParams.get("code")!))).toBe(user.id);
 }, 15_000);
 test("an unknown app's address is the title, and Allow does nothing before the tick (4.4)", async () => {
   const user = await cloud("unknown"), uri = "https://unknown.test/cb", app = await register("Claude", uri);
@@ -156,8 +153,7 @@ test("an unknown app's address is the title, and Allow does nothing before the t
   const forged = await webRoutes.request("/oauth/authorize", { method: "POST", headers: { Origin: BASE_URL, Cookie: `${WEB_COOKIE}=${user.cookie}` }, body: new URLSearchParams([...new URL(consent(app, uri), BASE_URL).searchParams, ["decision", "allow"], ["folder", "Work"]]) });
   expect([new URL(forged.headers.get("Location")!, BASE_URL).searchParams.get("code"), grants.list(user.id).map((g) => g.folder_id)]).toEqual([null, ["Home"]]);
   await view.click(".trust");
-  await view.click("[value=allow]");
-  expect(new URL((await post()).to!).searchParams.get("code")).toBeTruthy();
+  expect(new URL((await send(view.click("[value=allow]"))).to!).searchParams.get("code")).toBeTruthy();
 }, 15_000);
 test("one click hands Grok Build, VS Code and LM Studio Peaam's address (61.2)", async () => {
   const user = await cloud("one-click");
@@ -179,12 +175,11 @@ test("Settings disconnects one app or one device and the rest stay, and signing 
   const apps = await Promise.all([register("Claude", uris[0]!), register("Other app", uris[1]!)]), tokens: string[] = [];
   for (const [i, app] of apps.entries()) {
     await open(consent(app, uris[i]!), user.cookie);
-    await view.click("[value=allow]");
-    tokens.push(await trade(app, uris[i]!, new URL((await post()).to!).searchParams.get("code")!));
+    tokens.push(await trade(app, uris[i]!, new URL((await send(view.click("[value=allow]"))).to!).searchParams.get("code")!));
   }
   const phone = webSessions.create(user.id), signedIn = async (cookie: string) => (await webRoutes.request("/settings", { headers: { Cookie: `${WEB_COOKIE}=${cookie}`, "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)" } })).status === 200;
   expect(await signedIn(phone)).toBe(true);
-  const press = async (value: string) => { await open("/settings", user.cookie); await see(`document.querySelector('[value="${value}"]').closest("form").querySelector("button").click(), 0`); await post(); };
+  const press = async (value: string) => { await open("/settings", user.cookie); await send(see(`document.querySelector('[value="${value}"]').closest("form").querySelector("button").click(), 0`)); };
   await press(apps[0]!);
   expect(tokens.map(reaches)).toEqual([null, user.id]);
   expect(await signedIn(phone)).toBe(true);
@@ -206,8 +201,7 @@ test("Settings disconnects one app or one device and the rest stay, and signing 
   await until(`erase.hidden && !settings.hidden`);
   await view.click('[data-show="erase"]');
   await until(`!erase.hidden`);
-  await view.click('#erase [type="submit"]');
-  await post();
+  await send(view.click('#erase [type="submit"]'));
   expect([reaches(tokens[1]!), await signedIn(user.cookie), accounts.get(user.id), grants.list(user.id)]).toEqual([null, false, null, []]);
   expect(notes()).toEqual(before);
 }, 30_000);
@@ -300,8 +294,7 @@ test("only Notes is ticked at first, and a second app sees the same folders (3.4
     await open(consent(await register("Claude", first), first), session);
     expect(await ticked()).toBe("DefaultFolder-CloudKit");
     await view.click(box("Work"));
-    await view.click("[value=allow]");
-    await post();
+    await send(view.click("[value=allow]"));
     await open(consent(await register("Other app", second), second), session);
     expect(await ticked()).toBe("DefaultFolder-CloudKit Plans Work");
   } finally { globalThis.fetch = real; }

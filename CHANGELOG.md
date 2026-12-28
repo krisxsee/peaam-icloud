@@ -1,12 +1,4 @@
 # Changelog
-## Unreleased
-### Changed
-- Connecting an AI app again ends its earlier connection.
-- AI answers in a second or two when it adds cards, photos and files, which land right after.
-- A line meant for AI in one note no longer stops AI from changing another when it lists a folder.
-### Fixed
-- A note with a tag or a note link inside a new table reaches Apple Notes.
-- Bug fixes and improvements.
 ## 0.9.6 - 2026-12-28
 ### Added
 - AI finds and reads a note in one step: the best matches come whole.
@@ -17,10 +9,14 @@
 - Undo of AI's last edit keeps what you typed since.
 - Notes AI writes look like ones made on your iPhone.
 - Settings lists Account & devices, Shared folders, then Connect AI.
+- Connecting an AI app again ends its earlier connection.
+- AI answers in a second or two when it adds cards, photos and files, which land right after.
+- A line meant for AI in one note no longer stops AI from changing another when it lists a folder.
 ### Fixed
 - Nothing you or AI type is lost or doubled when you both change a note at once.
 - Photos, PDFs, drawings and files from the web open and attach again.
 - Search finds emoji, Korean, Chinese and Japanese.
+- A note with a tag or a note link inside a new table reaches Apple Notes.
 - Bug fixes and improvements.
 ### Security
 - Unticking a folder deletes everything Peaam kept from its notes, earlier versions included.

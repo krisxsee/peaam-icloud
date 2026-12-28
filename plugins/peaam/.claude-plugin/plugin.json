@@ -1,6 +1,6 @@
 {
   "name": "peaam",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "description": "Cowork with Apple Notes: create, find and synthesize notes with Claude.",
   "author": { "name": "Peaam" }
 }

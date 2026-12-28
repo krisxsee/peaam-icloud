@@ -1,6 +1,6 @@
 {
   "name": "peaam",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "scripts": {
     "dev": "bun install && bun --watch src/server.ts",
     "start": "NODE_ENV=production bun src/server.ts",
