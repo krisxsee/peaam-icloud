@@ -26,10 +26,12 @@ Tests are designed based on docs before implementation. A passing test must mean
 - A test commit is `test: …`. The `test` scope goes with other types, like `docs(test)`.
 - No version in commit messages.
 ### Changelog
-- CHANGELOG.md follows Keep a Changelog 2.0.0 and SemVer: newest first, `## x.y.z - YYYY-MM-DD`.
+- CHANGELOG.md is one plain list per version, SemVer, newest first, under `## x.y.z - YYYY-MM-DD`.
 - Every user-visible change adds one line under Unreleased, in the same commit.
-- Group lines under Added, Changed, Deprecated, Removed, Fixed, Security, in that order.
-- One line per change, what a user notices, in README words. A change to something already under Unreleased updates its line. Small fixes and rare cases share one line: "Bug fixes and improvements." Leave out refactors, docs and internals.
+- One line per change, what a user gains, in README words, under 10 words. A change to something already under Unreleased updates its line. Leave out refactors, docs and internals.
+- It reads as what users gained, never as repairs of our own breakage: every fix shares one last line, "Bug fixes and improvements."
+- Speed is one line, with its number.
+- A line names only what Peaam itself does, never what tool text asks the AI to do, and never repeats an earlier version.
 - Release: date the changelog, match the versions in `package.json` and `plugins/peaam/.claude-plugin/plugin.json`, pass `bun run typecheck` and `bun test`, commit, tag `vX.Y.Z`. Never push unasked.
 - A release is a patch unless asked for minor or major.
 - A release has no commit of its own: its files join the commit of the work it releases, else amend into the last unpushed commit. When that one is pushed, ask.
