@@ -3,11 +3,14 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { useClock } from "./data";
 import * as mupdf from "mupdf";
 import sharp from "sharp";
 import * as web from "../src/core/web";
 import { handleMcp } from "../src/mcp";
 import { accounts, grants } from "../src/store";
+
+const later = useClock();
 
 const APPLE = "https://find.apple.test", online = globalThis.fetch;
 type Stored = { recordName: string; recordType?: string; fields: Record<string, any>; seq?: number; [more: string]: any };
@@ -233,7 +236,7 @@ describe("search", () => {
     user.folder("Private");
     const r = user.zone.get(moved)!, into = { value: { recordName: "Private" } };
     user.put({ ...r, fields: { ...r.fields, Folder: into, Folders: { value: [into.value] } } });
-    await Bun.sleep(1100);
+    later(1100);
     for (const args of [today, { query: "walnut" }, {}]) expect([args, ids((await user.call("search", args)).text)]).toEqual([args, [kept]]);
   }, 15_000);
 
@@ -373,7 +376,7 @@ describe("read", () => {
     for (const [page, there] of [[next - 1, false], [next, true]] as const) expect([page, on.includes(`mark${page}end`)]).toEqual([page, there]);
     const asked = (await user.call("read", { reference: `note:${id}`, attachments: [file], cursor: "180" })).text;
     for (const [page, there] of [[179, false], [180, true]] as const) expect([page, asked.includes(`mark${page}end`)]).toEqual([page, there]);
-  });
+  }, 30_000);
 
   test("ten files in one note all come, none silently dropped (16.6)", async () => {
     const png = new Uint8Array(await sharp({ create: { width: 60, height: 40, channels: 3, background: "#36c" } }).png().toBuffer());

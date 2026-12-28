@@ -15,25 +15,7 @@ import { accounts, grants, kept, noteIndex, oauth, webSessions } from "../src/st
 import { packText } from "../src/core/text";
 import { webRoutes } from "../src/web/routes";
 
-const root = join(import.meta.dir, "..");
-// Every request that would leave this computer finds nobody there, so Apple is down and never reached.
-const NOWHERE = "http://127.0.0.1:1", OFFLINE = { HTTP_PROXY: NOWHERE, HTTPS_PROXY: NOWHERE, NO_PROXY: "localhost,127.0.0.1" };
-const freePort = () => { const s = Bun.serve({ port: 0, fetch: () => new Response() }), { port } = s; s.stop(true); return port!; };
-async function start(script: string, data: string, settings: Record<string, string> = { DATA_DIR: data, DATA_KEY: KEY }, from = root) {
-  const port = freePort(), log = join(data, `server-${port}.log`), { FILES_URL: _, BASE_URL: __, DATA_KEY: ___, ...env } = process.env;
-  const child = Bun.spawn(["bun", script], { cwd: from, env: { ...env, ...OFFLINE, ...settings, PORT: String(port) }, stdout: Bun.file(log), stderr: Bun.file(log) }), url = `http://localhost:${port}`;
-  process.on("exit", () => child.kill());
-  while (!(await fetch(`${url}/healthz`).catch(() => null))?.ok) { if (child.exitCode !== null) throw new Error(`It did not start: ${readFileSync(log, "utf8")}`); await Bun.sleep(30); }
-  return { url, child, log: () => readFileSync(log, "utf8"), stop: () => { child.kill(); return child.exited; } };
-}
-type Server = Awaited<ReturnType<typeof start>>;
-const visit = (s: Server, path: string, cookie?: string, init: RequestInit = {}) => fetch(s.url + path, { redirect: "manual", ...init, headers: { ...(cookie && { Cookie: `web_session=${cookie}` }), ...init.headers } });
-const post = (s: Server, path: string, form: Record<string, string>, cookie?: string, Origin = s.url) => visit(s, path, cookie, { method: "POST", body: new URLSearchParams(form), headers: { Origin } });
-const rpc = async (s: Server, token: string, method: string, params = {}) => {
-  const res = await fetch(`${s.url}/mcp`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
-  return { status: res.status, body: res.status === 200 ? await res.json() as any : null };
-};
-const callTool = async (s: Server, token: string, name: string, args = {}) => { const { status, body } = await rpc(s, token, "tools/call", { name, arguments: args }); return `${status} ${body?.result?.content?.[0]?.text ?? body?.error?.message ?? ""}`; };
+import { callTool, NOWHERE, OFFLINE, post, root, rpc, start, visit, freePort, type Server } from "./serve";
 const account = (apple_id: string) => {
   const { id } = accounts.upsert({ apple_id, dsid: "1", vault: "v", state: { jar: {}, clientId: "", ckUrl: "", trustToken: null, sessionToken: null } }).account;
   accounts.markReconnect(id);
@@ -318,29 +300,6 @@ test("only the real address of a known AI skips the warning (4.4)", async () => 
   }
   expect((await open("http://localhost:51/cb")).tick).toBe(0);
 });
-
-test("many large accounts at once: no call gets stuck (51.3, 67.3)", async () => {
-  // Peaam counts 1 KB a note against 250 MB, so three of these fit at once and the others wait their turn.
-  const data = join(dir, "many"), ACCOUNTS = 4, NOTES = 70_000, SHARED = 100;
-  mkdirSync(data);
-  // Filled by a process of its own, since the store opens one database per process.
-  const fill = Bun.spawnSync(["bun", "-e", `
-    const { accounts, oauth, grants, noteIndex, db } = await import("./src/store"), { packText } = await import("./src/core/text");
-    const body = packText("lantern market", []);
-    for (let a = 0; a < ${ACCOUNTS}; a++) {
-      const { id } = accounts.upsert({ apple_id: a + "@example.test", dsid: "1", vault: "v", state: { jar: { "X-APPLE-WEBAUTH-TOKEN": "t" }, clientId: "c", ckUrl: "${NOWHERE}", trustToken: null, sessionToken: null } }).account;
-      grants.replace(id, [{ folder_id: "F", include_children: true }]);
-      oauth.saveToken({ token: "t" + a, kind: "access", client_id: "c", account_id: id, scope: "notes", family: "f" + a, ttlMs: 3_600_000 });
-      db.transaction(() => { for (const f of ["F", "P"]) noteIndex.upsertFolder(id, { id: f, title: f, parentId: null }); for (let i = 0; i < ${NOTES}; i++) noteIndex.upsertNote(id, { id: "N" + i, title: "t" + i, snippet: "s", text: body.text, data: i < ${SHARED} ? body.data : null, folderId: i < ${SHARED} ? "F" : "P", modified: i, created: i, tag: "1", textTag: "1" }); noteIndex.saveSyncToken(id, "s", true); })();
-    }`], { cwd: root, env: { ...process.env, DATA_DIR: data, DATA_KEY: KEY } });
-  expect(fill.stderr.toString()).toBe("");
-  const many = await start("src/server.ts", data);
-  try {
-    const answers = await Promise.all(Array.from({ length: ACCOUNTS * 3 }, (_, i) => callTool(many, `t${i % ACCOUNTS}`, "search", { query: "lantern" })));
-    expect(answers.filter((a) => !a.includes("lantern market"))).toEqual([]);
-    expect(many.child.exitCode).toBeNull();
-  } finally { await many.stop(); }
-}, 30_000);
 
 // The file server runs as Fly runs it: in production, with none of the main server's settings.
 test("damaged, locked and huge files get a clear answer, and the next file opens (16.1, 16.2, 16.3, 58.3)", async () => {

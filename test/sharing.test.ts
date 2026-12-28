@@ -1,9 +1,12 @@
 // Which folders and notes an AI reaches, by what the user ticked, saved in Settings and asked through the tools. Apple's storage is a store in memory. Run: bun test
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { useClock } from "./data";
 import { BASE_URL, WEB_COOKIE } from "../src/config";
 import { handleMcp } from "../src/mcp";
 import { accounts, db, grants, kept, noteIndex, webSessions } from "../src/store";
 import { webRoutes } from "../src/web/routes";
+
+const later = useClock();
 
 const APPLE = "https://sharing.test", real = globalThis.fetch;
 type Stored = { recordName: string; recordType?: string; recordChangeTag: string; deleted?: boolean; fields: Record<string, any> };
@@ -90,7 +93,7 @@ describe("shared folders", () => {
     await user.tick("Work", "Open", "Home");
     user.folder("NewInWork", "Work");
     user.folder("NewInHome", "Home");
-    await sleep(1100);
+    later(1100);
     const into = async (folder: string) => (await user.call("create", { folder, markdown: "# Added\nx" })).error;
     expect([await into(`folder:NewInHome`), await into(`folder:NewInWork`)]).toEqual([false, true]);
   }, 15_000);
@@ -99,7 +102,7 @@ describe("shared folders", () => {
     await user.tick("Work", "Open");
     expect(await user.sees()).toBe("Open Work");
     user.move(user.notes.Open!, "Folder", "Home");
-    await sleep(1100);
+    later(1100);
     const read = await user.call("read", { reference: `note:${user.notes.Open}` });
     expect([read.error, /not found/i.test(read.text), read.text.includes("shared words")]).toEqual([true, true, false]);
     expect((await user.call("search", { query: "shared words" })).text).not.toContain("ZedOpen");
@@ -110,7 +113,7 @@ describe("shared folders", () => {
       await user.tick(...ticked);
       const before = await user.sees();
       expect((await user.call("move", { reference: "folder:Work", folder: "folder:Home" })).error).toBe(false);
-      await sleep(1100);
+      later(1100);
       expect((user.zone.get("Work")!.fields.ParentFolder as any).value.recordName).toBe("Home");
       expect(await user.sees()).toBe(before);
     }
@@ -120,7 +123,7 @@ describe("shared folders", () => {
     await user.tick("Home", "Open");
     user.remove(user.notes.Open!);
     user.remove("Open");
-    await sleep(1100);
+    later(1100);
     for (const reference of ["folder:Open", "Work/Open", `note:${user.notes.Open}`]) {
       const read = await user.call("read", { reference });
       expect([reference, read.error, /not found|no (shared )?(note|folder)/i.test(read.text), read.text.includes("shared words")]).toEqual([reference, true, true, false]);
@@ -174,7 +177,7 @@ describe("private folders", () => {
     const user = await tree("linked"), id = await secretIn(user);
     await user.call("edit", { reference: `note:${user.notes.Open}`, edits: [{ new: `See [[Kettle|note:${id}]]` }] });
     await user.tick("Work", "Open");
-    await sleep(1100);
+    later(1100);
     const linking = await user.call("read", { reference: `note:${user.notes.Open}` });
     expect([linking.error, linking.text.includes("Kettle"), linking.text.includes("under the stairs")]).toEqual([false, true, false]);
     const followed = await user.call("read", { reference: `note:${id}` });
@@ -217,18 +220,18 @@ describe("private folders", () => {
     };
     // On a device.
     user.move("Work", "ParentFolder", "Home");
-    await sleep(1100);
+    later(1100);
     await closed();
     // By the AI.
     expect((await user.call("move", { reference: "folder:Work", name: "Job" })).error).toBe(false);
-    await sleep(1100);
+    later(1100);
     await closed();
   }, 20_000);
   test("while Apple can't say where folders are, nothing opens or changes, and the reply says why (53.9)", async () => {
     const user = await tree("cut-off"), id = user.notes.Open!;
     await user.call("edit", { reference: `note:${id}`, edits: [{ new: `${"filler line\n".repeat(200)}the very last wombat` }] });
     await user.tick("Work", "Open");
-    await sleep(1100);
+    later(1100);
     const answer = clouds.get("cut-off")!, records = () => JSON.stringify([...user.zone.values()]), before = records();
     clouds.set("cut-off", () => Promise.reject(new TypeError("Unable to connect. Is the computer able to access the url?")));
     try {
@@ -251,22 +254,22 @@ describe("private folders", () => {
     expect([noteIndex.text(user.id, id) !== null, keys().length > 0, drawings().length > 0]).toEqual([true, true, true]);
     await user.tick("Work", "Open");
     await user.call("search", {});
-    await sleep(1100);
+    later(1100);
     expect([noteIndex.text(user.id, id), keys(), drawings()]).toEqual([null, [], []]);
     expect(noteIndex.loadNotes(user.id).filter((n) => n.id === id).map((n) => [n.title, n.snippet])).toEqual([["", ""]]);
     await user.tick("Work", "Open", "Closed", "Deep");
-    await sleep(1100);
+    later(1100);
     expect(await read({ history: true })).not.toContain(version);
   }, 20_000);
   test("deleting a shared folder with a private one inside keeps it, and never names the private note (68.6)", async () => {
     const user = await tree("emptied"), id = await secretIn(user);
     user.folder("Spare", "Work");
     await user.tick("Work", "Open", "Spare");
-    await sleep(1100);
+    later(1100);
     const hidden = () => JSON.stringify([user.zone.get(id), user.zone.get("Closed"), user.zone.get("Work")]), before = hidden();
     const reply = await user.call("delete", { references: ["folder:Spare", "folder:Work"] });
     expect(reply.text).not.toMatch(/Kettle|quokka|ZedClosed/);
-    await sleep(1100);
+    later(1100);
     expect(hidden()).toBe(before);
     expect((await user.call("read", { reference: "folder:Work" })).error).toBe(false);
     expect((await user.call("read", { reference: "folder:Spare" })).error).toBe(true);

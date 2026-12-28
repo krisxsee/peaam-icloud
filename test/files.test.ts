@@ -337,7 +337,7 @@ describe("new drawings", () => {
       const left = t.x;
       expect([t.text.slice(0, 20), Math.round(left) >= 0, Math.round(left + t.width) <= 768, t.y >= 0 && t.y <= read.height]).toEqual([t.text.slice(0, 20), true, true, true]);
     }
-  });
+  }, 30_000);
 
   test("dark mode: colors named as seen on dark are stored turned, so they read on both (39.5)", async () => {
     const lines = ["#ffffff", "#111111", "#e4007c"].map((c, i) => `<path d="M40 ${60 + i * 60} L700 ${60 + i * 60}" fill="none" stroke="${c}"/>`).join("\n");

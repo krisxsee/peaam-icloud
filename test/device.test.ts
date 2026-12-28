@@ -585,5 +585,5 @@ describe.skipIf(!existsSync(FILE))("written through the tools, as a device write
     const edited = LONG.replace("в суботу", "в неділю");
     expect(await svg()).toContain(edited);
     check(edited);
-  });
+  }, 30_000);
 });

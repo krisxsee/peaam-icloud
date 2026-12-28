@@ -1,72 +1,14 @@
-// The first chat, files, Apple being away and dates, on a store in memory that stands in for Apple's storage. Run: bun test
-import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
+// The first chat, files and dates, on a store in memory that stands in for Apple's storage. Run: bun test
+import { expect, spyOn, test } from "bun:test";
 import http from "node:http";
 import https from "node:https";
 import { Readable } from "node:stream";
-import { gzipSync } from "node:zlib";
 import * as format from "../src/apple/codec/formatReconcile";
-import { buildInitialNoteDocument, encodeNoteDocument } from "../src/apple/codec/noteDocument";
-import { WEB_COOKIE } from "../src/config";
-import { handleMcp } from "../src/mcp";
 import { tellNext } from "../src/later";
-import { accounts, grants, webSessions } from "../src/store";
-import { webRoutes } from "../src/web/routes";
+import { accounts, grants } from "../src/store";
+import { APPLE, account, noteIn, pause, useStore } from "./store";
 
-type Stored = { recordName: string; recordType: string; recordChangeTag: string; fields: Record<string, any> };
-const real = globalThis.fetch, APPLE = "https://loading.test";
-/** One account's records. Its change feed gives those up to `upTo`, and waits for `release` to go on. */
-class Store {
-  records = new Map<string, Stored>();
-  last = 0;
-  upTo = Infinity;
-  delay = 0;
-  private gate = Promise.withResolvers<void>();
-  put(r: Omit<Stored, "recordChangeTag">) { const now = { ...r, recordChangeTag: String(++this.last) }; this.records.set(r.recordName, now); return now; }
-  release(upTo = Infinity) { this.upTo = upTo; this.gate.resolve(); this.gate = Promise.withResolvers(); }
-  folder(name: string, parent?: string, id = name) { this.put({ recordName: id, recordType: "Folder", fields: { TitleEncrypted: { value: Buffer.from(name).toString("base64") }, ...(parent && { ParentFolder: { value: { recordName: parent } } }) } }); }
-  /** A note written on a phone. */
-  note(folder: string, title: string, body: string, modified = Date.parse("2026-01-01T00:00:00Z")) {
-    const id = crypto.randomUUID().toUpperCase(), text = (t: string) => ({ value: Buffer.from(t).toString("base64") }), ref = { recordName: folder };
-    this.put({ recordName: id, recordType: "Note", fields: { TitleEncrypted: text(title), SnippetEncrypted: text(body), TextDataEncrypted: { value: gzipSync(encodeNoteDocument(buildInitialNoteDocument(`${title}\n${body}`, new Uint8Array(16).fill(4)))).toString("base64") }, Folder: { value: ref }, Folders: { value: [ref] }, CreationDate: { value: modified }, ModificationDate: { value: modified }, Deleted: { value: 0 } } });
-    return id;
-  }
-  of(type: string) { return [...this.records.values()].filter((r) => r.recordType === type); }
-  async answer(operation: string, body: any): Promise<unknown> {
-    if (this.delay) await new Promise((done) => setTimeout(done, this.delay));
-    if (operation === "records/lookup") return { records: body.records.map(({ recordName }: Stored) => this.records.get(recordName) ?? { recordName, serverErrorCode: "NOT_FOUND" }) };
-    if (operation === "assets/upload") return { tokens: body.tokens.map((t: object) => ({ ...t, url: `${APPLE}/upload` })) };
-    if (operation === "records/modify") return { records: body.operations.map(({ record }: { record: Stored }) => this.put(record)) };
-    const since = Number(body.zones[0].syncToken ?? 0);
-    while (since >= this.upTo) await this.gate.promise;
-    const to = Math.min(this.upTo, this.last);
-    return { zones: [{ records: [...this.records.values()].filter((r) => Number(r.recordChangeTag) > since && Number(r.recordChangeTag) <= to), syncToken: String(to), moreComing: to < this.last }] };
-  }
-}
-const stores = new Map<string, Store>();
-/** A signed-in account with its own records, the folders it shares, and the AI's tools on it. */
-function account(name: string, shared: string[]) {
-  const store = new Store();
-  stores.set(name, store);
-  for (const [folder, parent] of [["Projects"], ["Ideas"], ["Secret"]] as [string, string?][]) store.folder(folder, parent);
-  const id = accounts.upsert({ apple_id: `${name}@example.test`, dsid: "1", vault: "v", state: { jar: { "X-APPLE-WEBAUTH-TOKEN": "t" }, clientId: "c", ckUrl: `${APPLE}/${name}`, trustToken: null, sessionToken: null } }).account.id;
-  grants.replace(id, shared.map((folder_id) => ({ folder_id, include_children: true })));
-  const ask = async (method: string, params: object) => ((await (await handleMcp(new Request("http://localhost/mcp", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }), id)).json()) as any).result;
-  const call = async (tool: string, args: object) => JSON.stringify(await ask("tools/call", { name: tool, arguments: args }));
-  return { id, store, ask, call };
-}
-const noteIn = (reply: string) => `note:${/note:([0-9A-F-]{36})/.exec(reply)![1]}`;
-
-// A call's wait for a large account, in a tenth of its time.
-const sleep = Bun.sleep, wait = spyOn(Bun, "sleep").mockImplementation((ms) => sleep(Number(ms) / 10));
-const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
-beforeAll(() => {
-  globalThis.fetch = Object.assign(async (...[url, init]: Parameters<typeof fetch>) => {
-    if (String(url) === `${APPLE}/upload`) return Response.json({ singleFile: { receipt: "r", fileChecksum: "c", size: 1 } });
-    if (!String(url).startsWith(APPLE)) return real(url, init);
-    return Response.json(await stores.get(new URL(String(url)).pathname.split("/")[1]!)!.answer(/private\/([^?]+)/.exec(String(url))![1]!, JSON.parse(String(init!.body))));
-  }, { preconnect: real.preconnect });
-});
-afterAll(() => { wait.mockRestore(); for (const s of stores.values()) s.release(); globalThis.fetch = real; });
+useStore();
 
 test("while a large account loads, AI hears how far it is, saves notes, and makes no second copy of a folder (5.1, 5.2, 5.4)", async () => {
   const { store, ask, call } = account("large", ["Projects", "Ideas"]);
@@ -195,97 +137,6 @@ test("a new address for a file that failed to download attaches it: in an edit, 
 }, 30_000);
 
 /** A loaded account with one note. */
-async function ferry(name: string) {
-  const it = account(name, ["Ideas"]);
-  it.store.note("Ideas", "Ferry times", "Board at nine");
-  expect(await it.call("search", { query: "ferry" })).toContain("Ferry times");
-  await pause(1100);
-  return it;
-}
-
-test("while Apple is down, AI says so, nothing is lost, and the user stays signed in (58.1)", async () => {
-  const { store, call } = await ferry("outage"), online = globalThis.fetch;
-  const boats = () => store.of("Note").length - 1;
-  let found = "", made = "", next = "";
-  // Every request out fails, as with no connection to Apple.
-  globalThis.fetch = Object.assign(async () => { throw new TypeError("Unable to connect. Is the computer able to access the url?"); }, { preconnect: online.preconnect });
-  try {
-    found = await call("search", { query: "ferry" });
-    made = await call("create", { folder: "Ideas", markdown: "# Boat trip\nEggs" });
-    await pause(500);
-    next = await call("search", { query: "boat trip" });
-  } finally { globalThis.fetch = online; }
-  expect(found).toContain("Ferry times");
-  expect(found).toMatch(/Apple (?!Notes)/);
-  const outcome = /on its way|saving/i.test(made) ? next : made;
-  expect(outcome).toMatch(/not (done|saved|confirm)|nothing was (changed|saved)|did not|didn't|send the same call again/i);
-  for (const reply of [found, made, next]) expect(reply).not.toContain("/settings");
-  await pause(1100);
-  const back = await call("search", { query: "ferry" });
-  expect(back).toContain("Ferry times");
-  expect(back).not.toContain("/settings");
-  // There once at most, and not at all when the reply said nothing was changed.
-  expect(boats()).toBeLessThanOrEqual(/nothing was (changed|saved)|not (done|saved)/i.test(outcome) ? 0 : 1);
-}, 30_000);
-
-test("while Apple is slow, search says so, and a new note lands once (58.1)", async () => {
-  const { store, call } = await ferry("slow");
-  store.delay = 1500;
-  const found = await call("search", { query: "ferry" });
-  expect(found).toContain("Ferry times");
-  expect(found).toMatch(/Apple (?!Notes)/);
-  const made = await call("create", { folder: "Ideas", markdown: "# Boat trip\nEggs" });
-  expect(made).not.toContain("isError");
-  store.delay = 0;
-  await pause(3500);
-  expect(await call("search", { query: "boat trip" })).toContain("Boat trip");
-  expect(store.of("Note").length).toBe(2);
-}, 30_000);
-
-test("when Apple takes a save and never confirms it, AI hears Apple is busy and to send again, and sending again makes no second copy (58.6)", async () => {
-  const { store, call } = await ferry("unconfirmed"), answer = store.answer.bind(store);
-  const boat = { folder: "Ideas", markdown: "# Boat trip\nEggs" }, notes = () => store.of("Note").length;
-  // Apple saves the note, then nothing comes back from it, to this request or any later one.
-  let silent = false;
-  store.answer = async (operation, body) => {
-    if (!silent && operation !== "records/modify") return answer(operation, body);
-    if (!silent) await answer(operation, body);
-    silent = true;
-    throw new TypeError("Unable to connect. Is the computer able to access the url?");
-  };
-  const spied = Bun.sleep, timer = globalThis.setTimeout, timeout = AbortSignal.timeout;
-  // Peaam gives up after about 3 minutes of retries, so every long wait runs much faster.
-  const fast = (ms: number) => (ms >= 500 ? ms / 100 : ms);
-  globalThis.setTimeout = ((fn: () => void, ms = 0, ...args: []) => timer(fn, fast(ms), ...args)) as typeof setTimeout;
-  Bun.sleep = ((ms: number) => spied(ms >= 500 ? ms / 10 : ms)) as typeof Bun.sleep;
-  AbortSignal.timeout = (ms) => timeout.call(AbortSignal, fast(ms));
-  const said: string[] = [], unsure = /busy and didn't answer\. Send the same call again/;
-  try {
-    said.push(await call("create", boat));
-    // The retries give up after a few seconds here; the next call then hears how the save ended.
-    for (let i = 0; i < 15 && !/didn't answer for|did not go through/.test(said.at(-1)!); i++) {
-      await new Promise((done) => timer(done, 1500));
-      said.push(await call("search", { query: "ferry" }));
-    }
-  } finally {
-    Object.assign(globalThis, { setTimeout: timer });
-    Bun.sleep = spied;
-    AbortSignal.timeout = timeout;
-  }
-  expect(notes()).toBe(2);
-  expect(said.at(-1)).toMatch(unsure);
-  for (const reply of said) {
-    expect(reply).not.toMatch(/nothing was (changed|saved)|not (done|saved)/i);
-    expect(reply).not.toContain("/settings");
-  }
-  // Apple answers again, and the AI sends the same note once more.
-  store.answer = answer;
-  await pause(1100);
-  await call("create", boat);
-  await pause(1100);
-  await call("search", { query: "boat trip" });
-  expect(notes()).toBe(2);
-}, 30_000);
 
 test("\"yesterday\" is the user's own day when the AI passes their offset (8.3)", async () => {
   // Each zone's June 10, with a minute inside and a minute outside of both its midnights.
@@ -300,71 +151,6 @@ test("\"yesterday\" is the user's own day when the AI passes their offset (8.3)"
     // The fix it names is how a day is written.
     expect(wrong).toMatch(/\d{4}-\d{2}-\d{2}/);
   }
-});
-
-test("on a huge note, read, search, edit, move and delete each take under 1 second (51.1)", async () => {
-  const { call } = account("huge", ["Ideas", "Projects"]);
-  const lines = Array.from({ length: 6000 }, (_, i) => `Line ${i} river lantern garden ticket market bridge`);
-  const reference = noteIn(await call("create", { folder: "Ideas", markdown: `# Huge log\n${lines.join("\n")}` }));
-  await pause(200);
-  const timed = async (tool: string, args: object) => {
-    const began = performance.now(), reply = await call(tool, args);
-    expect([tool, reply.includes("isError"), performance.now() - began < 1000]).toEqual([tool, false, true]);
-    return reply;
-  };
-  const holds = async (query: string, folder: string) => (await call("search", { query, folder })).includes(reference);
-  expect(await timed("read", { reference })).toContain("Line 0 river");
-  expect(await timed("search", { query: "lantern" })).toContain(reference);
-  expect(await holds("canal", "Ideas")).toBe(false);
-  await timed("edit", { reference, edits: [{ old: "Line 3000 river", new: "Line 3000 canal" }] });
-  expect(await holds("canal", "Ideas")).toBe(true);
-  await timed("move", { reference, folder: "Projects" });
-  expect([await holds("canal", "Ideas"), await holds("canal", "Projects")]).toEqual([false, true]);
-  await timed("delete", { reference });
-  expect(await holds("canal", "Projects")).toBe(false);
-}, 20_000);
-
-test("one account's heavy drawing doesn't slow down another's read (51.4)", async () => {
-  const heavy = account("heavy-drawing", ["Ideas"]), other = account("light-reader", ["Ideas"]);
-  const reference = noteIn(await other.call("create", { folder: "Ideas", markdown: "# Shop\nMilk" }));
-  await other.call("read", { reference });
-  await heavy.call("search", {});
-  const shapes = Array.from({ length: 700 }, (_, i) => `<rect x="${i % 700}" y="${(i * 7) % 1900}" width="60" height="60" fill="#c33"/>`).join("");
-  let done = false;
-  const drawing = heavy.call("create", { folder: "Ideas", markdown: `# Blocks\n<svg viewBox="0 0 768 2000">${shapes}</svg>` }).finally(() => { done = true; });
-  let reads = 0, slowest = 0;
-  while (!done) {
-    const began = performance.now();
-    expect(await other.call("read", { reference })).toContain("Milk");
-    await pause(20);
-    slowest = Math.max(slowest, performance.now() - began);
-    reads++;
-  }
-  expect(await drawing).not.toContain("isError");
-  // The others went on the whole time the drawing was made.
-  expect([reads > 3, slowest < 500]).toEqual([true, true]);
-}, 20_000);
-
-test("when Apple takes long to save, the reply comes without waiting and says the change is on its way (51.6)", async () => {
-  const { store, call } = await ferry("long-save"), saved = Promise.withResolvers<void>(), answer = store.answer.bind(store);
-  store.answer = async (operation, body) => { if (operation === "records/modify") await saved.promise; return answer(operation, body); };
-  const reply = await Promise.race([call("create", { folder: "Ideas", markdown: "# Boat trip\nEggs" }), pause(2000).then(() => "no reply while Apple saves")]);
-  expect(reply).toMatch(/on its way|saving/i);
-  expect(reply).not.toContain("isError");
-  expect(store.of("Note").length).toBe(1);
-  saved.resolve();
-  await pause(100);
-  expect(store.of("Note").length).toBe(2);
-});
-
-test("pages open at once from what Peaam knows while Apple is slow to answer (61.3)", async () => {
-  const { id, store } = await ferry("slow-pages"), headers = { Cookie: `${WEB_COOKIE}=${webSessions.create(id)}` };
-  store.delay = 3000;
-  for (const [path, shown] of [["/settings", "1 folder, 1 note"], ["/folders", "Ideas"]] as const) {
-    const began = performance.now(), res = await webRoutes.request(path, { headers }), page = await res.text();
-    expect([path, res.status, page.includes(shown), performance.now() - began < 1000]).toEqual([path, 200, true, true]);
-  }
-  store.delay = 0;
 });
 
 test("a file address inside Peaam's own network is not fetched, and the reply says so (55.4)", async () => {

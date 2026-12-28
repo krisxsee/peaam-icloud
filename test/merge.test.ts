@@ -1,5 +1,6 @@
 // The user's changes and the AI's joined in one note, and an edit sent twice. Run: bun test
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { useClock } from "./data";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { merge, readBy } from "../src/core/layout";
 import { parseTableDocument } from "../src/apple/codec/decodeTableRecord";
@@ -9,6 +10,8 @@ import { buildTableDocument } from "../src/apple/codec/tableSeed";
 import { handleMcp } from "../src/mcp";
 import { accounts, grants } from "../src/store";
 import { rule, type Random } from "./random";
+
+const later = useClock();
 
 // A list item's number is left out of comparisons, as no doc says which number it gets.
 const plain = (l: string) => l.replace(/^( *)\d+\. /, "$1");
@@ -255,7 +258,7 @@ async function chat(name: string, markdown: string) {
     const record = store.get(reference.slice(5))!, doc = parseNoteDocument(gunzipSync(Buffer.from(record.fields.TextDataEncrypted.value, "base64")));
     applyTextEdit(doc, change(doc.text.split("\n")).join("\n"), { replicaId: new Uint8Array(16).fill(4) });
     put(store, { ...record, fields: { ...record.fields, TextDataEncrypted: { value: gzipSync(encodeNoteDocument(doc)).toString("base64") }, ModificationDate: { value: Date.now() } } });
-    await Bun.sleep(1100);
+    later(1100);
   }
   return { call, reference, read, phone };
 }
