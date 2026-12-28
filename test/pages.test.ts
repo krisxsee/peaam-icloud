@@ -98,7 +98,8 @@ afterEach(() => expect(wrong.splice(0)).toEqual([]));
 
 const see = <T>(js: string) => view.evaluate<T>(js);
 const until = async (js: string) => { for (let i = 0; i < 100; i++) { if (await see<boolean>(js).catch(() => false)) return; await Bun.sleep(20); } throw new Error(`It never came: ${js}`); };
-const go = (path: string) => view.navigate(site.url.origin + path);
+// Waits for the new page itself: the navigation can end while the last page still shows.
+const go = async (path: string) => { await view.navigate(site.url.origin + path); await until(`location.pathname + location.search === ${JSON.stringify(path)} && document.readyState === "complete"`); };
 /** Opens a page as the signed-in user of this browser. */
 const open = (path: string, session: string) => { cookie = session; return go(path); };
 const box = (folder: string) => `label:has([value="${folder}"])`;
