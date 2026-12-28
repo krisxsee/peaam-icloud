@@ -12,6 +12,8 @@ Never deploy, push, commit, roll back or run `fly`. Never discard or overwrite u
 
 **How to fix**
 - Find the cause in the code and the call log `data/dev-mcp.log.jsonl` before changing anything. Never call Apple to investigate.
+- A cause outside Peaam, such as a bug in Notes, counts only once a reproduction shows it; until then Peaam's part is the cause to find.
+- Reproduce by replaying the chat's calls, inputs from the live log, through the `peaam-local` tools, with Notes on the Mac showing the note.
 - Fix the root cause so every case of that kind works, not the one message.
 - Fix a weak result in the service. Tool text never teaches a workaround, and no tool, field or special function is added for what markdown already says.
 - A note Peaam wrote that misbehaves: compare it with the same thing made on a device, write it the device's way, and add the finding to apple.md as one line.

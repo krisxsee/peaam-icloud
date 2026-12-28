@@ -56,10 +56,13 @@ Every message of the journeys you were given is sent once, watched live, judged 
   - raw markdown, ids or code in a result or reply;
   - a result or reply that contradicts the note;
   - a call over 10 seconds, a turn over 2 minutes;
-  - a tool the AI avoids, or a workaround it invents.
+  - a tool the AI avoids, or a workaround it invents;
+  - a whole rewrite refused for a reference without `@` and its number: count them in the report.
+- Copy each tool call's input in full from the expanded call into the live log, so a debugger can replay it.
+- While the AI changes a note, Notes on the Mac shows it: `osascript -e 'tell application "Notes" to show (first note whose name is "<title>")'`.
 - Before the next message: the reply says what the note now holds, and only that.
 - After each change: the note in Notes changed only where asked and looks as if made by hand on the device. Markdown signs showing are a bug. Stale only on the Mac is Mac lag: relaunch Notes once (`caffeinate -w $(pgrep -x Notes)`, quit, open after it returns). Still missing is Peaam's: find the write in `data/dev-mcp.log.jsonl`.
-- After each Notes step: a new `Notes-*.ips` in `~/Library/Logs/DiagnosticReports` or its `Retired` folder since the last step is a crash. Log its time, file, exception and the writes of the minute before, and score that message's Notes look as a fail.
+- After each Notes step: a new `Notes-*.ips` in `~/Library/Logs/DiagnosticReports` or its `Retired` folder since the last step is a crash. Log its time, file, exception and the writes of the minute before, and score that message's Notes look as a fail. Relaunch with `open -a Notes --args -ApplePersistenceIgnoreState YES`, so no reopen dialog waits for the user.
 - Something fails or is interrupted: try once more another way (Peaam instead of the Notes app, a new tab instead of a stuck one), then mark it "not checked" and go on.
 - Never call Apple to investigate. The call log and the code answer that.
 
