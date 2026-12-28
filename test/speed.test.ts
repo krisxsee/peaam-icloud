@@ -38,9 +38,10 @@ test("one account's heavy drawing doesn't slow down another's read (51.4)", asyn
   while (!done) {
     const began = performance.now();
     expect(await other.call("read", { reference })).toContain("Milk");
-    await pause(20);
     slowest = Math.max(slowest, performance.now() - began);
     reads++;
+    // Four reads a second stay well inside the call limit, however long the drawing takes.
+    await pause(250);
   }
   expect(await drawing).not.toContain("isError");
   // The others went on the whole time the drawing was made.
