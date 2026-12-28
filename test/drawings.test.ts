@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test } from "bun:test";
 import { buildPaperAsset, readPaper } from "../src/apple/codec/paperBundle";
 import { drawingSvg, newDrawing, redraw } from "../src/core/drawing";
+import { drain } from "../src/later";
 import { rule } from "./random";
 import { OTHER, unpack, fresh, useApple } from "./icloud";
 
@@ -100,6 +101,8 @@ test("an svg of over 1,000,000 points is refused with the fix, and one just unde
   expect([over.failed, /fewer|simpl|smaller|less/i.test(over.text), written()]).toEqual([true, true, before]);
   const under = await call("create", { folder: "Ideas", markdown: drawing(900) });
   expect(under.failed).toBe(false);
+  // A slow machine saves the drawing after the reply.
+  await drain(30_000);
   const paper = records("com.apple.paper").find((r) => !r.fields.Deleted?.value)!;
   expect(readPaper(file(paper.fields.PaperDatabase.value))!.items.length).toBe(900);
 }, 60_000);
