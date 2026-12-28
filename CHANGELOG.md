@@ -1,4 +1,6 @@
 # Changelog
+## Unreleased
+- Bug fixes and improvements.
 ## 0.9.6 - 2026-12-28
 - AI finds and reads a note in one step.
 - Search in Korean, Chinese, Japanese and emoji.

@@ -2,7 +2,7 @@
 Apple's unofficial web API and the rules Notes expects, each checked against real notes. Breaking one loses text or crashes a device.
 ## Sign-in
 1. `idmsa.apple.com/appleauth/auth`: `/authorize/signin`, `/federate`, `/signin/init`, `/signin/complete`. The browser runs SRP, the service relays and holds the cookie jar in memory 30 minutes.
-2. 2FA: `PUT /verify/trusteddevice/securitycode` shows a code on devices. `PUT /verify/phone` texts it when boot args say `hasTrustedDevices: false`. `/2sv/trust` returns trust and session tokens.
+2. 2FA: `PUT /verify/trusteddevice/securitycode` shows a code on devices. `PUT /verify/phone` texts it when boot args say `hasTrustedDevices: false`. Apple can answer a typed code with 409: `securityCode.valid` in the body says whether it was right. `/2sv/trust` returns trust and session tokens.
 3. `setup.icloud.com/setup/ws/1/accountLogin` with session token, `extended_login` and trust token. Connected only with `X-APPLE-WEBAUTH-TOKEN` set and `termsUpdateNeeded` false.
 
 - Honor Apple's cookie deletions, or every later call fails.

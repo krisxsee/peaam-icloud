@@ -58,7 +58,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 - A case that depends on how Apple behaves is skipped.
 - A chat test stands in for the Claude app only where calibration showed they match: the same messages sent 10 times in the app and 10 times as chat tests leave the same notes. Elsewhere the journey stays.
 ## User test plan
-73 use cases, 349 corner cases, from the README, requirements and tools.
+73 use cases, 350 corner cases, from the README, requirements and tools.
 - One table per group. Type names the tests that cover a case. Chat: a real AI gets the user's words, in [user journays](<user journays.md>) or a chat test. Auto is `bun test`, with made-up accounts and no Apple. Regression is `bun run check` on real Apple Notes. By a person: one step only the user can do, such as Apple's code or looking at a note on the iPhone. None: no test names the case yet.
 ### Start
 | # | Use case | Corner case | What should happen | Type |
@@ -77,6 +77,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 1.12 |  | Apple is busy | Says Apple is busy and to try again | By a person |
 | 1.13 |  | Apple refuses for a reason not in the list | One message says Apple refused and what to do next | None |
 | 1.14 |  | A sixth start within 10 minutes | It waits and says how long | Auto |
+| 1.15 |  | Apple answers 409 to a typed code | A right code signs in, a wrong one says so, and anything else says Apple could not check it | Auto |
 | 2.1 | **Turn on iCloud web access** | Access is off | A screen shows how to turn it on | None |
 | 2.2 |  | Turned on just now | Try again continues | By a person |
 | 2.3 |  | Advanced Data Protection is on | Works | By a person |

@@ -264,10 +264,13 @@ authRoutes.post("/verify-code", async (c) => {
       ? { securityCode: { code: body.code }, phoneNumber: { id: s.phoneId }, mode: "sms" }
       : { securityCode: { code: body.code } },
   });
-  if (!res.ok) {
-    const wrong = res.status === 400 || res.status === 401;
+  // Apple can answer a right code with 409, and the body says whether it was.
+  const said: any = res.ok ? null : await res.json().catch(() => null);
+  const valid = res.status === 409 ? said?.securityCode?.valid : undefined;
+  if (!res.ok && valid !== true) {
+    const wrong = res.status === 400 || res.status === 401 || valid === false;
     if (wrong) noteFail(failKeys(c, s.accountName));
-    else refused("code", res.status);
+    else refused("code", `${res.status} ${said?.serviceErrors?.[0]?.code ?? ""}`);
     return c.json({ ok: false, error: wrong ? "That code is incorrect or expired. Enter the newest code Apple sent." : `Apple could not check the code (${res.status}). Try again.` });
   }
 

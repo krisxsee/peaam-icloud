@@ -232,6 +232,29 @@ test("wrong passwords and too many starts pause only that Apple ID, never others
   } finally { restore(); }
 });
 
+test("a code Apple answers with 409 counts by Apple's verdict on it, on a device or by text (1.15)", async () => {
+  const said: Record<string, unknown> = { right: { securityCode: { valid: true } }, wrong: { securityCode: { valid: false } }, silent: { serviceErrors: [{ code: "-1" }] } };
+  for (const hasTrustedDevices of [true, false]) {
+    const trusted: string[] = [];
+    const restore = fakeApple((url, body) => {
+      if (url.endsWith("/appleauth/auth")) return new Response(`<script class="boot_args">${JSON.stringify({ direct: { hasTrustedDevices, twoSV: { phoneNumberVerification: { trustedPhoneNumber: { id: 1 } } } } })}</script>`);
+      if (url.endsWith(hasTrustedDevices ? "/verify/trusteddevice/securitycode" : "/verify/phone/securitycode")) return Response.json(said[body.securityCode.code], { status: 409 });
+      if (url.endsWith("/2sv/trust")) trusted.push(url);
+      return Response.json({});
+    });
+    try {
+      const send = async (path: string, body: object) => await (await authRoutes.request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })).json() as { ok: boolean; sid: string; error?: string };
+      const { sid } = await send("/start", { accountName: `code-${hasTrustedDevices}@example.test` });
+      await send("/discover-2fa", { sid });
+      expect((await send("/verify-code", { sid, code: "wrong" })).error).toContain("incorrect or expired");
+      expect((await send("/verify-code", { sid, code: "silent" })).error).toContain("Apple could not check the code");
+      expect(trusted).toHaveLength(0);
+      expect((await send("/verify-code", { sid, code: "right" })).ok).toBe(true);
+      expect(trusted).toHaveLength(1);
+    } finally { restore(); }
+  }
+});
+
 test("per address the connect page takes 30 requests a minute, and a refusal says how long to wait (67.2)", async () => {
   const data = join(dir, "wifi");
   mkdirSync(data);
