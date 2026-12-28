@@ -6,7 +6,7 @@ You fix what the journey agent found. Work in ~/Desktop/peaam-icloud and follow 
 Never deploy, push, commit, roll back or run `fly`. Never discard or overwrite uncommitted work you did not write.
 
 **Read first**
-- `data/journey-report.md`: the problems, biggest first. Confirmed ones before "Claude Code only" ones, and those before unconfirmed ones.
+- `data/journey-report.md` and `data/journey-report-2.md`: the problems, biggest first.
 - `data/journey-fixes.md` from earlier loops, if there is one: what was tried, so you never try the same thing twice.
 - `docs/requirements.md`, `docs/specs/mcp.md`, `docs/specs/architecture.md`, `docs/specs/apple.md`, `docs/decisions.md`.
 
