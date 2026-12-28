@@ -15,15 +15,15 @@ import { kindOf } from "../apple/codec/uti";
 import { RETRY_MS } from "../config";
 import { lookupHash } from "../crypto";
 import { calls, kept, replicaId } from "../store";
-import { filesAgain, applyEdits, CARD_LINES, EditRefused, Fault, fromMarkdown, normalize, toMarkdown, withDrawings, withSvgs, type Edit, type Unfit } from "./edit";
+import { filesAgain, applyEdits, CARD_LINES, EditRefused, Fault, fromMarkdown, normalize, toMarkdown, withDrawings, withSvgs, type Edit } from "./edit";
 import { draft } from "./draft";
-import { merge, tableRuns, unnumbered, type Kept } from "./layout";
+import { merge, tableRuns, typedOnto, unnumbered, type Kept } from "./layout";
 import { titleKey, titleOf, stamp, folderPath, noteById, sharedTitle, rememberNote, rememberOwner, rememberTag, replicaMaps, type AccountIndex, type Seen } from "./index";
 import { away, type Block, downloads, FAULT, type FileJob, FILES_URL, notLoaded, openFile } from "./files";
 import { alert } from "../alert";
 import { newId } from "./records";
 import { Conflict, type CreateInput, type Decoded, type EditInput, Gone, type Peer, type ReadNote, type Tell, type WriteResult, accountOwner, decode, decodeField, fill, isDeleted, lookupMap, parseViewSizeRecords, refName, remember, slotKey, slotsEqual, tableBytes, tableFields, updatedTable, visibleNote, withLock, zoneOwner } from "./note";
-import { OUTSIDE, REWRITE, type Stored, askKey, bySource, changedBy, changedSince, handOut, handedOut, isoTime, keepRead, keepVersion, linesLost, listed, newRead, nextVersion, plain, plainLinks, readsKey, retitled, missedFiles, rememberMissed, rememberSources, solid, takenOut, unread, versionBy, wholeReads } from "./versions";
+import { OUTSIDE, REWRITE, type Stored, askKey, brief, bySource, changedBy, changedSince, handOut, handedOut, isoTime, keepRead, keepVersion, linesLost, listed, newRead, nextVersion, plain, plainLinks, readsKey, retitled, missedFiles, rememberMissed, rememberSources, solid, takenOut, unread, versionBy, wholeReads } from "./versions";
 import { type Plan, draftContext, embedsOf, listText, planWrite, revive, titleFirst, trashed } from "./plan";
 import { commit, commitNew, recheck, sizeOps } from "./send";
 
@@ -231,10 +231,10 @@ function meanwhile(user: { removed: string[]; added: string[] }[]): string {
 }
 
 // Lines both changed: the user's stay, and the agent sees both.
-function keptNote(kept: Kept[]): string {
+function keptNote(kept: Kept[], head = "These lines changed since that read, so the note keeps them as they are now.", other = "Yours, not written:"): string {
   if (!kept.length) return "";
   const show = (lines: string[]) => (lines.some((l) => l.trim()) ? toMarkdown(lines.join("\n")).split("\n").slice(0, 12).join("\n") : "(removed)");
-  return `\nThese lines changed since that read, so the note keeps them as they are now.${kept.map((k) => `\nNow:\n${show(k.user)}\nYours, not written:\n${show(k.ai)}`).join("")}`;
+  return `\n${head}${kept.map((k) => `\nNow:\n${show(k.user)}\n${other}\n${show(k.ai)}`).join("")}`;
 }
 
 // ---- edit -------------------------------------------------------------------
@@ -326,11 +326,15 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
     // A write Apple never took can't land once a later one has, and that one's clock would pass for its own.
     settle: () => { for (const key of kept.keys(accountId, askKey(noteId, ""))) if (!asks.some((ask) => key === askKey(noteId, ask)) && !isIn(kept.get<Intent>(accountId, key))) kept.delete(accountId, key); },
   });
-  if (back) return goBack(client, index, seen, d, back, sent, unchanged, asking());
+  // Taking back this service's last write leaves in what the user typed since.
+  const since = back && changedBy(accountId, noteId, d.markdown);
+  const typed = since?.added.length && since.before === back!.at ? typedOnto(retitled(since.wrote!, d.markdown).split("\n"), toMarkdown(d.markdown).split("\n"), retitled(back!.note, d.markdown).split("\n"), tableRuns(d.layout.lines)) : undefined;
+  if (back && !typed) return goBack(client, index, seen, d, back, sent, unchanged, asking());
 
   let base = d.markdown;
   let ai = d.markdown;
-  if (input.markdown !== undefined) {
+  if (typed) ai = withSvgs(typed.markdown, d.markdown);
+  else if (input.markdown !== undefined) {
     // The agent's markdown is based on a text it saw whole, so later device changes merge instead of being undone.
     if (from === undefined) throw new EditRefused(input.read || !whole.length ? "markdown replaces the whole note, and you have not read all of it. Read every part first, or change it with edits." : "markdown replaces the whole note, so its reference has to name the read it was written from. Send it again with the reference that read gave, note:<id>@<number>.");
     base = alike(from);
@@ -341,12 +345,16 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   } else {
     // Edits apply to the note now. Old text that has changed is looked up in the newest copy that has it, so the merge keeps the note's line and says so.
     // When no copy has it all, the edits that fit the note now land.
-    let stands: { text: string; unfit: Unfit[] } | undefined;
+    let stands: ReturnType<typeof applyEdits> | undefined;
     const named = bySource(accountId, noteId, toMarkdown(d.markdown));
     const source = (text: string) => withSvgs(named(text.replace(/\r\n?/g, "\n")), d.markdown);
     const edits = (input.edits ?? []).map((e) => ({ ...e, ...(e.old ? { old: source(e.old) } : {}), new: source(e.new) }));
-    for (const candidate of new Set([d.markdown, ...copied])) {
-      const tried = applyEdits(withSvgs(candidate, candidate), edits);
+    const apply = (text: string) => applyEdits(withSvgs(text, text), edits);
+    // Words typed at a line's edge since the chat's read stay on their line only when the edit applies to that read.
+    const read = from === undefined ? copied[0] : alike(from), then = read === undefined || read === d.markdown ? undefined : apply(read);
+    const first = then && !then.unfit.length && apply(d.markdown).cut > then.cut ? [read!] : [];
+    for (const candidate of new Set([...first, d.markdown, ...copied])) {
+      const tried = apply(candidate);
       if (tried.unfit.length) { stands ??= tried; continue; }
       stands = tried;
       base = candidate;
@@ -381,7 +389,8 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   const merged = merge(base.split("\n"), now.map((l) => l.text), ai.split("\n"), tableRuns(now));
   // An edit applies to the note now, so what the user changed since the note last went to the AI is told here.
   const known = whole.length && base === d.markdown ? plain(retitled(copied[0] ?? alike(whole[0]!), base)) : null, read = plain(base);
-  const clashes = keptNote(merged.kept), others = meanwhile(known === null ? merged.user : [{ removed: solid(linesLost(known, read)), added: solid(linesLost(read, known)) }]) + clashes + unmade;
+  const clashes = typed ? keptNote(typed.kept, "The user changed these lines since the edit this takes back, so they stay as the user has them.", "Before that edit:") : keptNote(merged.kept);
+  const others = typed ? `${listed("Typed by the user in Notes since the last write here, and kept:", since!.added.map(brief), 20)}${clashes}` : meanwhile(known === null ? merged.user : [{ removed: solid(linesLost(known, read)), added: solid(linesLost(read, known)) }]) + clashes + unmade;
   const settled = () => unchanged(`${clashes || unmade ? "" : "No change: the note already reads that way."}${others}`.trim());
   if (merged.markdown === d.layout.markdown) return settled();
 
@@ -395,9 +404,9 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
 
   const was = toMarkdown(d.markdown), will = toMarkdown(plan.after);
   // A whole rewrite can drop lines by accident, so it shows those taken out.
-  const summary = editSummary(d.markdown, plan.after, plan.warnings, others, readsBack(plan, target) || (others ? "" : AS_SENT), back || input.markdown !== undefined ? takenOut(was, will) : "");
+  const summary = editSummary(d.markdown, plan.after, [...(back ? [`The note is as it was at ${isoTime(back.at)}, with what the user typed since.`, LEFT_BEHIND] : []), ...plan.warnings], others, readsBack(plan, target) || (others || ctx.unlinked.size ? "" : AS_SENT), (back || input.markdown !== undefined ? takenOut(was, will) : "") + (back ? takenOut(will, was, "Back in the note:") : ""));
   return save(client, index, seen, d, plan, replica, sent, {
-    made: "edited here", summary, settled, unlinked: [...ctx.unlinked],
+    made: back ? wentBack(back.at) : "edited here", summary, settled, unlinked: [...ctx.unlinked],
     style: (doc, { fresh, touched }) => {
       const styled = reconcileNoteFormat(doc, plan.paragraphs, replica, fresh, touched);
       if (!styled.ok) throw new Fault(`Formatting change: ${styled.reason}`);
@@ -405,10 +414,12 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
     },
     asking: asking(),
     // The chat's read gains this change alone, so its next rewrite keeps the lines the user typed since. Other chats' reads stay without it.
-    after: () => { if (from !== undefined) keepRead(accountId, noteId, { no: input.read!, text: merge(d.markdown.split("\n"), plan.after.split("\n"), alike(from).split("\n"), tableRuns(now)).markdown }); },
+    after: () => { if (back) kept.delete(accountId, readsKey(noteId)); else if (from !== undefined) keepRead(accountId, noteId, { no: input.read!, text: merge(d.markdown.split("\n"), plan.after.split("\n"), alike(from).split("\n"), tableRuns(now)).markdown }); },
   });
 }
 
+const wentBack = (at: number) => `went back to ${isoTime(at)}`;
+const LEFT_BEHIND = "Notes and folders made since stay: name those this undo leaves behind and offer to delete them, and delete only after the user says yes.";
 // Puts a version back as Apple stored it: its text and styles, tables and sizes, and its files out of the note's trash.
 async function goBack(client: AppleClient, index: AccountIndex, seen: Seen & { folderId: string }, d: Decoded, back: Stored & { at: number }, sent: Sent, unchanged: (summary: string) => Promise<WriteResult>, asking: Asking): Promise<WriteResult> {
   const { related } = seen, noteId = d.record.recordName;
@@ -440,8 +451,8 @@ async function goBack(client: AppleClient, index: AccountIndex, seen: Seen & { f
   const was = toMarkdown(d.markdown), will = toMarkdown(plan.after);
   const runs = parseNoteDocument(new Uint8Array(decompressNoteDocument(Buffer.from(back.text, "base64")))).attributeRuns;
   return save(client, index, seen, d, plan, replica, sent, {
-    made: `went back to ${isoTime(back.at)}`, whole: true, settled: () => unchanged("No change: the note already reads that way."),
-    summary: editSummary(d.markdown, plan.after, [`The note is as it was at ${isoTime(back.at)}.`], "", "", takenOut(was, will, undefined, changedBy(client.accountId, noteId, d.markdown).added) + takenOut(will, was, "Back in the note:")),
+    made: wentBack(back.at), whole: true, settled: () => unchanged("No change: the note already reads that way."),
+    summary: editSummary(d.markdown, plan.after, [`The note is as it was at ${isoTime(back.at)}.`, LEFT_BEHIND], "", "", takenOut(was, will, undefined, changedBy(client.accountId, noteId, d.markdown).added) + takenOut(will, was, "Back in the note:")),
     style: (now) => putStyles(now, runs, replica),
     asking,
     // The version came back unseen.
@@ -608,7 +619,7 @@ async function made(client: AppleClient, index: AccountIndex, input: CreateInput
   const owner = plan.sizes.size ? await accountOwner(client, index) : undefined;
   const ops = [note, ...plan.ops, ...(owner ? sizeOps(owner, recordName, plan.sizes, new Map()) : [])];
   keepDrawings(client.accountId, plan);
-  const answer: WriteResult = { id: recordName, changed: true, summary: `Created in ${folderPath(index, input.folderId)}.${plan.warnings.map((w) => ` ${w}`).join("")}${readsBack(plan, markdown) || AS_SENT}${said}`, title: titleOf(plan.text), read: newRead(), unlinked: [...ctx.unlinked], pictures: plan.pictures };
+  const answer: WriteResult = { id: recordName, changed: true, summary: `Created in ${folderPath(index, input.folderId)}.${plan.warnings.map((w) => ` ${w}`).join("")}${readsBack(plan, markdown) || (ctx.unlinked.size ? "" : AS_SENT)}${said}`, title: titleOf(plan.text), read: newRead(), unlinked: [...ctx.unlinked], pictures: plan.pictures };
   tell?.(answer);
   const saved = await commitNew(client, recordName, ops);
   // An account's first note names the owner only once saved, and preview sizes are stored under it.

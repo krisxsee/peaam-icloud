@@ -1,7 +1,7 @@
 # Requirements
 Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Each line is one behavior to check.
 ## Privacy
-- Notes stay in Apple. Peaam keeps the Apple ID and session, the names of all folders, and the text, tags, drawings and earlier versions of notes in shared ones, encrypted.
+- Notes stay in Apple. Peaam keeps the Apple ID and session, the names of all folders, the user's time zone, and the text, tags, drawings and earlier versions of notes in shared ones, encrypted.
 - The time, tool, duration and outcome of each call, with the reason when it failed, stay 90 days. So does the number of requests to Apple in each minute, by kind and answer.
 - The Apple password stays in the browser.
 - One account never sees or changes another's data.
@@ -48,7 +48,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - When everything is unticked, AIs stay connected and see nothing.
 - Notes other people shared with the user can't be reached yet, and the AI says so when asked for one.
 ## Search
-- By words, tag, folder, date, file type, or nothing at all. A day is the user's own when the AI knows their time zone.
+- By words, tag, folder, date, file type, or nothing at all. A day is the user's own: in the time zone the AI sends, else in the one their browser or ChatGPT last gave Peaam. When none is known, the reply says days are in UTC.
 - Covers titles, text, tables, tags, emoji, file names and text in images, with typos.
 - When a word is in no note and only close spellings match, the reply says so.
 - Finds notes related to a note by shared words and tags.
@@ -70,7 +70,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 ## Undo
 - For 7 days, the user can bring back an earlier version of a note exactly as it was, files included. Past 50 MB in one account, the oldest go sooner.
 - A version is kept after every AI edit, and before one when the user changed the note since. After a day, the last of each hour stays, and the oldest.
-- "Undo that" brings back the version before the AI's last edit. The version left is kept, so redo brings it back, the user's typing included.
+- "Undo that" takes back the AI's last edit, and what the user typed since stays. The version left is kept, so redo brings it back.
 - When the request fits several versions, the latest returns, and the AI names the others by time and change and offers them.
 - The reply shows what left the note and what came back.
 - A whole cleanup goes back note by note: each note returns to its place, the reply names any it missed and any the user edited since, and the AI offers to delete the folders and notes the cleanup made.

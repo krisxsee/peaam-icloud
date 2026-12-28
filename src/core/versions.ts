@@ -84,18 +84,18 @@ export function changedSince(accountId: string, noteId: string, markdown: string
   const lines = [...added.map((l) => `+ ${brief(l)}`), ...removed.map((l) => `- ${brief(l)}`)];
   return lines.length ? `${listed(`The user changed these lines since your write at ${isoTime(at)}, and they stay:`, lines).trim()}\nIf two texts ran together in a line, fix that line here with edit.` : "";
 }
-/** Lines devices added and took out since this service's last write. */
-export function changedBy(accountId: string, noteId: string, markdown: string): { at: number; added: string[]; removed: string[] } {
+/** Lines devices added and took out since this service's last write, that write's text, and the time of the version before it. */
+export function changedBy(accountId: string, noteId: string, markdown: string): { at: number; added: string[]; removed: string[]; wrote?: string; before?: number } {
   let last: Version | null = null;
   // A version kept before a write that Apple refused is the user's, not this service's.
-  const at = versionTimes(accountId, noteId).findLast((t) => (last = versionAt(accountId, noteId, t)) && last.made !== OUTSIDE);
+  const all = versionTimes(accountId, noteId), at = all.findLast((t) => (last = versionAt(accountId, noteId, t)) && last.made !== OUTSIDE);
   if (!at) return { at: 0, added: [], removed: [] };
   const current = toMarkdown(markdown), was = plain(retitled(last!.note, current)), now = plain(current);
   if (was === now) return { at, added: [], removed: [] };
   // A device writes its math answers in its own number format, so a line whose numbers keep their values is unchanged.
   const added = solid(linesLost(now, was)), removed = solid(linesLost(was, now)), left = removed.map(byValue);
   const moved = added.filter((l) => { const i = left.indexOf(byValue(l)); if (i >= 0) left[i] = "\0"; return i < 0; });
-  return { at, added: moved, removed: removed.filter((_, i) => left[i] !== "\0") };
+  return { at, added: moved, removed: removed.filter((_, i) => left[i] !== "\0"), wrote: last!.note, before: all.findLast((t) => t < at) };
 }
 // A number written with any grouping and decimal mark, as its value: 48.400,00 and 48400 are one.
 const byValue = (line: string) => line.replace(/\d[\d.,'\u00a0\u202f\u2009]*\d|\d/g, (n) => {

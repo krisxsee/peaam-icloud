@@ -41,6 +41,7 @@ The choice, then why.
 - From a page, only the photo it declares for link previews attaches: every site names it the same way, and other files on a page would be a guess.
 - The AI places empty lines itself: Notes shows each one as an empty row, so adding them automatically would leave extra gaps.
 - Undo brings back a whole version: people know version history, and reversing single edits among later ones needs many rules.
+- Undo of the AI's last edit leaves in what the user typed since: they take back the AI's change, not their own. Lines they took out come back, since that may be the accident to undo.
 - A version is named by its time: users think in times, and "the last edit" may be another chat's.
 - Versions stay 7 days and thin by the hour after the first: damage is often noticed days later, small steps matter only while fresh, and a count limit would drop a busy note's original early.
 - Math is plain text and Notes on a device works out its answers, as when a user types it: answers Peaam calculated and stored itself broke in big notes.

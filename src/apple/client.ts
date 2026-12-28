@@ -1,5 +1,5 @@
 import { ICLOUD, absorbCookies, cookieHeader, type Jar } from "./session";
-import { BASE_URL } from "../config";
+import { BASE_URL, transferMs } from "../config";
 import { alert, calling } from "../alert";
 import { supportCode } from "../crypto";
 import { accounts, calls, webVersion, type Account, type AppleState } from "../store";
@@ -359,7 +359,8 @@ export class AppleClient {
     const data = await this.ck("assets/upload", { tokens: [{ recordName: input.recordName, recordType: input.recordType, fieldName: input.fieldName }], zoneID: NOTES_ZONE });
     const url = data?.tokens?.[0]?.url;
     if (typeof url !== "string") throw new CloudKitError(200, undefined, "No upload URL returned");
-    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: await input.bytes, signal: AbortSignal.timeout(30_000) }).catch((e) => { calls.apple(this.accountId, "upload", "none"); throw e; });
+    const bytes = await input.bytes;
+    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: bytes, signal: AbortSignal.timeout(transferMs(bytes.length)) }).catch((e) => { calls.apple(this.accountId, "upload", "none"); throw e; });
     const body: any = await res.json().catch(() => null);
     calls.apple(this.accountId, "upload", answerOf(res, body));
     if (!res.ok || !body?.singleFile?.receipt) throw new CloudKitError(res.status, undefined, `Asset upload failed with ${res.status}`);

@@ -410,6 +410,56 @@ describe("changing", () => {
   // The user changes the note on a device.
   const typed = async (app: ReturnType<typeof fresh>, reference: string, change: (markdown: string) => string) => { const id = reference.slice(5, 41), now = open(app.raw(id)).markdown; app.store(id, (await save(app.raw(id), now, change(now), OTHER)).bytes); };
   const PACK = "# Trip\n- Pack bags\n- Buy tickets\n- Call Anna", PACK_UK = "# Подорож\n- Спакувати валізи\n- Купити квитки\n- Подзвонити Анні";
+  test("words the user adds to a line stay on it when the AI adds, changes or removes a line there from its earlier read (29.6)", async () => {
+    const user = "- Buy tickets by Friday", start = "- Now: Buy tickets", low = "- Check the weather", note = (...lines: string[]) => ["# Trip", "- Pack bags", ...lines, "- Call Anna"].join("\n");
+    const cases: [typed: string, old: string, to: string, after: string, named?: string][] = [
+      [user, "- Buy tickets", `- Buy tickets\n${low}`, note(user, low)],
+      [user, "Buy tickets", `Buy tickets\n${low}`, note(user, low)],
+      [user, "- Pack bags\n- Buy tickets", `- Pack bags\n- Buy tickets\n${low}`, note(user, low)],
+      [user, "- Buy tickets", `${low}\n- Buy tickets`, note(low, user)],
+      [user, "- Buy tickets", low, note(user), low],
+      [user, "- Buy tickets\n", "", note(user)],
+      // The word the user typed beside is still there, so both changes fit on the line.
+      [user, "tickets", "train tickets", note("- Buy train tickets by Friday")],
+      [start, "Buy tickets", "Buy train tickets", note("- Now: Buy train tickets")],
+    ];
+    for (const numbered of [true, false]) for (const [typedAs, old, to, after, named] of cases) {
+      const app = fresh(), plain = await app.make(PACK), chat = await app.reads(plain);
+      await typed(app, plain, (now) => now.replace("- Buy tickets", typedAs));
+      const done = await app.call("edit", { reference: numbered ? chat.reference : plain, edits: [{ old, new: to }] });
+      expect([numbered, old, to, done.failed, await app.text(plain)]).toEqual([numbered, old, to, false, after]);
+      if (named) expect([done.text.includes(named), done.text.includes(typedAs)]).toEqual([true, true]);
+    }
+  });
+  test("a word typed at the start of a line stays there when the AI puts a line above it (29.6)", async () => {
+    const app = fresh(), plain = await app.make("# Trip\nPack bags\nBuy tickets\nCall Anna"), chat = await app.reads(plain);
+    await typed(app, plain, (now) => now.replace("Buy tickets", "Today Buy tickets"));
+    expect((await app.call("edit", { reference: chat.reference, edits: [{ old: "Buy tickets", new: "Check the weather\nBuy tickets" }] })).failed).toBe(false);
+    expect(await app.text(plain)).toBe("# Trip\nPack bags\nCheck the weather\nToday Buy tickets\nCall Anna");
+  });
+  test("a reply says a note reads as sent only when no link was kept as plain text (25.5)", async () => {
+    const app = fresh(), said = ({ text }: { text: string }) => [text.includes("Kept as plain text"), text.includes("reads as sent")];
+    const made = await app.call("create", { folder: "Ideas", markdown: "# Trip\nSee [[Kyoto]]" }), reference = await app.make("# Plan\nOne\nTwo");
+    expect(said(made)).toEqual([true, false]);
+    expect(said(await app.call("edit", { reference, edits: [{ old: "One", new: "See [[Kyoto]]" }] }))).toEqual([true, false]);
+    expect(said(await app.call("edit", { reference, edits: [{ old: "Two", new: "See [[Trip]]" }] }))).toEqual([false, true]);
+  });
+  test("an undo's reply asks the AI to offer deleting what the cleanup made, and to wait for a yes (68.3)", async () => {
+    const app = fresh(), reference = await app.make("# Trip\nOne"), done = await app.call("edit", { reference, edits: [{ old: "One", new: "Two" }] });
+    const before = /The one before, to undo: (\S+?)\.( |$)/m.exec(done.text)![1]!, { failed, text } = await app.call("edit", { reference, restore: before });
+    expect([failed, text.includes("offer to delete them"), text.includes("only after the user says yes")]).toEqual([false, true, true]);
+    expect(done.text).not.toContain("offer to delete them");
+  });
+  test("a move names the folder each note left, also when several move at once (43.6)", async () => {
+    const app = fresh();
+    app.folder("Japan", "Japan", "Ideas");
+    const one = await app.make("# Garden\nRoses"), two = await app.make("# Kyoto\nTemples");
+    expect((await app.call("move", { reference: two, folder: "Ideas/Japan" })).text).toContain("Moved from Ideas to Ideas/Japan.");
+    const { text } = await app.call("move", { references: [one, two], folder: "Ideas/Test" });
+    for (const [title, left] of [["Garden", "Ideas"], ["Kyoto", "Ideas/Japan"]]) expect(text.split("\n").find((l) => l.includes(`"${title}"`))).toContain(`Moved from ${left} to Ideas/Test`);
+    await app.call("delete", { reference: one });
+    expect((await app.call("move", { reference: one, folder: "Ideas" })).text).toContain("Moved from Recently Deleted to Ideas.");
+  });
   test("one chat translates the whole note from its older read: a line the user typed since stays, also when another chat has read it (30.3)", async () => {
     for (const between of [false, true]) {
       const app = fresh(), reference = await app.make(PACK), chat = await app.reads(reference);
@@ -581,20 +631,81 @@ describe("changing", () => {
     } finally { site.mockRestore(); }
   });
 
-  test("undo names the line the user added and the item the user ticked, and redo brings them back (31.7)", async () => {
-    const app = fresh(), reference = await app.make("# Trip\n- [ ] Passport"), id = reference.slice(5);
-    const made = await app.call("edit", { reference, edits: [{ new: "Hotel booked" }] });
-    app.store(id, (await save(app.raw(id), open(app.raw(id)).markdown, `${open(app.raw(id)).markdown.trimEnd().replace("[ ]", "[x]")}\nCall Anna`, OTHER)).bytes);
+  test("undoing the AI's last edit leaves in what the user typed since, brings back lines they took out, and redo brings the AI's change back beside it (31.7)", async () => {
+    const app = fresh(), reference = await app.make("# Trip\n- [ ] Passport\n- [ ] Tickets\n- [ ] Umbrella");
+    const made = await app.call("edit", { reference, edits: [{ old: "- [ ] Tickets", new: "- [ ] Train tickets" }, { new: "Hotel booked" }] });
+    await typed(app, reference, (now) => `${now.trimEnd().replace("[ ] Passport", "[x] Passport").replace("\n- [ ] Umbrella", "")}\nCall Anna`);
     const mine = await app.text(reference), undone = await app.call("edit", { reference, restore: times(made.text)[1] });
-    expect(await app.text(reference)).toBe("# Trip\n- [ ] Passport");
-    for (const part of ["Call Anna", "- [x] Passport"]) expect(undone.text).toContain(part);
-    // The user's own lines are named apart from the AI's, so the AI tells the user they left.
-    const theirs = /Typed by the user[^\n]*\n((?:.+\n?)*?)(?=Taken out:|$)/.exec(undone.text)?.[1] ?? "";
-    expect([theirs.includes("Call Anna"), theirs.includes("Hotel booked"), undone.text.includes("Hotel booked")]).toEqual([true, false, true]);
+    expect([undone.failed, await app.text(reference)]).toEqual([false, "# Trip\n- [x] Passport\n- [ ] Tickets\n- [ ] Umbrella\nCall Anna"]);
+    const kept = /Typed by the user[^\n]*kept:\n((?:.+\n?)*?)(?=Taken out:)/.exec(undone.text)?.[1] ?? "";
+    expect([kept.includes("Call Anna"), kept.includes("[x] Passport"), kept.includes("Hotel booked"), undone.text.includes("Hotel booked")]).toEqual([true, true, false, true]);
     expect((await app.call("edit", { reference, restore: times(undone.text)[1] })).failed).toBe(false);
     expect(await app.text(reference)).toBe(mine);
   });
-
+  test("an undo beside the user's typing brings back a file, a table cell and styles as they were (31.3, 31.7)", async () => {
+    const site = served({ "https://peaam.com/list.txt": { name: "List.txt" } });
+    try {
+      const app = fresh(), reference = await app.make("# Trip\n![List.txt](https://peaam.com/list.txt)\n**Bold** and ==marked==\n| Day | Plan |\n|---|---|\n| One | Museum |\nEnd"), was = await app.text(reference);
+      const file = /!\[List\.txt\]\(attachment:[^)]+\)/.exec(was)![0];
+      const made = await app.call("edit", { reference, edits: [{ old: `${file}\n`, new: "" }, { old: "**Bold** and ==marked==", new: "Plain" }, { old: "Museum", new: "Beach" }] });
+      expect(made.failed).toBe(false);
+      await typed(app, reference, (now) => `${now.trimEnd()}\nCall Anna`);
+      expect(await app.text(reference)).toContain("Call Anna");
+      const undone = await app.call("edit", { reference, restore: times(made.text)[1] });
+      expect([undone.failed, await app.text(reference)]).toEqual([false, `${was}\nCall Anna`]);
+    } finally { site.mockRestore(); }
+  });
+  test("a line the user changed after the AI did stays theirs through an undo, and the reply shows how it read before (31.7)", async () => {
+    const app = fresh(), reference = await app.make("# Trip\nBuy tickets\nPack"), made = await app.call("edit", { reference, edits: [{ old: "Buy tickets", new: "Book train tickets" }] });
+    await typed(app, reference, (now) => now.replace("Book train tickets", "Book train tickets by Friday"));
+    const undone = await app.call("edit", { reference, restore: times(made.text)[1] });
+    // Nothing is left to take back: the only line the AI changed is the user's now.
+    expect([undone.failed, await app.text(reference), undone.text.includes("\nBuy tickets")]).toEqual([false, "# Trip\nBook train tickets by Friday\nPack", true]);
+  });
+  test("going back further than the last edit, or after the user only took lines out, brings the version whole (31.7)", async () => {
+    const app = fresh(), reference = await app.make("# Trip\nOne\nTwo"), first = await app.call("edit", { reference, edits: [{ old: "One", new: "1" }] });
+    await app.call("edit", { reference, edits: [{ old: "Two", new: "2" }] });
+    await typed(app, reference, (now) => `${now}\nCall Anna`);
+    const back = await app.call("edit", { reference, restore: times(first.text)[1] });
+    expect([await app.text(reference), /Typed by the user[^\n]*taken out too:\nCall Anna/.test(back.text)]).toEqual(["# Trip\nOne\nTwo", true]);
+    const last = await app.call("edit", { reference, edits: [{ new: "Later" }] });
+    await typed(app, reference, () => "# Trip");
+    expect((await app.call("edit", { reference, restore: times(last.text)[1] })).failed).toBe(false);
+    expect(await app.text(reference)).toBe("# Trip\nOne\nTwo");
+  });
+  test("a write not ready in time answers that it goes on, then the file attaches and the next reply says so once (34.10)", async () => {
+    // Peaam's waits run a hundred times faster.
+    const timer = globalThis.setTimeout, fast = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms = 0, ...more: unknown[]) => (timer as any)(run, ms >= 1_000 ? ms / 100 : ms, ...more)) as any);
+    let arrive!: () => void;
+    const slow = new Promise<void>((done) => (arrive = done)), site = spyOn(web, "fetchAddress").mockImplementation(async (_url, name, _photo, save) => { await slow; const file = { name: name ?? "Train.txt", uti: "public.plain-text", bytes: new Uint8Array([65]) }; return { kind: "file", ...file, saved: await save(file) }; });
+    try {
+      const app = fresh(), reference = await app.make("# Trip\nEnd"), video = "![Train.txt](https://peaam.com/train.txt)";
+      const edited = await app.call("edit", { reference, edits: [{ old: "End", new: video }] }), made = await app.call("create", { folder: "Ideas", markdown: `# Film\n${video}` });
+      for (const [reply, title] of [[edited, "Trip"], [made, "Film"]] as const) expect([reply.failed, reply.text.includes("goes on by itself"), reply.text.includes(`"${title}"`), reply.text.includes("note:undefined")]).toEqual([false, true, true, false]);
+      arrive();
+      for (let i = 0; i < 100 && ![...app.records("public.plain-text")][1]; i++) await Bun.sleep(5);
+      const next = await app.call("read", { reference }), after = await app.call("read", { reference });
+      expect([/!\[Train\.txt\]\(attachment:/.test(next.text), next.text.match(/An earlier change is in/g)?.length, next.text.includes('Note "Film"'), after.text.includes("An earlier change")]).toEqual([true, 2, true, false]);
+    } finally { site.mockRestore(); fast.mockRestore(); }
+  });
+  test("a photo in place of a dead link's address takes the place of the whole link alone on its line; a link in a sentence keeps its words (35.3)", async () => {
+    const site = served({ "https://peaam.com/castle.txt": { name: "Castle.txt" } });
+    try {
+      for (const [line, after] of [["[Higashi Chaya](https://dead.example/chaya)", /^!\[Castle\.txt\]\(attachment:\S+\)$/], ["- [Higashi Chaya](https://dead.example/chaya)", /^!\[Castle\.txt\]\(attachment:\S+\)$/], ["See [Higashi Chaya](https://dead.example/chaya) at noon", /^See Higashi Chaya at noon\n!\[Castle\.txt\]\(attachment:\S+\)$/]] as const) {
+        const app = fresh(), reference = await app.make(`# Trip\n${line}\nEnd`);
+        const done = await app.call("edit", { reference, edits: [{ old: "https://dead.example/chaya", new: "![Castle.txt](https://peaam.com/castle.txt)" }] });
+        const got = (await app.text(reference)).split("\n").slice(1, -1).join("\n");
+        expect([line, done.failed, got]).toEqual([line, false, expect.stringMatching(after)]);
+      }
+    } finally { site.mockRestore(); }
+  });
+  test("deleting one of two notes with similar names names the other and what only the deleted one held (33.1)", async () => {
+    const app = fresh(), long = await app.make("# Guest list\nAnna\nOleh\nMarta"), short = await app.make("# Old guest list\nAnna"), other = await app.make("# Garden\nRoses");
+    const { text } = await app.call("delete", { reference: long });
+    expect(["Old guest list", short, "Oleh", "Marta", "offer to bring it back"].filter((part) => !text.includes(part))).toEqual([]);
+    expect(text).not.toMatch(/^Anna$/m);
+    for (const reference of [short, other]) expect((await app.call("delete", { reference })).text).not.toContain("similar name");
+  });
   test("a change to many notes reaches Apple a few notes per request, so a Mac with one of them open stays open (52.5)", async () => {
     const app = fresh(), references = await Promise.all(Array.from({ length: 12 }, (_, i) => app.make(`# Note ${i}\nx`)));
     let open!: () => void;

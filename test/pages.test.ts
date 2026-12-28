@@ -7,6 +7,7 @@ import { sha256 } from "../src/crypto";
 import { handleMcp } from "../src/mcp";
 import { bearerAccountId, oauthRoutes } from "../src/oauth";
 import { accounts, db, grants, noteIndex, webSessions } from "../src/store";
+import { zoneOf } from "../src/core/zone";
 import { webRoutes } from "../src/web/routes";
 
 // Safari's engine on the Mac, Chrome on GitHub.
@@ -223,7 +224,7 @@ test("Settings lists each signed-in device by its kind and last visit (61.1)", a
     setSystemTime(new Date(now - ago));
     const headers = { Cookie: `${WEB_COOKIE}=${session}`, "User-Agent": agent };
     const page = await (await webRoutes.request("/settings", { headers })).text();
-    await (await webRoutes.request(`/events?touch=${touch}`, { headers })).body!.cancel();
+    await (await webRoutes.request(`/events?touch=${touch}&zone=Europe%2FKyiv`, { headers })).body!.cancel();
     setSystemTime();
     return page;
   };
@@ -237,6 +238,8 @@ test("Settings lists each signed-in device by its kind and last visit (61.1)", a
     await visit(phone, "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1", 5, 3 * DAY);
     await visit(mac, MAC, 0, 0);
     const html = await visit(mac, MAC, 0, 0);
+    // The same visit tells the time zone, so days are the user's own (8.3).
+    expect(zoneOf(id)).toBe("Europe/Kyiv");
     pages["/devices"] = () => html;
     await go("/devices");
     await view.click("details.group summary");

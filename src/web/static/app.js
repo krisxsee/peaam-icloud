@@ -288,7 +288,7 @@ let touched = false;
 let ticked = false;
 const page = { next: "/settings", ...document.body.dataset };
 function follow() {
-  live = new EventSource("/events?touch=" + navigator.maxTouchPoints);
+  live = new EventSource("/events?touch=" + navigator.maxTouchPoints + "&zone=" + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone));
   live.onmessage = (e) => {
     const r = JSON.parse(e.data);
     if (page.apps && (r.apps > Number(page.apps) || (page.unused === "true" && r.lastCall))) return go("/settings");

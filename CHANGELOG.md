@@ -7,6 +7,7 @@
 ### Changed
 - Search, read and edits answer in about a second, also in long notes and with thousands of notes.
 - AI gets its answer before Apple finishes saving, and hears on its next call if Apple didn't take it.
+- Undo of AI's last edit keeps what you typed since.
 - Notes AI writes look like ones made on your iPhone: titles, previews, tables, dividers and Notes' five highlight colors.
 - Settings lists Account & devices, Shared folders, then Connect AI.
 ### Fixed

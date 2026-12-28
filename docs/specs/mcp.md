@@ -13,9 +13,11 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - Inputs take the forms AIs send: one item or a list, a title or path as reference, a number or a flag written as text, such as `"true"`.
 - References: `note:<id>`, `folder:<id>`, a note title, a folder path or its end. A reply that shows or writes a whole note gives `note:<id>@<number>`, and the number names that read. A call that names it gets the same number back.
 - When a title fits several notes, the reply lists them to choose from. When a name fits nothing, the reply says create makes that folder. When `search` gets a folder that fits none, the reply lists the shared folders.
-- Notes show when they last changed to the minute, in UTC.
+- Notes show when they last changed to the minute, in the user's time zone with its offset, or in UTC when it isn't known.
+- The user's time zone is the last one their browser gave on a Peaam page or ChatGPT gave with a call. An offset sent with a day counts before it. A search by day says which zone it counts in and what time it is there.
 - Many items answer one by one. Edits to one note land as one write.
 - A write answers once it is about to go to Apple, and says it is on its way. A move with a rename, or a new folder, answers when done.
+- A write not ready after 45 seconds, such as one with a big file, answers that it goes on by itself. The reply to the next call says how it went.
 - The next call waits for earlier changes, so it sees them: up to 40 seconds for a note it names by id, 10 for any other. Past that, the reply names the change still on its way.
 - A change that failed after its answer is told once, in the reply to the next call. One that went in differently is told once, in the reply to the next call that names or shows that note.
 - A refusal names the fix. Every other reply ends by telling the AI to answer from the notes given in full, and to call again when the user writes next.
@@ -70,19 +72,25 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - `markdown` is the whole note, and what changed since the read its reference names stays. It is refused when it names no read of the last day, and until every part of the note was shown.
 - `old`, `new` and `all` passed on their own count as one edit.
 - `edits` are `{old, new}` pairs, applied in order to the note as it is now. `all` changes every match, `new` alone appends. A file whose download failed is found by the way the AI wrote it, too. One that fits nowhere is named in the reply, and the rest land. When the rest hold half of a move, none land.
+- A file or card put in place of a link's address takes the place of the whole link when the link is alone on its line.
 - For 7 days, a new address in place of one whose download failed attaches the file, also when the AI writes it as a link or rewrites the whole note.
 - Every reply gives the edit's time and the time that undoes it.
 - `restore` with a time returns the whole note to how it was then, files included. The reply lists the lines taken out and the lines back, up to 20 of each, cut to 100 characters. Lines the user typed since the service's last write are listed apart.
+- When `restore` takes back only the service's last write, lines the user typed or changed since stay, and the reply lists them.
+- After `restore`, the reply tells the AI to offer to delete the notes and folders the undo leaves behind, and to delete only after the user says yes.
 - Going back makes a version too, so the one left can come back.
 - The reply counts the lines changed and lists files attached with their ids, lines others changed and lines that differ from those sent. A file keeps the id the reply gave it when Apple refuses the first save and the edit goes again.
 - After `markdown` it also lists the lines taken out, as `restore` does.
+- A reply that names a link kept as plain text doesn't say the note reads as sent.
 ### move
 `{reference | references, folder?, name?}`
 - Moves notes and folders, and brings back a note it deleted, until the user moves that note. A note the user deleted stays in Recently Deleted, and the reply says the user restores it in Notes.
+- The reply names the folder each note left and the one it is in now.
 - `name` renames a folder or note.
 ### delete
 `{reference | references}`
 - To Recently Deleted for 30 days, a folder with its notes. A folder holding an unshared one stays.
+- When a shared note with a similar name stays, the reply names it and the lines only the deleted one held, and tells the AI to say so and offer to bring it back.
 - A note already in Recently Deleted stays there, and the reply says so. A folder already deleted reads as not found.
 - The tool tells the AI: when the user described a note without naming it, read it first, and if it holds something their other notes lack, say what would be lost and ask.
 ### report_problem
@@ -101,7 +109,7 @@ A note is one markdown document, and each line break is a paragraph. Beyond stan
 | `---` on its own line | Divider |
 | `==text==` | Orange highlight |
 | `<mark color="purple\|pink\|orange\|mint\|blue">` | Highlight in one of Notes' five colors; any other name is orange |
-| `![name](address)` | The file at its own address, any type, up to 25 MB. An address without a file name that answers data, like JSON, XML or plain text, is a small card. |
+| `![name](address)` | The file at its own address, any type, up to 25 MB, with 30 seconds to arrive and 30 to reach Apple, and 6 more for each MB. An address without a file name that answers data, like JSON, XML or plain text, is a small card. |
 | `![name](url "photo")` | The photo the page shows in link previews, a size after it. A page without one becomes a card. |
 | `![name](url "small\|large")` | Preview card |
 | `![name](attachment:id "small\|medium\|large")` | Resize, copy or bring back a file, also one of a note the service deleted. Another name copies it under that name. `medium` is for PDFs and scans. |

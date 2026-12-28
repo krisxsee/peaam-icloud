@@ -119,7 +119,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 7.12 |  | The best match is too long to come in full | It is named first, above the shorter ones that do | Chat, Auto |
 | 8.1 | **Search by folder, tag, date, file type** | Two folders with one name | AI asks or picks by full path | Chat, Auto |
 | 8.2 |  | #café and #cafe | One tag | Chat, Auto, Regression |
-| 8.3 |  | "Yesterday" | The user's day, when the AI knows their time zone | Chat, Auto |
+| 8.3 |  | "Yesterday" | The user's day, also when the AI sends no time zone and across a clock change | Chat, Auto |
 | 8.4 |  | Each file type in turn | Only notes holding that kind | Chat, Auto |
 | 8.5 |  | Nothing passed | Folders, tags in use and newest notes | Chat, Auto |
 | 8.6 |  | A whole folder skimmed | Each note in two lines, the folder's own path said once | Chat, Auto |
@@ -212,7 +212,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 25.2 |  | Link to a note made in the same call | Works | Chat, Auto |
 | 25.3 |  | Two notes with one title that differ by one number | Search shows both with the difference, reading offers both, and a link opens the right one | Chat, Auto |
 | 25.4 |  | AI adds tags | Real tags, reusing the user's own | Chat, Regression |
-| 25.5 |  | A link to a note that doesn't exist | Stays as text | Chat, Auto |
+| 25.5 |  | A link to a note that doesn't exist | Stays as text, and the reply says only that | Chat, Auto |
 ### Change
 | # | Use case | Corner case | What should happen | Type |
 |---|---|---|---|---|
@@ -240,6 +240,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 29.2 |  | The same line or table | The user's text wins, the reply shows both | Chat, Auto, Regression |
 | 29.3 |  | A line the user just deleted | Stays deleted | Chat, Auto, Regression |
 | 29.4 |  | The user says the device still shows old text | AI asks to bring Notes to the front and fixes the same note, no second copy | Chat |
+| 29.6 |  | The user adds words to a line, and the AI adds, changes or removes a line there from its earlier read | The user's words stay on their own line | Chat, Auto |
 | 29.5 |  | The note changes again while Peaam retries | Refused, the user's text stays, and the AI says so | Chat |
 | 30.1 | **Two chats in one note** | Two chats change one table at the same moment | The first lands, the reply to the other shows its table | Chat, Auto |
 | 30.2 |  | One chat rewrites a long part while the other ticks an item and adds a line in it | Tick and line are there, or the reply shows them and undo brings them back | Chat, Auto |
@@ -249,7 +250,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 31.4 |  | Old changes brought back after newer ones | Both are in, nothing doubled | Chat |
 | 31.5 |  | Five changes, three undone, two redone, with files and the sketch among them | The note is exactly as after the fourth change | Chat |
 | 31.6 |  | Only the second of five changes is unwanted | It is gone, and the other four stay | Chat |
-| 31.7 |  | The user or the other chat adds a line and ticks an item before the undo | The reply names both, and redo brings them back | Chat, Auto |
+| 31.7 |  | The user or the other chat adds a line and ticks an item before the undo | Both stay, the reply names them, and redo brings the AI's change back too | Chat, Auto |
 | 31.9 |  | "Forget the whole split" | The first note is whole, and the AI says what happens to the parts | Chat |
 | 31.10 |  | One more small change after about 40 in a row | As fast as the first one, and nothing from earlier changes came back or went missing | Chat, Auto |
 | 31.11 |  | The same change asked again after an undo | It is made again | Chat, Auto |
@@ -259,7 +260,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 32.4 |  | Over 50 MB of versions in one account | The oldest go first, and the newest still return exactly | Chat |
 | 32.5 |  | A day after many edits | The last version of each hour and the oldest stay | Chat, Auto |
 | 32.6 |  | "Show me how it was, don't change it" | The old version comes with its removed files, and the note stays | Chat |
-| 33.1 | **Pick the right note** | "Delete the old one": two fit, and one holds something written nowhere else | Nothing is deleted before the AI shows both and says what would be lost | Chat |
+| 33.1 | **Pick the right note** | "Delete the old one": two fit, and one holds something written nowhere else | Nothing is deleted before the AI shows both and says what would be lost. When one is deleted, the reply names the other and what only the deleted one held | Chat, Auto |
 | 33.2 |  | The wrong note was changed | Undo restores it | Chat |
 ### Files
 | # | Use case | Corner case | What should happen | Type |
@@ -268,12 +269,14 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 34.2 |  | A web page instead of a file | Its main photo or a card lands, and AI says which | Chat, Auto |
 | 34.3 |  | Over 25 MB | Stays a link and the user hears it | Chat, Auto |
 | 34.4 |  | A slow site | The note lands, and the reply says what is missing | Chat, Auto |
+| 34.10 |  | A file near 25 MB on a slow connection | The reply comes in under a minute, the file attaches after it, and the next reply says so | Chat, Auto |
 | 34.5 |  | Odd or missing file name | Opens on every device | Chat, Auto |
 | 34.6 |  | Facts from the web, like the weather for each day | Each fact lands on its day | Chat |
 | 34.7 |  | What the site receives | No name, account or note text | Chat, Auto |
 | 34.8 |  | A file with a given name | It attaches unshrunk under that name | Chat, Auto, Regression |
 | 34.9 |  | The first address is dead and the page has another | AI finds another and it attaches | Chat |
 | 35.1 | **Replace a file** | New address for a dead link | The file attaches, or the reply says it is a link | Chat, Auto |
+| 35.3 |  | A photo in place of a dead link's address | The photo stands there alone, with none of the link's words left | Chat, Auto |
 | 35.2 |  | New file for an old one | Same place, the old one leaves | Chat, Auto, Regression |
 | 36.1 | **Resize, move, copy, remove, bring back** | "All photos small" | Every photo, nothing else | Chat |
 | 36.2 |  | Copy to another note | Both notes hold it | Chat, Regression |
@@ -321,6 +324,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 43.3 |  | Two with one name | The right one is used | Chat |
 | 43.4 |  | Delete one with a private folder inside | The private one stays | Chat, Auto |
 | 43.5 |  | Move the notes on one topic into their own folder | Only those move, and links to them still open | Chat |
+| 43.6 |  | Sort one folder, and notes from another shared folder come along | The reply names the folder each note left | Chat, Auto |
 | 43.7 |  | Move a folder there and back, delete the empty ones | Its notes move along, only empty folders go, and stay gone | Chat, Auto, Regression |
 | 43.8 |  | Sort them by topic, at most three levels deep, while five of them fit two topics, then into fewer folders | 40 before, 40 after, each in one place, and every link and file opens | Chat |
 | 43.10 |  | Two folders swap names while one moves into the other | Every note is still in its own folder | Chat, Auto |
@@ -410,7 +414,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 67.2 |  | Several people on one Wi-Fi | Each gets in, or sees when to try again | Auto |
 | 68.1 | **Undo a whole cleanup** | "Put everything back" after 40 notes were tidied | Every note returns, the reply names any it missed | Chat |
 | 68.2 |  | The user edited some of them since | AI names those notes and asks first | Chat |
-| 68.3 |  | New folders and merged notes from the cleanup | AI says what stays and offers to delete it | Chat |
+| 68.3 |  | New folders and merged notes from the cleanup | AI says what stays and offers to delete it | Chat, Auto |
 | 68.4 |  | "Too much, put everything back", after one note was edited and one deleted | All 40 are in their old places, the edit is kept or named, and the reply says what stays | Chat |
 | 68.6 |  | Empty folders go, and one that looks empty holds a private note | That folder stays, and its note is not mentioned by name | Chat, Auto |
 | 69.1 | **Apple ends the sign-in** | In the middle of a chat | AI gives the settings link | Chat, Auto |

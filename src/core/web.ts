@@ -3,7 +3,7 @@ import { Resolver } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
 import { BlockList, isIP } from "node:net";
-import { BASE_URL } from "../config";
+import { BASE_URL, transferMs } from "../config";
 import { version } from "../../package.json";
 import { extOfMime, isImage, utiOfName } from "../apple/codec/uti";
 import { EditRefused } from "./edit";
@@ -16,8 +16,8 @@ const PAGE_LIMIT = 2 * 1024 * 1024;
 const COVER_LIMIT = 5 * 1024 * 1024;
 const tooBig = () => new EditRefused(`The file is over ${FILE_LIMIT / 1024 / 1024} MB. Use a smaller file.`);
 const MAX_REDIRECTS = 3;
-// How long a site has to answer, and then to send all of it.
-const ANSWER_MS = 12_000, BODY_MS = 30_000;
+// How long a site has to answer.
+const ANSWER_MS = 12_000;
 const blocked = new BlockList();
 for (const [ip, bits] of [
   ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
@@ -95,7 +95,7 @@ function requestOnce(url: URL, pinned: LookupAddress[]): Promise<Answer> {
       const read = async (limit: number, cut = false): Promise<Uint8Array> => {
         const length = Number(res.headers["content-length"] ?? NaN);
         if (!cut && length > limit) { end(); throw tooBig(); }
-        timer = setTimeout(end, BODY_MS);
+        timer = setTimeout(end, transferMs(cut ? 0 : Math.min(length || 0, limit)));
         try {
           const chunks: Buffer[] = [];
           let room = limit;

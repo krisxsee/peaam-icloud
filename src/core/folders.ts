@@ -6,10 +6,10 @@ import { isGone } from "../apple/codec/decodeNoteRecord";
 import { EditRefused } from "./edit";
 import { QUICK_NOTES, built, descendants, folderDeletedKey, fixedFolder, isTrash, titleOf, folderPath, refreshFolders, rememberFolder, rememberPlacement, stillReading, syncIndex, type AccountIndex } from "./index";
 import { allowedFolders, defaultFolder } from "./scope";
-import { findFolder } from "./search";
+import { findFolder, namesakes } from "./search";
 import { newId } from "./records";
 import { Conflict, DAY, Gone, Partly, type Tell, type TellAll, type WriteResult, decodeField, isDeleted, lookupMap, refName, visibleFolder, withLock } from "./note";
-import { deletedKey } from "./versions";
+import { brief, deletedKey, listed } from "./versions";
 import { NOTES_PER_REQUEST, commit, commitNew, recheck, send } from "./send";
 
 // The Notes app shows folders five levels deep and lists deeper ones side by side.
@@ -244,10 +244,12 @@ async function relocate(client: AppleClient, ids: string[], target: (record: Clo
 // Notes into a folder, resolved or made once, when the first note needs it.
 export async function moveNotes(client: AppleClient, index: AccountIndex, ids: string[], folder: string, allowed: Set<string>, tell?: TellAll): Promise<Map<string, WriteResult | Error>> {
   let dest: { id: string; made: boolean } | undefined;
+  // The folder each note left.
+  const left = new Map<string, string>();
   const answers = (moved: Map<string, Relocated | Error>) => new Map([...moved].map(([id, m]): [string, WriteResult | Error] => {
     if (m instanceof Error) return [id, m];
     const where = folderPath(index, dest!.id);
-    return [id, { id, changed: m.changed, summary: m.changed ? `Moved to ${where}${dest!.made ? ", a folder made for it" : ""}.` : `Already in ${where}.`, title: titleOf(decodeField(m.record.fields.TitleEncrypted?.value)) }];
+    return [id, { id, changed: m.changed, summary: m.changed ? `Moved from ${left.get(id)} to ${where}${dest!.made ? ", a folder made for it" : ""}.` : `Already in ${where}.`, title: titleOf(decodeField(m.record.fields.TitleEncrypted?.value)) }];
   }));
   const moved = await relocate(client, ids, async (r) => {
     const from = refName(r.fields.Folder) === TRASH_FOLDER_RECORD_NAME && kept.get<string>(client.accountId, deletedKey(r.recordName, r.fields.FoldersModificationDate?.value));
@@ -255,7 +257,9 @@ export async function moveNotes(client: AppleClient, index: AccountIndex, ids: s
     const current = from && (allowed.has(from) || !index.folders.has(from)) ? TRASH_FOLDER_RECORD_NAME : visibleFolder(client, index, r);
     if (current === QUICK_NOTES) throw new EditRefused(QUICK_NOTES_FIXED);
     dest ??= await resolveOrCreateFolder(client, index, folder, allowed);
-    return current === dest.id ? null : { fields: buildNoteMoveFields(r, dest.id, Date.now()), parentRecordName: dest.id };
+    if (current === dest.id) return null;
+    left.set(r.recordName, current === TRASH_FOLDER_RECORD_NAME ? "Recently Deleted" : folderPath(index, current));
+    return { fields: buildNoteMoveFields(r, dest.id, Date.now()), parentRecordName: dest.id };
   }, (moving) => tell?.(answers(moving)));
   for (const [id, m] of moved) if (!(m instanceof Error) && m.changed) rememberPlacement(client.accountId, index, id, dest!.id, m.tag);
   return answers(moved);
@@ -263,11 +267,14 @@ export async function moveNotes(client: AppleClient, index: AccountIndex, ids: s
 
 export async function trashNotes(client: AppleClient, index: AccountIndex, ids: string[], allowed: Set<string>, tell?: TellAll): Promise<Map<string, WriteResult | Error>> {
   const known = new Map(ids.map((id) => [id, index.notes.get(id)]));
+  // What each note holds that one with a similar name lacks, looked up while its text is still here.
+  const lost = new Map([...namesakes(index, ids, allowed)].map(([id, near]) => [id, near.filter(({ only }) => only.length).map(({ note, only }) =>
+    `${listed(`"${note.title}" (note:${note.id}) has a similar name and stays. Only the deleted one held:`, only.map(brief))}\nTell the user which of the two went and what only it held, and offer to bring it back with move.`).join("")]));
   const answers = (moved: Map<string, Relocated | Error>) => new Map([...moved].map(([id, m]): [string, WriteResult | Error] => {
     if (m instanceof Error) return [id, m];
     // Already there: its title says nothing unless the note was known as shared.
     const was = known.get(id);
-    return [id, m.changed ? { id, changed: true, summary: "Moved to Recently Deleted.", title: titleOf(decodeField(m.record.fields.TitleEncrypted?.value)) } : { id, changed: false, summary: "Already in Recently Deleted.", title: was && allowed.has(was.folderId) ? was.title : "" }];
+    return [id, m.changed ? { id, changed: true, summary: `Moved to Recently Deleted.${lost.get(id) ?? ""}`, title: titleOf(decodeField(m.record.fields.TitleEncrypted?.value)) } : { id, changed: false, summary: "Already in Recently Deleted.", title: was && allowed.has(was.folderId) ? was.title : "" }];
   }));
   const moved = await relocate(client, ids, (r) => {
     if (isDeleted(r)) return null;

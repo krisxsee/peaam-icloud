@@ -4,6 +4,7 @@ import { streamSSE } from "hono/streaming";
 import { AppleClient, ReconnectError, reasonOf, type ReconnectReason } from "../apple/client";
 import { allowedFromGrants, foldersIndex, forgetAccount, loadIndex, regrant, resumeIndex, watch } from "../core/index";
 import { folderTree, grantsFromSelection, loadTree, treeMark, type FolderNode } from "../core/scope";
+import { keepZone } from "../core/zone";
 import { BASE_URL, WEB_COOKIE, WEB_COOKIE_OPTIONS } from "../config";
 import { sha256 } from "../crypto";
 import { allowBridge, connectedApp, foreign, issueCode, resolveClient, returnsTo } from "../oauth";
@@ -146,6 +147,7 @@ function reconnectHtml(c: any, e: unknown) {
 webRoutes.get("/events", (c) => {
   const id = c.get("account").id;
   webSessions.name(getCookie(c, WEB_COOKIE)!, deviceOf(c.req.header("User-Agent"), Number(c.req.query("touch")) > 1));
+  keepZone(id, c.req.query("zone"));
   return streamSSE(c, async (stream) => {
     let needs: ReconnectReason | null = null;
     const client = await AppleClient.load(id).catch((e) => {

@@ -230,17 +230,31 @@ const escaped = (s: string, at: number): boolean => { let k = at; while (s[k - 1
 
 /** An edit that fits nowhere or in several places, and why. */
 export type Unfit = { edit: Edit; why: EditRefused };
+const ONE_EMBED = /^\s*!\[[^\]\n]*\]\([^\n]*\)\s*$/;
+// Whether a line's text before or after a match holds words: a list, heading or style mark holds none.
+const worded = (part: string) => /[^\s>*_~`]/.test(part.replace(/^[\s>]*(?:#{1,6}\s|(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s)?)/, ""));
+// Whether the new text keeps the first (0) or last (-1) word of the old where it stood.
+const keepsEdge = (old: string, to: string, edge: 0 | -1) => {
+  const a = old.split("\n"), b = to.split("\n"), word = (l: string) => (l.match(/[\p{L}\p{N}]+/gu) ?? [l.trim()]).at(edge);
+  return a.at(edge) === b.at(edge) || (a.length === 1 && b.length === 1 && word(old) === word(to));
+};
 // Applies edits in order, each to the text the ones before it left, and returns those that don't fit. Without old text,
-// the new text goes after the last line, before the closing line breaks.
-export function applyEdits(markdown: string, edits: Edit[]): { text: string; unfit: Unfit[] } {
-  let out = markdown;
+// the new text goes after the last line, before the closing line breaks. `cut` counts the line parts left beside a word an edit took away.
+export function applyEdits(markdown: string, edits: Edit[]): { text: string; unfit: Unfit[]; cut: number } {
+  let out = markdown, cut = 0;
   const unfit: Unfit[] = [];
   for (const e of edits) {
     if (!e.old) { out = out.replace(/\n*$/, (tail) => `\n${e.new.replace(/^\n/, "")}${tail}`); continue; }
     const hits = ranges(out, e.old);
     if (!hits.length) { const { sent, reads } = mismatch(out, e.old); unfit.push({ edit: e, why: new EditRefused(`Not found: ${JSON.stringify(sent.slice(0, 300))}.${reads === undefined ? "" : ` The note's line there reads: ${JSON.stringify(reads.slice(0, 300))}.`} Copy it from the note as read.`) }); continue; }
     if (hits.length > 1 && !e.all) { unfit.push({ edit: e, why: new EditRefused(`${JSON.stringify(e.old.slice(0, 80))} occurs ${hits.length} times. Include more of its line, or set all.`) }); continue; }
-    for (const { start, end } of hits.reverse()) {
+    const embed = ONE_EMBED.test(e.new), first = keepsEdge(e.old, e.new, 0), last = keepsEdge(e.old, e.new, -1);
+    for (let { start, end } of hits.reverse()) {
+      // A file or card in place of a link's address stands for the whole link when the link is alone on its line.
+      const line = out.lastIndexOf("\n", start - 1) + 1, opening = /!?\[[^\]\n]*\]\($/.exec(out.slice(line, start)), closing = /^\)(?=[ \t]*(?:\n|$))/.exec(out.slice(end));
+      if (embed && opening && closing && !worded(out.slice(line, line + opening.index))) { start = line + opening.index; end++; }
+      if (!first && worded(out.slice(out.lastIndexOf("\n", start - 1) + 1, start))) cut++;
+      if (!last && !e.old.endsWith("\n") && worded(out.slice(end).split("\n", 1)[0]!)) cut++;
       // Empty lines matched past the note's end are not added either.
       const past = Math.max(0, end - out.length);
       // An escape goes with the character it was for.
@@ -248,7 +262,7 @@ export function applyEdits(markdown: string, edits: Edit[]): { text: string; unf
       out = out.slice(0, from) + e.new.replace(new RegExp(`\\n{0,${past}}$`), "") + out.slice(end);
     }
   }
-  return { text: out, unfit };
+  return { text: out, unfit, cut };
 }
 
 // A table block with every row as wide as the widest; an escaped pipe stays cell text.

@@ -11,7 +11,8 @@ import { codeScanner } from "./apple/codec/parseNoteMarkdown";
 import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit";
 import { CANVAS } from "./core/drawing";
 import { BEHIND, DEFAULT_FOLDER, NOT_YET, changed, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshFolders, refreshIndex, stillReading, textPending, withRoom, type AccountIndex, type NoteMeta } from "./core/index";
-import { findFolder, namedBy, rank, relatedNotes, scopeOf, sharedTags, skimNote, timeOf, titled } from "./core/search";
+import { findFolder, namedBy, rank, relatedNotes, scopeOf, sharedTags, skimNote, titled } from "./core/search";
+import { keepZone, startOf, timeOf, zoneOf } from "./core/zone";
 import { brief, noteShown, noteVersions, isoTime, readNo, unread } from "./core/versions";
 import { Conflict, Gone, type WriteResult, type Tell, NotFound, Partly } from "./core/note";
 import { createNote, reserveNotes, editNote, readFiles, readNote } from "./core/notes";
@@ -76,7 +77,7 @@ function parseRef(reference: string, index: AccountIndex, allowed: Set<string>):
   const title = titleKey(text.replace(/^note:\s*/, ""));
   const hits = [...index.notes.values()].filter((n) => allowed.has(n.folderId) && titleKey(n.title) === title);
   if (hits.length === 1) return { kind: "note", id: hits[0]!.id };
-  if (hits.length > 1) throw new EditRefused(`${hits.length} shared notes are titled "${text}": ${hits.map((n) => `${noteRef(n.id)} in ${folderPath(index, n.folderId)}, ${timeOf(n.modified)}`).join("; ")}. Pass one of these references.`);
+  if (hits.length > 1) throw new EditRefused(`${hits.length} shared notes are titled "${text}": ${hits.map((n) => `${noteRef(n.id)} in ${folderPath(index, n.folderId)}, ${timeOf(n.modified, zoneOf(index.accountId))}`).join("; ")}. Pass one of these references.`);
   const folder = findFolder(index, allowed, text.replace(/^folder:\s*/, ""));
   if (folder) return { kind: "folder", id: folder };
   throw new NotFound(`No shared note or folder is called "${text}". For a note, search by its words. For a new folder, create with it as the folder makes it.`);
@@ -200,15 +201,15 @@ function historyText(ref: string, list: Awaited<ReturnType<typeof noteVersions>>
   return [`${ref}, changes newest first, - for what left and + for what came. To go back, pass edit restore and the time a change gives for the note just before it; later changes leave and stay here as versions. What the user wants back stood until the newest change that shows it under -, so restore the note just before that change. history with a time reads that version whole, with the files the note no longer has, so look there before you restore. When older versions fit the request too, name them after restoring, by when they were and what changed, and offer them.`,
     ...fit, ...(left ? [`${left} older version(s) not shown: ${list.slice(fit.length).map((v) => isoTime(v.at)).join(", ")}.`] : [])].join("\n");
 }
-// A version's age, since the user's time zone is unknown.
+// A version's age.
 function ago(at: number): string {
   const min = Math.round((Date.now() - at) / 60_000);
   return `${min < 60 ? `${min} min` : min < 48 * 60 ? `${Math.round(min / 60)} h` : `${Math.round(min / 1440)} days`} ago`;
 }
 // The pixels all pictures of one read share.
 const PIXELS = 12_000_000;
-// How long a read waits for files, in ms. AI apps give up on a call after a minute.
-const READ_TIME = 45_000;
+// How long a call may take, in ms: a read then leaves out files, a write goes on by itself. AI apps give up on a call after a minute.
+const ANSWER_TIME = 45_000;
 // Notes loaded at a time in a read of several.
 const BATCH = 8;
 // The drawing guide, read on request, so sessions that never draw spend no tokens on it.
@@ -289,7 +290,7 @@ const NEWEST = 3, NEWEST_HEAD = "\n\n---\n\nNewest edits in other notes:\n";
 // One note in a line: where it is, when it changed and any of its words given.
 function listed(index: AccountIndex, n: NoteMeta, excerpt = ""): string {
   const opening = excerpt.replace(/[\ufffc\s]+/g, " ").trim();
-  return `- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${timeOf(n.modified)}${opening ? ` · excerpt: ${opening}` : ""}`;
+  return `- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${timeOf(n.modified, zoneOf(index.accountId))}${opening ? ` · excerpt: ${opening}` : ""}`;
 }
 
 // Ends every reply, for the user's next message.
@@ -341,7 +342,7 @@ function buildServer(account: string | null, fits = true): McpServer {
     ].join("\n\n"),
   });
   // Logs one line per call: the user's support code, the tool, its time and the note and folder ids, never their text. A refusal adds its reason.
-  const code = supportCode(accountId);
+  const code = supportCode(accountId), began = performance.now();
   // Input that fails the tool's shape never reaches the tool, so it counts and logs here.
   const validate = server["validateToolInput"].bind(server);
   server["validateToolInput"] = async (tool: any, input: any, name: string) => validate(tool, input, name).catch((e: Error) => {
@@ -363,6 +364,7 @@ function buildServer(account: string | null, fits = true): McpServer {
       return fail("Peaam is busy with many requests right now. Nothing was changed. Send the same call again in a minute.");
     }
     const t0 = performance.now();
+    keepZone(accountId, a[1]?._meta?.["openai/userLocation"]?.timezone);
     const refusal = accessRefusal(accountId) ?? callRefusal(accountId);
     let before: string[] = [];
     const result = refusal ? fail(refusal) : await calling.run(code, () => earlier(accountId, needsOf(name, a[0] ?? {}), resend).then((left) => { before = left; return handler(...a); }).catch((e) => { const ms = Math.round(performance.now() - t0), why = `crashed ${reason(e instanceof Error ? e.message : String(e))}`; console.error(`[call] ${code} ${name} ${ms}ms ${why}`); calls.add(accountId, name, ms, why); alert(`call ${name}`, e); throw e; }));
@@ -405,9 +407,11 @@ function buildServer(account: string | null, fits = true): McpServer {
     async ({ query, related, folder, after, before, cursor, type }) => {
       // Dates are checked before the sync, so a typo answers at once.
       const days: number[] = [];
+      let whose = "";
       for (const [name, value] of [["after", after], ["before", before]] as const) {
         const [, day, offset] = value?.trim().match(DAY) ?? [];
-        const ms = day ? new Date(`${day}T00:00:00${offset ?? "Z"}`).getTime() : 0;
+        const ms = !day ? 0 : offset ? Date.parse(`${day}T00:00:00${offset}`) : startOf(day, zoneOf(accountId));
+        if (day && !offset) whose = zoneOf(accountId) ? `Days are the user's, in ${zoneOf(accountId)}, where it is ${timeOf(Date.now(), zoneOf(accountId))} now.` : `The user's time zone isn't known, so days are in UTC, where it is ${timeOf(Date.now(), null).slice(0, -4)} now.`;
         if (value && (!day || Number.isNaN(ms))) return fail(`${name} must be a real day like 2026-09-01, or with the user's offset like 2026-09-01+02:00.`);
         days.push(ms);
       }
@@ -455,7 +459,7 @@ function buildServer(account: string | null, fits = true): McpServer {
           const target = ref.kind === "note" ? index.notes.get(ref.id) : undefined;
           if (!target || !allowed.has(target.folderId)) return fail(index.ready ? `No shared note "${related}". Search for it first.` : stillReading(index));
           const found = await relatedNotes(target, candidates.filter((n) => n.text.size || n.snippet), index);
-          const lines = found.map(({ note: n, shared }) => `- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${timeOf(n.modified)} · shares: ${shared.join(", ")}`);
+          const lines = found.map(({ note: n, shared }) => `- ${n.title || "Untitled"} (${noteRef(n.id)}) · ${folderPath(index, n.folderId)} · ${timeOf(n.modified, zoneOf(accountId))} · shares: ${shared.join(", ")}`);
           const partial = textPending(index, scope) ? "Some notes are still being fetched; search again in a moment for the rest.\n" : "";
           return { content: [{ type: "text", text: `${partial}${found.length ? `${found.length} note(s) related to "${target.title}":\n${lines.join("\n")}` : `No shared note shares telling words with "${target.title}".`}${late ? `\n${BEHIND}` : ""}` }] };
         }
@@ -463,7 +467,7 @@ function buildServer(account: string | null, fits = true): McpServer {
         const { count, hits: page, near } = await rank(candidates, index, query ?? "", start, end);
         const loading = textPending(index, scope);
         const next = end < count ? String(end) : undefined;
-        const lines: string[] = [];
+        const lines: string[] = whose ? [whose] : [];
         if (overview) {
           const tags = await sharedTags(index, allowed);
           lines.push("Folders:", ...renderTree(folderTree(index, allowed)), ...(tags.length ? [`Tags in use: ${tags.join(" ")}`] : []), "");
@@ -608,7 +612,7 @@ function buildServer(account: string | null, fits = true): McpServer {
 
         // The latest edits arrive while the notes load. A first walk isn't waited for: each note is asked for itself.
         const synced = refreshIndex(client, index.ready);
-        const one = refs.length === 1, signal = AbortSignal.timeout(READ_TIME);
+        const one = refs.length === 1, signal = AbortSignal.timeout(ANSWER_TIME);
         const load = async (r: string) => {
           try {
             const ref = await resolve(ctx, r);
@@ -638,7 +642,7 @@ function buildServer(account: string | null, fits = true): McpServer {
             `title: ${note.title}`,
             `reference: ${noteRef(note.id, read)}`,
             `folder: ${note.folder}`,
-            ...(history ? [`version: the note as it was at ${isoTime(note.modified)}`] : [`modified: ${timeOf(note.modified)}`]),
+            ...(history ? [`version: the note as it was at ${isoTime(note.modified)}`] : [`modified: ${timeOf(note.modified, zoneOf(accountId))}`]),
             ...(note.editable ? [] : [`editable: no (${note.reason ?? "read-only"})`]),
             ...(note.merged ? [note.merged] : []),
           ];
@@ -699,12 +703,13 @@ function buildServer(account: string | null, fits = true): McpServer {
   // The first line says what happened to which note or folder, then what the user changed meanwhile.
   const line = (result: WriteResult, kind: Target["kind"] = "note", many = false) => {
     const [first, ...rest] = result.summary.split("\n");
+    if (!result.id) return `${first} Note "${result.title}".`;
     const plain = result.unlinked?.length ? ` Kept as plain text, no shared note found: ${result.unlinked.map((t) => `"${t}"`).join(", ")}.` : "";
     return [`${first}${plain} ${kind === "folder" ? "Folder" : "Note"} "${result.title}" (${kind === "folder" ? folderRef(result.id) : noteRef(result.id, result.read)}).`, ...rest, ...(result.at ? [`This version: ${isoTime(result.at)}. The one before, to undo: ${isoTime(result.before!)}.${many ? "" : ` ${FOR_CALLS}`}`] : [])].join("\n");
   };
   // Runs a write and answers once every item is done, refused or about to go to Apple. What is left goes on by itself:
   // an item Apple didn't take is sent again, and what the answer got wrong waits for the next call.
-  const promptly = async <A>(call: Call, ctx: Ctx, list: A[], run: (list: A[], tell: TellItem) => Promise<Result[]>): Promise<{ results: Result[]; early: boolean }> => {
+  const promptly = async <A>(call: Call, ctx: Ctx, list: A[], what: (item: A) => { id: string; title: string }, run: (list: A[], tell: TellItem) => Promise<Result[]>): Promise<{ results: Result[]; early: boolean }> => {
     const told: Result[] = [], all = Promise.withResolvers<null>(), t0 = performance.now();
     let key: string | undefined;
     const once = (list: A[], tell: TellItem) => run(list, tell).catch((e) => list.map(() => (e instanceof Error ? e : new Error(String(e)))));
@@ -714,10 +719,16 @@ function buildServer(account: string | null, fits = true): McpServer {
       if (!final) key ??= keep(accountId, call);
       if (list.every((_, i) => told[i])) all.resolve(null);
     });
-    const results = await Promise.race([done, all.promise]) ?? (key ? null : await done);
+    const waited = Promise.withResolvers<"slow">(), timer = setTimeout(() => waited.resolve("slow"), Math.max(1_000, ANSWER_TIME - (performance.now() - began)));
+    const first = await Promise.race([done, all.promise, waited.promise]).finally(() => clearTimeout(timer));
+    // What isn't ready in time, as with a big file, goes on and is told later.
+    const late = new Set(first === "slow" ? list.flatMap((_, i) => (told[i] ? [] : [i])) : []);
+    if (late.size) key ??= keep(accountId, call);
+    for (const i of late) told[i] = { ...what(list[i]!), changed: true, summary: "Still at work, as with a big file on a slow connection. It goes on by itself and the reply to your next call says how it went, so don't send it again." };
+    const results = first === "slow" ? null : first ?? (key ? null : await done);
     if (results) { if (key) letGo(accountId, key); return { results, early: false }; }
     const said = told.map((r) => (r instanceof Error ? "" : line(r).split("\n", 1)[0]!));
-    follow(accountId, said.filter(Boolean).join(" ").slice(0, 300), told.some((r) => !(r instanceof Error) && ctx.index.folders.has(r.id)) ? null : told.flatMap((r) => (r instanceof Error ? [] : [r.id])), async (job) => {
+    follow(accountId, said.filter(Boolean).join(" ").slice(0, 300), told.some((r) => !(r instanceof Error) && ctx.index.folders.has(r.id)) ? null : told.flatMap((r) => (r instanceof Error || !r.id ? [] : [r.id])), async (job) => {
       let todo = list.map((_, i) => i).filter((i) => !(told[i] instanceof Error)), again: Promise<Result[]> = done.then((r) => todo.map((i) => r[i]!));
       // Items an attempt sent to Apple without hearing back: they may be in, whatever a later attempt says.
       const maybeIn = new Set<number>();
@@ -730,6 +741,7 @@ function buildServer(account: string | null, fits = true): McpServer {
           if (r instanceof Error && pause && passing(r)) failed.push(i);
           else if (r instanceof Error && maybeIn.has(i) && passing(r)) tellNext(accountId, `Apple didn't answer for an earlier change, though its reply said it would go in. ${said[i]}\n${describeError(new Unsure())}`);
           else if (r instanceof Error) tellNext(accountId, `An earlier change did not go through, though its reply said it would. ${said[i]}\n${describeError(r)}`);
+          else if (late.has(i)) tellNext(accountId, `An earlier change is in:\n${line(r)}`, was.id ? [r.id] : undefined);
           else if (r.changed && r.summary !== was.summary) tellNext(accountId, `An earlier change went in differently from its reply:\n${line(r)}`, [r.id]);
         });
         console.info(`[late] ${code} ${call.tool} ${Math.round(performance.now() - t0)}ms ${failed.length ? `${failed.length} again in ${pause / 1000}s` : "settled"}`);
@@ -772,7 +784,7 @@ function buildServer(account: string | null, fits = true): McpServer {
         return target;
       }))));
       const live = targets.filter((t): t is Target => !(t instanceof Error));
-      const { results: done, early } = await promptly(call, ctx, live, (list, tell) => run(ctx, list, tell));
+      const { results: done, early } = await promptly(call, ctx, live, ({ kind, id }) => ({ id, title: (kind === "folder" ? ctx.index.folders : ctx.index.notes).get(id)?.title ?? "" }), (list, tell) => run(ctx, list, tell));
       const results = targets.map((t) => { const r = t instanceof Error ? t : done[live.indexOf(t)]!; return r instanceof Error ? r : { ...r, read: r.read ?? (t as Target).read }; });
       if (refs.length === 1) {
         if (results[0] instanceof Error) throw results[0];
@@ -821,7 +833,7 @@ function buildServer(account: string | null, fits = true): McpServer {
         const requests = docs.map((md) => ({ requestId: requestIdOf(md), markdown: md }));
         // Notes made together know each other's ids before any is written, so their links land in the first write.
         const peers = docs.length > 1 ? await reserveNotes(client, requests) : [];
-        const made = await promptly({ tool: "create", input }, ctx, requests, (list, tell) => writeEach(list, (r, tell) => createNote(client, index, { ...r, folderId, peers }, allowed, tell), tell)), [only] = made.results;
+        const made = await promptly({ tool: "create", input }, ctx, requests, ({ markdown }) => ({ id: "", title: markdown.trim().split("\n", 1)[0]!.replace(/^#+\s*/, "") }), (list, tell) => writeEach(list, (r, tell) => createNote(client, index, { ...r, folderId, peers }, allowed, tell), tell)), [only] = made.results;
         if (docs.length === 1) { if (only instanceof Error) throw only; return reply(line(only!), made.results, made.early); }
         return batch("created", made, (i) => `note ${i + 1}`);
       })();

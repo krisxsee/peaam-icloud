@@ -8,10 +8,9 @@ import { standardTag } from "./records";
 import { noteIndex } from "../store";
 import { unpackText } from "./text";
 import { eachInTurn, SLICE_MS } from "./worker";
+import { timeOf, zoneOf } from "./zone";
 
 export const dateOf = (ms: number): string => (ms ? new Date(ms).toISOString().slice(0, 10) : "");
-/** A note's date with its time, which tells the newer of two notes from one day. */
-export const timeOf = (ms: number): string => (ms ? `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC` : "");
 
 // A shared folder by reference, id, path, end of its path or title, ignoring case and spaces around slashes. Falls back
 // to the parent: "Projects" finds "Projects/Business" when only Business is shared.
@@ -71,6 +70,18 @@ const bare = (text: string) => text.toLowerCase().normalize("NFD").replace(/(\p{
 export function titled(title: string, query: string): boolean {
   const words = bare(query).match(WORD) ?? [], held = bare(title);
   return words.length > 0 && words.every((w) => held.includes(w));
+}
+
+/** For each of these notes, the other shared notes whose title holds every word of its title or the other way round, at most 3, with the lines only it has. */
+export function namesakes(index: AccountIndex, ids: readonly string[], allowed: ReadonlySet<string>): Map<string, { note: NoteMeta; only: string[] }[]> {
+  const words = (n: NoteMeta) => new Set(bare(n.title).match(SPOKEN)), going = new Set(ids);
+  const others = [...index.notes.values()].flatMap((note) => { const its = going.has(note.id) || !allowed.has(note.folderId) ? null : words(note); return its?.size ? [{ note, its }] : []; });
+  const lines = (n: NoteMeta) => textOf(n, index).body.replaceAll(FFFC, "").split("\n").map((l) => l.trim()).filter(Boolean);
+  return new Map(ids.map((id) => {
+    const of = index.notes.get(id), mine = of && allowed.has(of.folderId) ? words(of) : new Set<string>();
+    const near = mine.size ? others.filter(({ its }) => mine.isSubsetOf(its) || its.isSubsetOf(mine)).slice(0, 3) : [];
+    return [id, near.map(({ note }) => { const has = new Set(lines(note).map((l) => l.toLowerCase())); return { note, only: lines(of!).slice(1).filter((l) => !has.has(l.toLowerCase())) }; })];
+  }));
 }
 
 /** Whether a query holds a note's whole title. A one-word title counts only alone: a longer query holds it by chance. */
@@ -321,7 +332,7 @@ export function skimNote(n: NoteMeta, index: AccountIndex, listing?: string): st
   const files = [...kinds].map(([k, c]) => `${c} ${k === "link" ? "card" : k}${c > 1 ? "s" : ""}`);
   const title = n.title.trim();
   const opening = body.split("\n").map((l) => l.trim()).filter((l) => l && l !== title && l !== FFFC).slice(0, 2).join(" · ").replaceAll(FFFC, "").replace(/\s+/g, " ");
-  const head = [`- ${title || "Untitled"} (note:${n.id})`, ...(n.folderId === listing ? [] : [folderPath(index, n.folderId)]), timeOf(n.modified), ...(tags.length ? [tags.join(" ")] : []), ...(files.length ? [files.join(", ")] : [])].join(" · ");
+  const head = [`- ${title || "Untitled"} (note:${n.id})`, ...(n.folderId === listing ? [] : [folderPath(index, n.folderId)]), timeOf(n.modified, zoneOf(index.accountId)), ...(tags.length ? [tags.join(" ")] : []), ...(files.length ? [files.join(", ")] : [])].join(" · ");
   return opening ? `${head}\n  ${opening.length > 160 ? `${opening.slice(0, 159)}…` : opening}` : head;
 }
 

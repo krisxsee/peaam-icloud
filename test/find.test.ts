@@ -9,6 +9,7 @@ import sharp from "sharp";
 import * as web from "../src/core/web";
 import { handleMcp } from "../src/mcp";
 import { accounts, grants } from "../src/store";
+import { keepZone, startOf, timeOf, zoneOf } from "../src/core/zone";
 
 const later = useClock();
 
@@ -227,6 +228,34 @@ describe("search", () => {
     const rest = (await user.call("read", { reference: "Ideas/Receipts", cursor })).text;
     expect([cursorOf(rest), [...listed(first), ...listed(rest)].sort()]).toEqual([undefined, made]);
   }, 30_000);
+
+  test("a day is the user's own, by the time zone Peaam knows, the offset the AI sends, or UTC said plainly (8.3)", async () => {
+    const user = cloud(), day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10), before = new Date(Date.parse(day) - 86_400_000).toISOString().slice(0, 10);
+    // Changed at 2 in the morning in Tokyo, which is still the day before in UTC.
+    const night = await user.make("# Night\nwalnut"), r = user.zone.get(night)!;
+    user.put({ ...r, fields: { ...r.fields, ModificationDate: { value: Date.parse(`${day}T02:00:00+09:00`) } } });
+    later(1100);
+    const on = async (args: object) => { const { text } = await user.call("search", args); return [ids(text.split("Newest edits")[0]!).includes(night), text] as const; };
+    const [unknown, plain] = await on({ after: day });
+    expect([unknown, plain.includes("days are in UTC")]).toEqual([false, true]);
+    expect((await on({ after: `${day}+09:00` }))[0]).toBe(true);
+    // ChatGPT gives the zone with a call, in a hint that may be missing or odd.
+    for (const zone of [undefined, 9, "Mars/Base", "Asia/Tokyo"]) keepZone(user.id, zone);
+    const [known, own] = await on({ after: day });
+    expect([known, own.includes("Asia/Tokyo"), own.includes(`${day} 02:00 +09:00`)]).toEqual([true, true, true]);
+    expect((await on({ after: before, before: day }))[0]).toBe(false);
+    expect((await on({ after: `${day}Z` }))[0]).toBe(false);
+  });
+  test("days begin at the user's midnight across a clock change, and times show its offset (8.3)", () => {
+    for (const [day, zone, at] of [["2026-03-29", "Europe/Kyiv", "2026-03-28T22:00:00Z"], ["2026-03-30", "Europe/Kyiv", "2026-03-29T21:00:00Z"], ["2026-10-26", "Europe/Kyiv", "2026-10-25T22:00:00Z"], ["2026-11-01", "America/New_York", "2026-11-01T04:00:00Z"], ["2026-07-01", "Asia/Kolkata", "2026-06-30T18:30:00Z"], ["2026-07-01", null, "2026-07-01T00:00:00Z"]] as const) expect([day, zone, startOf(day, zone)]).toEqual([day, zone, Date.parse(at)]);
+    expect(startOf("2026-13-45", "Asia/Tokyo")).toBeNaN();
+    expect([timeOf(Date.parse("2026-07-01T20:05:00Z"), "Asia/Kolkata"), timeOf(Date.parse("2026-07-01T20:05:00Z"), "UTC"), timeOf(Date.parse("2026-07-01T20:05:00Z"), null)]).toEqual(["2026-07-02 01:35 +05:30", "2026-07-01 20:05 +00:00", "2026-07-01 20:05 UTC"]);
+  });
+  test("ChatGPT's location hint sets the time zone (8.3)", async () => {
+    const user = cloud();
+    await handleMcp(new Request("http://localhost/mcp", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "search", arguments: {}, _meta: { "openai/userLocation": { city: "Osaka", timezone: "Asia/Tokyo" } } } }) }), user.id);
+    expect(zoneOf(user.id)).toBe("Asia/Tokyo");
+  });
 
   test("what was deleted, or moved to a private folder on a device, is left out of today's notes (11.2)", async () => {
     const user = cloud(), kept = await user.make("# Kept\nwalnut"), deleted = await user.make("# Deleted\nwalnut"), moved = await user.make("# Moved\nwalnut");

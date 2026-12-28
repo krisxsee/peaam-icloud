@@ -409,6 +409,18 @@ export function merge(base: readonly string[], now: readonly string[], ai: reado
   };
 }
 
+/** `onto` with what was typed into `wrote` to make it `now`: lines added or changed come along, lines only taken out do not. */
+export function typedOnto(wrote: readonly string[], now: readonly string[], onto: readonly string[], tables: readonly Line[][]): Merged {
+  const was = blocks(wrote, tables), all = changes(was, blocks(now, tables)), moved = new Set(all.flatMap((c) => c.to)), typed: string[] = [];
+  let at = 0;
+  for (const c of all) {
+    if (!c.to.length && !was.slice(c.start, c.end).some((l) => l.trim() && moved.has(l))) continue;
+    typed.push(...was.slice(at, c.start), ...c.to);
+    at = c.end;
+  }
+  return merge(wrote, flat([...typed, ...was.slice(at)]), onto, tables);
+}
+
 function mergeLines(base: readonly string[], now: readonly string[], ai: readonly string[], tables: readonly Line[][]): Merged {
   const [was, users, mine] = [blocks(base, tables), blocks(now, tables), blocks(ai, tables)];
   const user: Report[] = [], kept: Kept[] = [], tablesIn = (list: string[]) => list.flatMap((b, i) => (isTable(b) ? [i] : []));
