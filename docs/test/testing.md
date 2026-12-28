@@ -275,7 +275,9 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 34.2 |  | A web page instead of a file | Its main photo or a card lands, and AI says which | Chat, Auto |
 | 34.3 |  | Over 25 MB | Stays a link and the user hears it | Chat, Auto |
 | 34.4 |  | A slow site | The note lands, and the reply says what is missing | Chat, Auto |
-| 34.10 |  | A file near 25 MB on a slow connection | The reply comes in under a minute, the file attaches after it, and the next reply says so | Chat, Auto |
+| 34.10 |  | A file near 25 MB on a slow connection | The reply comes within 5 seconds, the file attaches after it, and the next reply says so | Chat, Auto |
+| 34.11 |  | A big card of a slow site, whose page then turns out dead | The reply comes within 2 seconds and names the site. The card lands as a plain link, and the next reply says so | Auto |
+| 34.12 |  | Apple never takes one of two files | The note lands with the other, the first stays a link, and the next reply says so | Auto |
 | 34.5 |  | Odd or missing file name | Opens on every device | Chat, Auto |
 | 34.6 |  | Facts from the web, like the weather for each day | Each fact lands on its day | Chat |
 | 34.7 |  | What the site receives | No name, account or note text | Chat, Auto |
@@ -380,6 +382,8 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 51.4 |                                | One heavy file                                                                     | Slows nobody else                                                   | Chat, Auto        |
 | 51.5 |                                | Time to the end of the reply                                                       | Up to 20 seconds for a simple request, 60 for a big one             | Chat              |
 | 51.6 |                                | Apple takes long to save                                                           | The reply comes without waiting and says the change is on its way   | Chat, Auto        |
+| 51.7 |  | Six big cards, a photo and a drawing, while sites send pictures slowly and Apple takes files slowly | The reply comes within 2 seconds, and all of them land after it | Auto |
+| 51.8 |  | A search while another note is still saving | Waits at most 2 seconds and names the change on its way | Auto |
 | 52.1 | **Native look**                | Light and dark, iPhone, iPad, Mac                                                  | Looks as if made by hand                                            | By a person       |
 | 52.2 |                                | 100 edits from both sides                                                          | Still opens, syncs and edits                                        | None              |
 | 52.3 |                                | The user types, ticks, resizes and draws in an AI-written note on a Mac and iPhone | Every part edits by hand and Notes never crashes                    | By a person       |

@@ -16,9 +16,10 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - Notes show when they last changed to the minute, in the user's time zone with its offset, or in UTC when it isn't known.
 - The user's time zone is the last one their browser gave on a Peaam page or ChatGPT gave with a call. An offset sent with a day counts before it. A search by day says which zone it counts in and what time it is there.
 - Many items answer one by one. Edits to one note land as one write.
-- A write answers once it is about to go to Apple, and says it is on its way. A move with a rename, or a new folder, answers when done.
-- A write not ready after 45 seconds, such as one with a big file, answers that it goes on by itself. The reply to the next call says how it went.
-- The next call waits for earlier changes, so it sees them: up to 40 seconds for a note it names by id, 10 for any other. Past that, the reply names the change still on its way.
+- A write answers once it is checked, and says it is on its way. Card pictures, copied files and uploads reach Apple after the answer, before the note. A move with a rename, or a new folder, answers when done.
+- A named card with a size waits up to 1.5 seconds for its site. The reply names a site that hasn't answered. When the page then turns out dead, the card lands as a plain link, and the next reply says so.
+- A write not ready after 5 seconds, such as one with a big file, answers that it goes on by itself. The reply to the next call says how it went.
+- The next call waits for earlier changes, so it sees them: up to 40 seconds for a note it names by id, 2 for any other. Past that, the reply names the change still on its way.
 - A change that failed after its answer is told once, in the reply to the next call. One that went in differently is told once, in the reply to the next call that names or shows that note.
 - A refusal names the fix. Every other reply ends by telling the AI to answer from the notes given in full, and to call again when the user writes next.
 - While an account loads for the first time, a search, or a folder or title not known yet, waits up to 10 seconds for it. Past that, search shows what has come, and shared folders take notes at once. A folder Apple hasn't sent yet is never made anew: the reply says how far the loading is and names the folders open now.

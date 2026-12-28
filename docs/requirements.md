@@ -98,7 +98,7 @@ Read and write what Apple Notes has:
 - Files of any type attach from the web by their own address, full size under their names, up to 25 MB. A page's main photo attaches from the page.
 - Files copy, move, leave and change preview size.
 - The AI gets the original when it can read it, else a readable copy. Video, audio and other files come as details only.
-- A web page shows as a preview card. When a download fails, the AI tries another. A file that can't be fetched stays a link, and the reply says so.
+- A web page shows as a preview card. When a download fails, the AI tries another. A file that can't be fetched stays a link, and the reply says so, or the next one when its site is slow.
 ## Draw
 - The AI draws when the user asks or the context requires it.
 - Drawings are native: the user edits them with Apple Pencil, and the AI adds to the user's sketches and keeps their strokes.
