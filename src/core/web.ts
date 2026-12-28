@@ -3,7 +3,7 @@ import { Resolver } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
 import { BlockList, isIP } from "node:net";
-import { BASE_URL, transferMs } from "../config";
+import { BASE_URL, CARD_PICTURE_MS, transferMs } from "../config";
 import { version } from "../../package.json";
 import { extOfMime, isImage, utiOfName } from "../apple/codec/uti";
 import { EditRefused } from "./edit";
@@ -72,10 +72,11 @@ class Answered extends EditRefused {
 /** What a site answered, with its body still on the way: `read` takes it whole or, for a page, up to the limit. */
 type Answer = { status: number; location?: string; contentType: string; sentName: string; read: (limit: number, cut?: boolean) => Promise<Uint8Array>; drop: () => void };
 
-function requestOnce(url: URL, pinned: LookupAddress[]): Promise<Answer> {
+function requestOnce(url: URL, pinned: LookupAddress[], until?: AbortSignal): Promise<Answer> {
   return new Promise((resolve, reject) => {
     const ending = new AbortController(), end = () => ending.abort();
     let timer = setTimeout(end, ANSWER_MS);
+    until?.addEventListener("abort", end);
     const request = url.protocol === "https:" ? https.request : http.request;
     const req = request(url, {
       agent: false,
@@ -129,14 +130,14 @@ function requestOnce(url: URL, pinned: LookupAddress[]): Promise<Answer> {
 }
 const unloaded = () => new EditRefused("That address could not be downloaded. Check it, or use another address.");
 
-async function answer(raw: string): Promise<Answer & { url: URL }> {
+async function answer(raw: string, until?: AbortSignal): Promise<Answer & { url: URL }> {
   let url = publicUrl(raw);
   const visited = new Set<string>();
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     if (visited.has(url.href)) throw new EditRefused("That address redirects in a loop.");
     visited.add(url.href);
     const at = await destination(url);
-    const result = await requestOnce(url, at).catch((e) => { console.warn(`[web] no answer: ${e.code ?? e.message}`); throw unloaded(); });
+    const result = await requestOnce(url, at, until).catch((e) => { console.warn(`[web] no answer: ${e.code ?? e.message}`); throw unloaded(); });
     if (result.status !== 200) result.drop();
     if (result.status >= 300 && result.status < 400 && result.location) {
       try { url = publicUrl(new URL(result.location, url).href); }
@@ -231,11 +232,12 @@ const DRAWN_BY_NOTES = /^(maps|apps)\.apple\.com$/;
 // The picture for a page's card. A card without one still stands, so a slow or broken picture is left out.
 async function coverOf(picture: string | undefined, page: URL): Promise<Cover | undefined> {
   if (!picture || !URL.canParse(picture, page.href) || DRAWN_BY_NOTES.test(page.hostname)) return undefined;
+  const late = new AbortController(), timer = setTimeout(() => late.abort(), CARD_PICTURE_MS);
   try {
-    const file = await answer(new URL(picture, page.href).href);
+    const file = await answer(new URL(picture, page.href).href, late.signal);
     if (isHtml(file.contentType)) { file.drop(); return undefined; }
     return await holding(async () => cardPicture(await file.read(COVER_LIMIT)));
-  } catch { return undefined; }
+  } catch { return undefined; } finally { clearTimeout(timer); }
 }
 
 // A file the site sent, saved under its name. Only a picture will do for a page's photo.

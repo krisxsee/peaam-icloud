@@ -13,7 +13,7 @@ import { accounts, grants, kept } from "../src/store";
 
 const APPLE = "https://files.apple.test", online = globalThis.fetch;
 type Stored = { recordName: string; recordType: string; fields: Record<string, any>; [more: string]: any };
-const stores = new Map<string, (path: string, body: any) => Promise<Response>>();
+const stores = new Map<string, (path: string, body: any, signal?: AbortSignal | null) => Promise<Response>>();
 
 /** A signed-in account whose records are saved and handed back, with one shared folder. */
 function account(name = randomUUID().slice(0, 13), folder = "Ideas") {
@@ -26,7 +26,12 @@ function account(name = randomUUID().slice(0, 13), folder = "Ideas") {
     return now;
   };
   const asset = (bytes: Uint8Array) => { const n = files.push(bytes) - 1; return { receipt: `r${n}`, downloadURL: `${APPLE}/${name}/file/${n}`, size: bytes.length, fileChecksum: `c${n}` }; };
-  stores.set(name, async (path, body) => {
+  // The requests Apple got, and the kinds it never answers.
+  const requests: string[] = [], held = new Set<string>();
+  stores.set(name, async (path, body, signal) => {
+    const kind = /private\/([^?]+)/.exec(path)?.[1] ?? path.split("/")[0]!;
+    requests.push(kind);
+    if (held.has(kind)) await new Promise((_, no) => signal?.addEventListener("abort", () => no(signal.reason)));
     if (path.startsWith("file/")) return new Response(files[Number(path.slice(5))] as Uint8Array<ArrayBuffer>);
     if (path === "upload") return Response.json({ singleFile: asset(new Uint8Array(await new Response(body).arrayBuffer())) });
     const sent = JSON.parse(String(body)), op = /private\/([^?]+)/.exec(path)![1];
@@ -70,13 +75,13 @@ function account(name = randomUUID().slice(0, 13), folder = "Ideas") {
   const cards = () => new Map(of("Attachment").filter((r) => r.fields.URLStringEncrypted).map((r) => [decoded(r.fields.URLStringEncrypted), r]));
   /** The drawing on the page now, as stored. */
   const paper = () => readPaper(file(of("Attachment").findLast((r) => r.fields.PaperDatabase && !r.fields.Deleted?.value)!.fields.PaperDatabase.value))!;
-  return { id, zone, put, asset, call, make, text, of, file, attached, cards, paper };
+  return { id, zone, put, asset, call, make, text, of, file, attached, cards, paper, requests, hold: (kind: string) => held.add(kind) };
 }
 
 beforeAll(() => {
   globalThis.fetch = Object.assign(async (...[url, init]: Parameters<typeof fetch>) => {
     const [, name, path] = new RegExp(`^${APPLE}/([^/]+)/(.*)$`).exec(String(url)) ?? [];
-    return name ? stores.get(name)!(path!, init?.body) : online(url, init);
+    return name ? stores.get(name)!(path!, init?.body, init?.signal) : online(url, init);
   }, { preconnect: online.preconnect });
 });
 afterAll(() => { globalThis.fetch = online; });
@@ -224,6 +229,19 @@ describe("files from the web", () => {
 });
 
 // Whether Apple keeps the shared file once a record goes is for bun run check.
+test("photos go to a second note together, one of them twice: each opens, and Apple gets few requests (36.8)", async () => {
+  const photos = await Promise.all([1, 2, 3, 4, 5, 6].map((n) => png(n * 20, 30)));
+  const site = web(Object.fromEntries(photos.map((body, n) => [`/${n}.png`, { type: "image/png", body }])));
+  try {
+    const it = account(), first = await it.make(`# Trip\n${photos.map((_, n) => `![Photo ${n}](${WEB}/${n}.png)`).join("\n")}`), from = ids(await it.text(first.reference));
+    it.requests.length = 0;
+    const second = await it.make(`# Album\n${[...from, from[0]!].map((id, n) => `![Photo ${n}.png](attachment:${id})`).join("\n")}`), sent = [...it.requests];
+    const copies = ids(await it.text(second.reference)), stored = new Map(it.attached().map((f) => [f.holder.recordName, f.bytes]));
+    expect(copies.map((id) => Buffer.from(stored.get(id)!).equals(Buffer.from(photos[[0, 1, 2, 3, 4, 5, 0][copies.indexOf(id)]!]!)))).toEqual(Array(7).fill(true));
+    expect([new Set([...from, ...copies]).size, sent.filter((k) => k === "assets/rereference").length <= 2]).toEqual([13, true]);
+  } finally { site.stop(); }
+});
+
 test("a photo standing twice loses one, is copied to a second note, and the copy stays when the first note is deleted (36.6)", async () => {
   const photo = await png(64, 48), site = web({ "/temple.png": { type: "image/png", body: photo } });
   try {
@@ -303,6 +321,23 @@ describe("preview cards", () => {
         expect(await it.text(reference)).toContain(`(${WEB}/${name} "small")`);
       }
     } finally { site.stop(); }
+  });
+
+  test("a card picture that never arrives, or that Apple never takes, is left out after 15 seconds, and the card stands as one without a photo (37.6)", async () => {
+    // Peaam's waits run a hundred times faster.
+    const timer = globalThis.setTimeout, fast = spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms = 0, ...more: unknown[]) => (timer as any)(run, ms >= 10_000 ? ms / 100 : ms, ...more)) as any);
+    const limit = AbortSignal.timeout, soon = spyOn(AbortSignal, "timeout").mockImplementation((ms) => limit.call(AbortSignal, ms >= 10_000 ? ms / 100 : ms));
+    const page = (name: string) => html(`<title>Gallery</title><meta property="og:image" content="${WEB}/${name}.png">`);
+    const site = web({ "/silent": page("silent"), "/silent.png": { hang: "answer" }, "/stuck": page("stuck"), "/stuck.png": { type: "image/png", hang: "body" }, "/fine": page("fine"), "/fine.png": { type: "image/png", body: await png(640, 480) } });
+    try {
+      for (const name of ["silent", "stuck", "fine"]) {
+        const it = account();
+        if (name === "fine") it.hold("upload");
+        const began = performance.now(), { reference } = await it.make(`# Art\n![Gallery](${WEB}/${name})`), took = performance.now() - began, { fields } = it.cards().get(`${WEB}/${name}`)!;
+        expect([name, took < 290, fields.PreviewImages, Buffer.from(fields.MetadataData.value, "base64").toString()]).toEqual([name, true, undefined, '{"small_icons":true}']);
+        expect(await it.text(reference)).toContain(`(${WEB}/${name} "small")`);
+      }
+    } finally { fast.mockRestore(); soon.mockRestore(); site.stop(); }
   });
 });
 

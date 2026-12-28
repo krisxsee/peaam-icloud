@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { createHash } from "node:crypto";
+import { appendFileSync } from "node:fs";
 import { z } from "zod";
 import { AppleClient, busyAnswer, CloudKitError, ReconnectError, reasonText, StorageFull, storageFull, Unreachable, Unsure } from "./apple/client";
 import { BASE_URL } from "./config";
@@ -25,6 +26,9 @@ import { earlier, follow, keep, letGo, news, tellNext, type Call, type Needs } f
 import { addon, addonUser } from "./addon";
 import { alert, calling, scrub } from "./alert";
 import { version } from "../package.json";
+
+// A local server started with CALL_LOG keeps every call's full input and answer in that file; production never does.
+const CALL_LOG = process.env.NODE_ENV === "production" ? undefined : process.env.CALL_LOG;
 
 // One text or a list: models send both.
 const manyRefs = z.preprocess((v) => (typeof v === "string" ? json(v, z.array(z.string())) ?? [v] : v), z.array(z.string()));
@@ -385,7 +389,9 @@ function buildServer(account: string | null, fits = true): McpServer {
     // AIs follow the reply at hand more closely than the server instructions.
     // Another chat may get news of an earlier change, so that names no read.
     const last = [...before.map(unread), ...(result.isError || name === "report_problem" ? [] : [AGAIN])];
-    return { ...result, content: [...result.content, ...last.map((text) => ({ type: "text" as const, text }))] };
+    const content = [...result.content, ...last.map((text) => ({ type: "text" as const, text }))];
+    if (CALL_LOG) appendFileSync(CALL_LOG, JSON.stringify({ at: new Date().toISOString(), code, tool: name, ms, isError: !!result.isError, input, content }) + "\n");
+    return { ...result, content };
   })) as typeof server.registerTool;
 
   server.registerTool(

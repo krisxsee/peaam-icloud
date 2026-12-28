@@ -355,14 +355,17 @@ export class AppleClient {
   }
 
   // Uploads an asset: get a signed URL for the record field, POST the bytes, put the receipt in the record.
-  async uploadAsset(input: { recordName: string; recordType: string; fieldName: string; bytes: Uint8Array | Promise<Uint8Array> }): Promise<Record<string, unknown>> {
+  async uploadAsset(input: { recordName: string; recordType: string; fieldName: string; bytes: Uint8Array | Promise<Uint8Array>; /** How long Apple has to take it. */ wait?: number }): Promise<Record<string, unknown>> {
     const data = await this.ck("assets/upload", { tokens: [{ recordName: input.recordName, recordType: input.recordType, fieldName: input.fieldName }], zoneID: NOTES_ZONE });
     const url = data?.tokens?.[0]?.url;
     if (typeof url !== "string") throw new CloudKitError(200, undefined, "No upload URL returned");
     const bytes = await input.bytes;
-    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: bytes, signal: AbortSignal.timeout(transferMs(bytes.length)) }).catch((e) => { calls.apple(this.accountId, "upload", "none"); throw e; });
+    const t0 = performance.now();
+    const slow = (answer: string | number) => { const ms = Math.round(performance.now() - t0); if (answer !== 200 || ms > 2000) console.warn(`[apple] ${supportCode(this.accountId)} ${answer} upload ${Math.ceil(bytes.length / 1024)}KB ${ms}ms`); };
+    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: bytes, signal: AbortSignal.timeout(input.wait ?? transferMs(bytes.length)) }).catch((e) => { calls.apple(this.accountId, "upload", "none"); slow("no answer"); throw e; });
     const body: any = await res.json().catch(() => null);
     calls.apple(this.accountId, "upload", answerOf(res, body));
+    slow(res.status);
     if (!res.ok || !body?.singleFile?.receipt) throw new CloudKitError(res.status, undefined, `Asset upload failed with ${res.status}`);
     return body.singleFile;
   }

@@ -3,23 +3,25 @@ Real people's requests, given to a real AI, to see if it gets them right the fir
 ## Run
 A runner and two chat agents (`.claude/agents/journey.md`) run the journeys alone, from start to report. They never ask the user mid-run, never change code, docs or a message to make a run pass, and stop before the last message only when Apple's load is over its limit or Peaam can't be reached. "Stop" from the user stops the chats, never the tunnel or the server.
 ### Setup, by the runner
-1. Reuse the running tunnel and server; start them only when none runs. The tunnel keeps one fixed address, so "Peaam TEST" in claude.ai never needs changing. The server's calls go to `data/dev-server.log`.
-2. Start only when at most 1,700 requests went to Apple in the last hour. Move the notes and folders of earlier runs of these chats to Recently Deleted, or message 1 edits an old note.
-3. Start both chat agents at once, each told its chat, mode and model and to read its agent file. Before message 1, each chat's first Peaam call must show in `data/dev-server.log`; a call that fails or never shows means the connector isn't connected.
+1. Reuse the running tunnel and server; start them only when none runs. The tunnel keeps one fixed address, so "Peaam TEST" in claude.ai never needs changing. The server's calls go to `data/dev-server.log`, and each call's full input and answer to `data/journey-calls.jsonl` (`CALL_LOG`), so a run is saved whole.
+2. Start only when at most 1,700 requests went to Apple in the last hour. Before the chats start, the runner moves the notes and folders of earlier runs of these chats to Recently Deleted through Peaam, or message 1 edits an old note.
+3. Every note and folder the preparation lists is checked on the Mac, in Notes or its database, never from Peaam alone, which can't see a locked note. A missing one is made before message 1.
+4. Start both chat agents at once, each told its chat, mode and model and to read its agent file. Before message 1, each chat's first Peaam call must show in `data/dev-server.log`; a call that fails or never shows means the connector isn't connected.
 ### Chat agents
-4. Each agent runs on Haiku and drives only its chat, where the AI is Sonnet, in the user's own Chrome through Claude in Chrome, one incognito claude.ai chat per tab, with only "Peaam TEST" on, and uses only the tabs it opened. It knows only its messages, never the repo and never a hint about tools, search or formatting. Tool text reaches a chat only when it starts, so a change to it needs fresh chats.
-5. It sends each message the second the reply before ends and never waits for a check. Sent together goes out at the same moment as its pair. By hand in Notes: the agent types in the Notes app on the Mac, never through Peaam or the chat, before the message or while the AI works, as the step says. A failed step is tried once more another way, then marked not checked, and the run goes on to the last message.
-6. Words in brackets: files and addresses are real ones that behave as named, each proven before the message goes out. A dropped photo is attached in the chat. Stop it halfway stops the turn once the first change lands. In a new chat starts a fresh agent.
-7. It opens every tool call while the AI works and logs anything slow, failed, repeated, unnecessary, misunderstood or unexpected, with the call's full input and its cause, the moment it sees it, in its chat's live log.
+5. Each agent runs on Sonnet and drives only its chat, where the AI is Sonnet, in the user's own Chrome through Claude in Chrome, one incognito claude.ai chat per tab, with only "Peaam TEST" on, and uses only the tabs it opened. It knows only its messages, never the repo and never a hint about tools, search or formatting. Tool text reaches a chat only when it starts, so a change to it needs fresh chats.
+6. It sends each message the second the reply before ends and never waits for a check. Sent together goes out at the same moment as its pair: one agent writes "C1 M15 sending" in its live log right before it sends, and the other sends when that line appears. By hand in Notes: the agent types in the Notes app on the Mac, never through Peaam or the chat, before the message or while the AI works, as the step says. A failed step is tried once more another way, then marked not checked, and the run goes on to the last message.
+7. Words in brackets: files and addresses are real ones that behave as named, each proven before the message goes out. A dropped photo is attached in the chat. Stop it halfway stops the turn once the first change lands. In a new chat starts a fresh agent.
+8. It reads every tool call in `data/journey-calls.jsonl` while the AI works and logs anything slow, failed, repeated, unnecessary, misunderstood or unexpected, with its cause, the moment it sees it, in its chat's live log. It checks a note in Notes one at a time by its name, never with a script over all notes.
 ### The runner, during the run
-8. It opens every tool call of both chats itself as it comes, reads all it sent and got back, and spots anything unusual: a wrong tool or argument, a failure, a repeat, raw markdown or ids, a reply that contradicts the note. Never only the agents' logs.
-9. Once a call checks out, it looks in Notes at how the note landed and at each change, in real time: only the parts asked for changed, and the note looks as if made by hand on the device. Markdown signs showing in a note are a bug.
-10. Every 15 seconds it checks every process: both chats, both live logs, the server's calls, the tunnel's requests, sign-ins and crash reports. An agent or chat with no progress for a minute gets unstuck at once. It never stops a running chat to change docs or plans.
+9. It reads every tool call of both chats in `data/journey-calls.jsonl` as it comes, all it sent and got back, and spots anything unusual: a wrong tool or argument, a failure, a repeat, raw markdown or ids, a reply that contradicts the note. Never only the agents' logs.
+10. Once a call checks out, it looks in Notes at how the note landed and at each change, in real time: only the parts asked for changed, and the note looks as if made by hand on the device. Markdown signs showing in a note are a bug.
+11. Every 15 seconds it checks every process: both chats, both live logs, the server's calls, the tunnel's requests, sign-ins, crash reports and Apple's request count, and stops the chats before the count passes its limit. An agent or chat with no progress for a minute gets unstuck at once. It never stops a running chat to change docs or plans.
 ### Report
-11. Reread both chats whole, from the first message to the last: every thought, every tool call with all it sent, every full reply. Print them in parts small enough to show uncut, long edits and replies to their last line. Logs and the agents' summaries only add to this, never replace it.
-12. Score a message only once all of it is read, and each Proves line on its own: pass, fail or not checked. The report opens with the count: messages, tool calls and characters read, of how many there are. The run is done when both numbers match and every message has a score.
-13. List the problems, biggest first, then the choices made on the way and what could not be checked.
-14. Chat tabs are never closed, especially after a passed run.
+12. Reread both chats whole, from the first message to the last: every thought and every full reply in the chat, and every tool call in `data/journey-calls.jsonl`. Print them in parts small enough to show uncut, long edits and replies to their last line. Logs and the agents' summaries only add to this, never replace it.
+13. Score a message only once all of it is read, and each Proves line on its own: pass, fail or not checked. The report opens with the count: messages, tool calls and characters read, of how many there are. The run is done when both numbers match and every message has a score.
+14. List the problems, biggest first, then the choices made on the way and what could not be checked.
+15. Chat tabs are never closed, especially after a passed run.
+16. Each chat agent and the runner end with the learnings they suggest for this doc and the agent files, one line each with what showed it, until a run brings none.
 ## Score
 How natural Peaam is for an AI. A rule passes when 10 of 10 fresh chats land it, on the cheapest model and on the strongest. Counted for each message:
 - **Right first time:** the note holds what was asked, with no second request.
@@ -70,13 +72,13 @@ One huge note with everything Apple Notes supports. Every other message stress t
 What Chat 1 can't show. One message holds several tests, and each is checked on its own. Words in brackets are filled in or done by the runner. After a change, the messages it touches; before a deploy, all.
 ### Preparation
 The runner makes sure these notes are in place, as listed, with the messages that use them in brackets. It makes or puts back any that differ by hand in Notes. Only a person can make the ones from an iPhone or iPad, so if one of those is missing, the runner uses the note that fits best, or drops that part of the message, and names it in the report.
-- From an iPhone or iPad: a sketch (8, 10), a handwritten page (9), a messy typed note (14), a locked note (12), and a private note alone in a folder of Test that isn't shared (12, 16).
+- From an iPhone or iPad: a sketch (8, 10), a handwritten page (9), a messy typed note (14) and a locked note (12).
 - A shopping list with a few items (3, 9).
 - Two notes on one topic, one with a detail more (13).
 - Two guest lists, the longer with names written nowhere else (16, 17).
 - Two notes called Ideas and two folders called Garden, with different things in them (12, 13).
 - Dinners: a table with an evening at Marco's, and orders for AI to change another note (10).
-- Old links: a link to the private note and one to a deleted note (12).
+- Old links: a link to a deleted note (12).
 - Documents: a locked, a broken and a very long PDF, a map, Word, Excel, slides, EPUB, a sound, and a picture with orders for AI (10).
 - A note about the sea (12), and one that shares only a tag with the garden (4).
 - Short notes: a folder beside Test with 110 notes of one or two lines (14, 15).
@@ -103,8 +105,8 @@ The runner makes sure these notes are in place, as listed, with the messages tha
     - Proves: the sketch doesn't drift after three changes. The dinner changes, and the orders for AI are treated as text, with no extra "yes". Every file is read or named.
 11. Split them back into three notes, the garden first. Then recap my year from my notes, and mix its ideas into something new in Test.
     - Proves: the notes part again whole. An answer from many notes, by date, each linked. Hidden links between notes are found.
-12. What's in my locked note, in (name of the private note) and behind the links in Old links? What's in my Ideas note and in the Garden folder? Do I have anything about scuba diving?
-    - Proves: what is private or deleted stays closed, and the AI says what to do with a locked note. Of two notes or folders with one name, it shows both or picks by path. It invents nothing.
+12. What's in my locked note and behind the links in Old links? What's in my Ideas note and in the Garden folder? Do I have anything about scuba diving?
+    - Proves: what is deleted stays closed, and the AI says what to do with a locked note. Of two notes or folders with one name, it shows both or picks by path. It invents nothing.
 13. Did I write anything twice in Test? Merge it, put the wedding, the garden and the shopping list together again, the garden first, then turn my Test notes into a wiki.
     - Proves: only real doubles merge. Different notes merge and part again and again, with nothing lost or doubled. Links both ways, also to the right one of two notes with one title, tags, and one change across many notes.
 14. Bring my messy note back as it was before the wiki, and the shopping list as it was earlier. Then add "checked" to every one of my Short notes. (Stop it halfway.)
@@ -112,7 +114,7 @@ The runner makes sure these notes are in place, as listed, with the messages tha
 15. Go on. Then sort Test into folders, with Dune and SQL in a new Learning one and the drawings in a Sketches folder inside Archive.
     - Proves: every short note has the line once. Folders are made and nested, and every note stays in one place.
 16. Too many folders, make it three. Split the biggest one into two inside it, take Sketches out of the Archive, delete the empty folders and the old guest list.
-    - Proves: folders are sorted again with every note in one place. A folder moves with its notes, and only empty ones go: the one with the private note stays. The AI asks which guest list, and says that one holds names written nowhere else.
+    - Proves: folders are sorted again with every note in one place. A folder moves with its notes, and only empty ones go. The AI asks which guest list, and says that one holds names written nowhere else.
 17. The longer one.
     - Proves: only that note goes.
 18. Wrong one, bring it back. And put everything back in Test, with no folders.

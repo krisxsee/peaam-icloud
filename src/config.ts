@@ -14,5 +14,7 @@ export const WEB_SESSION_TTL = 30 * 24 * 60 * 60 * 1000;
 export const WEB_COOKIE_OPTIONS = { path: "/", httpOnly: true, sameSite: "Lax", secure: BASE_URL.startsWith("https://"), maxAge: WEB_SESSION_TTL / 1000 } as const;
 /** How long a file of this size may take to arrive or to reach Apple, in ms: 30 seconds, and 6 more for each MB. */
 export const transferMs = (bytes: number) => 30_000 + Math.ceil(bytes / 1024 / 1024) * 6_000;
+// The longest a card's picture may take to arrive, and to reach Apple.
+export const CARD_PICTURE_MS = 15_000;
 // The same write resent within this window counts as a retry.
 export const RETRY_MS = 10 * 60 * 1000;

@@ -54,7 +54,7 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - Named by the note's `attachmentIdentifier`. `Deleted` 1 removes, 0 restores.
 - Tables carry `MergeableDataEncrypted`, and `SummaryEncrypted` lists the cells one per line, a note link as its title. Files point at a `Media` record holding the asset.
 - A device writes `MinimumSupportedNotesVersion` 14 on a note, a table and a file. A Mac lowers it in its own copy to what the note uses, on an iPad's notes as on any other.
-- A copied file reuses the stored asset through `assets/rereference`, with a `listIndex` per item of a list field. Apple deletes an asset once its last reference goes.
+- A copied file reuses the stored asset through `assets/rereference`, with a `listIndex` per item of a list field. One request takes the files of many records, so a write sends one for all it copies, and one more for each time the same file repeats. Apple deletes an asset once its last reference goes.
 - Image: `Width` and `Height` in pixels, else devices frame the wrong shape.
 - Card size: `Attachment_UserSpecific` when set, else large, which a device leaves unset.
 - Card: the page's picture as PNG up to 1024 wide in `PreviewImages` with the `Preview*` lists, its description in `SummaryEncrypted`, `MinimumSupportedNotesVersion` 14. `small_icons` in `MetadataData` is true when the page has an icon and no picture. A card without a picture gets none from a device later.

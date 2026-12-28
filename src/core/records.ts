@@ -1,4 +1,5 @@
 import type { AppleClient, RecordCreate } from "../apple/client";
+import { CARD_PICTURE_MS } from "../config";
 import { recordRef, type CloudKitRecord } from "../apple/codec/cloudkit";
 import { b64 } from "../apple/codec/encodeNoteRecord";
 import { DIVIDER, DIVIDER_UTI, HASHTAG_UTI, LINK_UTI, PAPER_UTI, TABLE_UTI, URL_PREVIEW_UTI } from "../apple/codec/uti";
@@ -10,8 +11,6 @@ import type { WebFile } from "./web";
 
 /** A new file's bytes saved at Apple, waiting for their records. */
 export type Upload = { mediaId: string; asset: Record<string, unknown>; fields: Record<string, { value: number }>; /** A PDF's words, which only Peaam keeps. */ words?: string };
-/** A file to attach: one just uploaded, or a copy of another note's attachment. */
-type NewFile = { name: string; uti: string; upload: Upload } | { source: AttachmentSource };
 /** An attachment of a shared note, with its Media record when it has a file. */
 export type AttachmentSource = { attachment: CloudKitRecord; media?: CloudKitRecord; /** A new file name. */ name?: string };
 export type LinkTarget = { id: string; title: string; owner: string };
@@ -99,7 +98,7 @@ export type Card = { url: string; title: string; summary?: string; cover?: Cover
 // The page's own picture and words go with the card, as a device saves them. `small_icons` says the page has an icon and no picture; the size lives in a record of its own.
 export async function urlPreviewRecord(client: AppleClient, id: string, noteId: string, card: Card, now: number, versionMap: VersionMap): Promise<RecordCreate> {
   const { cover } = card;
-  const picture = cover && await client.uploadAsset({ recordName: id, recordType: "Attachment", fieldName: "PreviewImages", bytes: cover.bytes }).catch((e) => { console.warn(`[card] ${id} without its picture:`, e instanceof Error ? e.message : e); return undefined; });
+  const picture = cover && await client.uploadAsset({ recordName: id, recordType: "Attachment", fieldName: "PreviewImages", bytes: cover.bytes, wait: CARD_PICTURE_MS }).catch((e) => { console.warn(`[card] ${id} without its picture:`, e instanceof Error ? e.message : e); return undefined; });
   return attachment(id, noteId, URL_PREVIEW_UTI, now, cardFields(card, picture, now), versionMap);
 }
 /** The fields of a link card, with the picture Apple has stored for it. */
@@ -110,7 +109,7 @@ export function cardFields({ url, title, summary, cover }: Card, picture: unknow
     URLStringEncrypted: { value: b64(url) },
     TitleEncrypted: { value: b64(title) },
     ...(summary ? { SummaryEncrypted: { value: b64(summary) } } : {}),
-    ...(map ? {} : { MetadataData: { value: b64(JSON.stringify({ small_icons: !cover })) } }),
+    ...(map ? {} : { MetadataData: { value: b64(JSON.stringify({ small_icons: !(cover && picture) })) } }),
     ...(cover && picture ? { PreviewImages: { value: [picture] }, PreviewWidths: { value: [cover.width] }, PreviewHeights: { value: [cover.height] }, PreviewScales: { value: [1] }, PreviewScaleWhenDrawings: { value: [1] }, PreviewAppearances: { value: [0] }, PreviewUpdateDate: { value: now } } : {}),
   };
 }
@@ -144,8 +143,7 @@ export async function uploadFile(client: AppleClient, { bytes, width, height }: 
 }
 
 // A file: its uploaded bytes on a Media record, plus the Attachment the note points at.
-export async function fileRecords(client: AppleClient, id: string, file: NewFile, noteId: string, now: number, versionMap: VersionMap): Promise<RecordCreate[]> {
-  if ("source" in file) return copyAttachmentRecords(client, id, file.source, noteId, now);
+export function fileRecords(id: string, file: { name: string; uti: string; upload: Upload }, noteId: string, now: number, versionMap: VersionMap): RecordCreate[] {
   const { mediaId, asset, fields } = file.upload;
   return [
     { recordName: mediaId, recordType: "Media", parentRecordName: noteId, fields: { MinimumSupportedNotesVersion: { value: 14 }, Deleted: { value: 0 }, FilenameEncrypted: { value: b64(file.name) }, Asset: { value: asset } } },
@@ -153,16 +151,24 @@ export async function fileRecords(client: AppleClient, id: string, file: NewFile
   ];
 }
 
-// A copy of another note's attachment: the same records under new names, pointing at the files Apple already stores.
-async function copyAttachmentRecords(client: AppleClient, id: string, source: AttachmentSource, noteId: string, now: number): Promise<RecordCreate[]> {
-  const copies = [...(source.media ? [{ record: source.media, recordName: newId() }] : []), { record: source.attachment, recordName: id }];
+/** Copies of other notes' attachments, each with its new id: the same records under new names, pointing at the files Apple already stores. One request asks for all the files, and one more for each time the same attachment repeats. */
+export async function copyRecords(client: AppleClient, all: { id: string; source: AttachmentSource }[], noteId: string, now: number): Promise<RecordCreate[]> {
+  const uses = new Map<string, number>();
+  const rounds = Map.groupBy(all, ({ source: { attachment: { recordName } } }) => { const n = uses.get(recordName) ?? 0; uses.set(recordName, n + 1); return n; });
+  return (await Promise.all([...rounds.values()].map((round) => copyOnce(client, round, noteId, now)))).flat();
+}
+async function copyOnce(client: AppleClient, all: { id: string; source: AttachmentSource }[], noteId: string, now: number): Promise<RecordCreate[]> {
+  const copies = all.flatMap(({ id, source }) => {
+    const mediaId = source.media && newId();
+    const named = source.name ? { TitleEncrypted: b64(source.name), FilenameEncrypted: b64(source.name) } : {};
+    const set: Record<string, unknown> = { ...named, Note: recordRef(noteId), ...(mediaId ? { Media: recordRef(mediaId) } : {}), CreationDate: now, LastModificationDate: now, Deleted: 0 };
+    return [...(source.media ? [{ record: source.media, recordName: mediaId!, set }] : []), { record: source.attachment, recordName: id, set }];
+  });
   const stored = copies.flatMap(({ record }) => Object.entries(record.fields).flatMap(([fieldName, { type, value }]) =>
     type === "ASSETID" ? [{ recordName: record.recordName, fieldName }]
     : type === "ASSETID_LIST" ? (value as unknown[]).map((_, listIndex) => ({ recordName: record.recordName, fieldName, listIndex })) : []));
   const reused = stored.length ? await client.reuseAssets(stored) : [];
-  const named = source.name ? { TitleEncrypted: b64(source.name), FilenameEncrypted: b64(source.name) } : {};
-  const set: Record<string, unknown> = { ...named, Note: recordRef(noteId), ...(source.media ? { Media: recordRef(copies[0]!.recordName) } : {}), CreationDate: now, LastModificationDate: now, Deleted: 0 };
-  return copies.map(({ record, recordName }) => ({
+  return copies.map(({ record, recordName, set }) => ({
     recordName, recordType: record.recordType, parentRecordName: noteId,
     fields: Object.fromEntries(Object.entries(record.fields).map(([key, field]) => {
       const assets = reused.filter((_, n) => stored[n]!.recordName === record.recordName && stored[n]!.fieldName === key);

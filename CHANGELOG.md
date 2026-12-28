@@ -2,6 +2,7 @@
 ## Unreleased
 ### Changed
 - Connecting an AI app again ends its earlier connection.
+- Notes with link cards and copied files save faster.
 ## 0.9.6 - 2026-12-28
 ### Added
 - AI finds and reads a note in one step: the best matches come whole.

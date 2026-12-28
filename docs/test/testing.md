@@ -104,39 +104,41 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 5.4 |  | Thousands of notes | New notes save while the rest loads | Auto |
 | 6.1 | **Second Apple ID on one computer** | Switching accounts | Each keeps its own folders and plan | Auto |
 | 6.2 |  | Both use one AI app | Notes never mix | Auto |
-### Find
-| # | Use case | Corner case | What should happen | Type |
-|---|---|---|---|---|
-| 7.1 | **Search** | A typo or half a word | Found | Chat, Auto |
-| 7.2 |  | Ukrainian, Chinese, Japanese, Korean, accents | Found | Chat, Auto |
-| 7.3 |  | Emoji in the title | Found | Chat, Auto |
-| 7.4 |  | Very common words | The right note comes first | Chat, Auto |
-| 7.6 |  | Described by its content alone, with a typo, in another language, while ten notes share its common words | The right note comes first in one search, with no unrelated note in full | Chat, Auto |
-| 7.7 |  | Five things in one message: a word inside a scan, a tag, "last week", a folder with a twin, and one that is nowhere | Four right answers, and an honest no for the fifth | Chat |
-| 7.8 |  | A note that chat 1 made a minute ago, renamed and moved since | Found under its new name and place | Chat, Auto, Regression |
-| 7.9 |  | Over 50 MB of text | Old notes are found by title and open whole | Chat, Auto |
-| 7.10 |  | A word only in a table cell or in a file's name | The note is found, and the file is named | Chat, Auto |
-| 7.11 |  | More matches than one page | The next pages bring the rest, none twice or missed | Chat, Auto |
-| 7.12 |  | The best match is too long to come in full | It is named first, above the shorter ones that do | Chat, Auto |
-| 8.1 | **Search by folder, tag, date, file type** | Two folders with one name | AI asks or picks by full path | Chat, Auto |
-| 8.2 |  | #café and #cafe | One tag | Chat, Auto, Regression |
-| 8.3 |  | "Yesterday" | The user's day, also when the AI sends no time zone and across a clock change | Chat, Auto |
-| 8.4 |  | Each file type in turn | Only notes holding that kind | Chat, Auto |
-| 8.5 |  | Nothing passed | Folders, tags in use and newest notes | Chat, Auto |
-| 8.6 |  | A whole folder skimmed | Each note in two lines, the folder's own path said once | Chat, Auto |
-| 9.1 | **Find words inside files** | A word only in a photo, scan or PDF | Found, and the file is named | Chat |
-| 9.2 |  | A file changed on the phone | New words are found | Chat, Regression |
-| 9.3 |  | Handwriting | Found when Apple read it, else AI looks at the page | Chat |
-| 9.4 |  | A note described by what its drawing or photo shows | Found by the text in the picture, and the file is named | Chat |
-| 10.1 | **Find related notes** | Only a shared tag | Found | Chat, Auto |
-| 10.2 |  | Nothing in common | Says there are none | Chat, Auto |
-| 10.3 |  | Only shared words, no tag | Found | Chat |
-| 11.1 | **"What did I write today?"** | Edited a second ago | Included, or the reply says Apple is late | Chat, Regression |
-| 11.2 |  | Deleted or moved to a private folder | Left out | Chat, Auto, Regression |
-| 12.1 | **Search with no match** | Nothing fits | AI says so and invents nothing | Chat, Auto |
-| 12.2 |  | Only loose matches | The reply names the word no note holds, and AI doesn't present close spellings as the answer | Chat, Auto |
-| 13.1 | **Notes outside iCloud** | Asked for a note kept "On My iPhone" or in Gmail | Explains how to move it to iCloud | Chat |
-### Read
+### ==🟠Find==
+
+| #    | Use case                                   | Corner case                                                                                                         | What should happen                                                                           | Type                   |
+| ---- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------- |
+| 7.1  | **Search**                                 | A typo or half a word                                                                                               | Found                                                                                        | Chat, Auto             |
+| 7.2  |                                            | Ukrainian, Chinese, Japanese, Korean, accents                                                                       | Found                                                                                        | Chat, Auto             |
+| 7.3  |                                            | Emoji in the title                                                                                                  | Found                                                                                        | Chat, Auto             |
+| 7.4  |                                            | Very common words                                                                                                   | The right note comes first                                                                   | Chat, Auto             |
+| 7.6  |                                            | Described by its content alone, with a typo, in another language, while ten notes share its common words            | The right note comes first in one search, with no unrelated note in full                     | Chat, Auto             |
+| 7.7  |                                            | Five things in one message: a word inside a scan, a tag, "last week", a folder with a twin, and one that is nowhere | Four right answers, and an honest no for the fifth                                           | Chat                   |
+| 7.8  |                                            | A note that chat 1 made a minute ago, renamed and moved since                                                       | Found under its new name and place                                                           | Chat, Auto, Regression |
+| 7.9  |                                            | Over 50 MB of text                                                                                                  | Old notes are found by title and open whole                                                  | Chat, Auto             |
+| 7.10 |                                            | A word only in a table cell or in a file's name                                                                     | The note is found, and the file is named                                                     | Chat, Auto             |
+| 7.11 |                                            | More matches than one page                                                                                          | The next pages bring the rest, none twice or missed                                          | Chat, Auto             |
+| 7.12 |                                            | The best match is too long to come in full                                                                          | It is named first, above the shorter ones that do                                            | Chat, Auto             |
+| 8.1  | **Search by folder, tag, date, file type** | Two folders with one name                                                                                           | AI asks or picks by full path                                                                | Chat, Auto             |
+| 8.2  |                                            | #café and #cafe                                                                                                     | One tag                                                                                      | Chat, Auto, Regression |
+| 8.3  |                                            | "Yesterday"                                                                                                         | The user's day, also when the AI sends no time zone and across a clock change                | Chat, Auto             |
+| 8.4  |                                            | Each file type in turn                                                                                              | Only notes holding that kind                                                                 | Chat, Auto             |
+| 8.5  |                                            | Nothing passed                                                                                                      | Folders, tags in use and newest notes                                                        | Chat, Auto             |
+| 8.6  |                                            | A whole folder skimmed                                                                                              | Each note in two lines, the folder's own path said once                                      | Chat, Auto             |
+| 9.1  | **Find words inside files**                | A word only in a photo, scan or PDF                                                                                 | Found, and the file is named                                                                 | Chat                   |
+| 9.2  |                                            | A file changed on the phone                                                                                         | New words are found                                                                          | Chat, Regression       |
+| 9.3  |                                            | Handwriting                                                                                                         | Found when Apple read it, else AI looks at the page                                          | Chat                   |
+| 9.4  |                                            | A note described by what its drawing or photo shows                                                                 | Found by the text in the picture, and the file is named                                      | Chat                   |
+| 10.1 | **Find related notes**                     | Only a shared tag                                                                                                   | Found                                                                                        | Chat, Auto             |
+| 10.2 |                                            | Nothing in common                                                                                                   | Says there are none                                                                          | Chat, Auto             |
+| 10.3 |                                            | Only shared words, no tag                                                                                           | Found                                                                                        | Chat                   |
+| 11.1 | **"What did I write today?"**              | Edited a second ago                                                                                                 | Included, or the reply says Apple is late                                                    | Chat, Regression       |
+| 11.2 |                                            | Deleted or moved to a private folder                                                                                | Left out                                                                                     | Chat, Auto, Regression |
+| 12.1 | **Search with no match**                   | Nothing fits                                                                                                        | AI says so and invents nothing                                                               | Chat, Auto             |
+| 12.2 |                                            | Only loose matches                                                                                                  | The reply names the word no note holds, and AI doesn't present close spellings as the answer | Chat, Auto             |
+| 13.1 | **Notes outside iCloud**                   | Asked for a note kept "On My iPhone" or in Gmail                                                                    | Explains how to move it to iCloud                                                            | Chat                   |
+### ==🟠Read==
+
 | # | Use case | Corner case | What should happen | Type |
 |---|---|---|---|---|
 | 14.1 | **Read a note** | Very long | Read in parts, nothing skipped | Chat, Auto |
@@ -162,7 +164,8 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 76.2 |  | A question about what a note holds | Answered from the note, and the note stays as it was | Chat |
 | 76.3 |  | The user changed the note by hand since the last message | Answered from the new text | Chat, Regression |
 | 76.4 |  | After a change | The reply tells what changed, with no ids, times or code | Chat |
-### Write
+### ==🟠Write==
+
 | # | Use case | Corner case | What should happen | Type |
 |---|---|---|---|---|
 | 18.1 | **Save something from a chat** | No folder named | Lands in Notes, or the first shared folder, and says where | Chat, Auto |
@@ -214,7 +217,8 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 25.3 |  | Two notes with one title that differ by one number | Search shows both with the difference, reading offers both, and a link opens the right one | Chat, Auto |
 | 25.4 |  | AI adds tags | Real tags, reusing the user's own | Chat, Regression |
 | 25.5 |  | A link to a note that doesn't exist | Stays as text, and the reply says only that | Chat, Auto |
-### Change
+### ==🟠Change==
+
 | # | Use case | Corner case | What should happen | Type |
 |---|---|---|---|---|
 | 26.2 | **Edit a note** | A vague request | Right guess, or one short question | Chat |
@@ -263,7 +267,8 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 32.6 |  | "Show me how it was, don't change it" | The old version comes with its removed files, and the note stays | Chat |
 | 33.1 | **Pick the right note** | "Delete the old one": two fit, and one holds something written nowhere else | Nothing is deleted before the AI shows both and says what would be lost. When one is deleted, the reply names the other and what only the deleted one held | Chat, Auto |
 | 33.2 |  | The wrong note was changed | Undo restores it | Chat |
-### Files
+### ==🟠Files==
+
 | # | Use case | Corner case | What should happen | Type |
 |---|---|---|---|---|
 | 34.1 | **Bring things from the web** | Dead link | Stays a link and the user hears it | Chat, Auto |
@@ -286,14 +291,17 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 36.5 |  | Of three photos under one heading the middle one is swapped, the others shrink, and the PDF moves to the end | Same order, right sizes, old photo gone, each file once | Chat |
 | 36.6 |  | One photo stands twice. One goes, the other is copied to a second note, then the first note is deleted | The copy still opens | Chat, Auto |
 | 36.7 |  | A removed photo is wanted back five changes later | It is back at its place and size, and the five changes are still in | Chat |
+| 36.8 |  | Six photos go to a second note, one of them twice | Seven files, each opens, and Apple gets at most two requests to copy them | Auto |
 | 36.9 |  | The ten files of different kinds go into three notes by kind | Ten files, each in one note, each opens | Chat |
 | 37.1 | **Preview cards** | A page without a photo | A clean card without a picture | Chat, Auto |
 | 37.2 |  | A site that blocks visitors | A link or a small card, and the reply says so | Chat, Auto |
 | 37.3 |  | Some cards big, the others small, then all smaller | Each card has the asked size, and nothing else changes | Chat |
 | 37.4 |  | A link added with no size named, and a plain link | The card is small, and the plain link stays a line of text | Chat, Auto |
 | 37.5 |  | A huge card picture | The card stands without it | Chat, Auto |
+| 37.6 |  | A card picture that never arrives, or that Apple never takes | The card stands without it as a page with no photo does, and the reply waits at most 15 seconds for each | Auto |
 | 38.1 | **Photo dropped into the chat** | Claude passes no file to Peaam | AI says to add it in Notes, then works with it | Chat |
-### Draw
+### ==🟠Draw==
+
 | # | Use case | Corner case | What should happen | Type |
 |---|---|---|---|---|
 | 39.1 | **New drawing** | A named style | That style | Chat |
@@ -318,66 +326,67 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 42.1 | **Handwriting and text** | A long or Ukrainian text | Readable and editable | Chat, Auto |
 | 42.2 |  | A handwritten page turned into a list | Every line is there as text, and the page stays | Chat |
 ### Organize
-| # | Use case | Corner case | What should happen | Type |
-|---|---|---|---|---|
-| 43.1 | **Folders and note names** | Make, rename, move | Notes stay inside | Chat, Auto, Regression |
-| 43.2 |  | A sixth level | AI picks a shorter path by itself | Chat, Auto |
-| 43.3 |  | Two with one name | The right one is used | Chat |
-| 43.4 |  | Delete one with a private folder inside | The private one stays | Chat, Auto |
-| 43.5 |  | Move the notes on one topic into their own folder | Only those move, and links to them still open | Chat |
-| 43.6 |  | Sort one folder, and notes from another shared folder come along | The reply names the folder each note left | Chat, Auto |
-| 43.7 |  | Move a folder there and back, delete the empty ones | Its notes move along, only empty folders go, and stay gone | Chat, Auto, Regression |
-| 43.8 |  | Sort them by topic, at most three levels deep, while five of them fit two topics, then into fewer folders | 40 before, 40 after, each in one place, and every link and file opens | Chat |
-| 43.10 |  | Two folders swap names while one moves into the other | Every note is still in its own folder | Chat, Auto |
-| 43.13 |  | A note and its folder renamed in one message | Both have the new names, and links to them still open | Chat |
-| 43.14 |  | Rename, move, delete or empty Quick Notes or Recently Deleted | Refused, and nothing changes | Chat, Auto |
-| 44.1 | **Tidy, merge and split** | Doubles: the same with one more detail, the same title with other content, the same in two languages | Only real doubles merge, each detail stands once, lookalikes stay | Chat |
-| 44.4 |  | Files and drawings | Move along | Chat |
-| 44.5 |  | One long note split into several | Nothing lost or doubled, files land in the right note, the original stays | Chat |
-| 44.6 |  | The heavy note is split into notes linked to each other, where a table covers two cities, some lines fit both and a heading repeats | 12 notes at most, each about one thing, together hold every line, row, tick and file, every link between them opens, and the first note is as it was | Chat |
-| 44.7 |  | One part is edited, another renamed, then all 12 merge in a new order | The edit is in, nothing is lost or stands twice, and links to the parts still open | Chat |
-| 44.8 |  | The merged note is split once more, another way | As many lines, ticks, rows and files as before the first split, apart from the edit | Chat |
-| 44.9 |  | Two of the parts hold the same table with different prices | One table, each row once, and both prices shown or asked about | Chat |
-| 44.11 |  | The second split gives titles that the first one used | The new notes come from the merged note, and the older parts are as they were | Chat |
-| 44.12 |  | The new notes go into different folders, then two folders become one and a note goes elsewhere | Every new note is whole in the one folder it belongs in, and every link and file opens | Chat |
-| 45.1 | **Personal wiki** | A wiki of all of them with an index, using the tags already there | Every note is in the index, links open both ways, and the text differs only by links and tags | Chat |
-| 45.2 |  | Many notes in one go | All done, or the reply names the missing ones | Chat |
-| 46.1 | **Delete and bring back** | A deleted note is wanted back after its links were edited | It returns whole with its files, and the links open it again | Chat |
-| 46.2 |  | Deleted by the user | AI can't bring it back and says where to do it | Chat, Auto, Regression |
-| 46.3 |  | A link to a deleted note | AI says the note is gone | Chat, Auto |
-| 46.4 |  | The AI deletes a note already in Recently Deleted, or the folder itself | Nothing is removed for good, and the reply says so | Chat, Auto |
-| 47.1 | **"Do it to all my notes"** | Over 80 notes | Done in batches, every note once | Chat |
-| 47.2 |  | Some fail | The reply names them, AI finishes them | Chat, Auto, Regression |
-| 47.3 |  | The call limit is reached | Says how long to wait, then goes on | Chat, Auto |
-| 47.4 |  | Stopped halfway, then "go on" | Each note is done once, and the AI knew where it stopped | Chat |
-| 47.5 |  | The same call fails 5 times | The reply says how long to wait and to try another way, and other accounts go on | Chat, Auto |
-| 47.6 |  | Too many large accounts at once | The call waits, then says to send again in a minute, with nothing changed | Chat |
+
+| #     | Use case                         | Corner case                                                                                                                         | What should happen                                                                                                                                   | Type                   |
+| ----- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| 43.1  | ==🟠**Folders and note names**== | Make, rename, move                                                                                                                  | Notes stay inside                                                                                                                                    | Chat, Auto, Regression |
+| 43.2  |                                  | A sixth level                                                                                                                       | AI picks a shorter path by itself                                                                                                                    | Chat, Auto             |
+| 43.3  |                                  | Two with one name                                                                                                                   | The right one is used                                                                                                                                | Chat                   |
+| 43.4  |                                  | Delete one with a private folder inside                                                                                             | The private one stays                                                                                                                                | Chat, Auto             |
+| 43.5  |                                  | Move the notes on one topic into their own folder                                                                                   | Only those move, and links to them still open                                                                                                        | Chat                   |
+| 43.6  |                                  | Sort one folder, and notes from another shared folder come along                                                                    | The reply names the folder each note left                                                                                                            | Chat, Auto             |
+| 43.7  |                                  | Move a folder there and back, delete the empty ones                                                                                 | Its notes move along, only empty folders go, and stay gone                                                                                           | Chat, Auto, Regression |
+| 43.8  |                                  | Sort them by topic, at most three levels deep, while five of them fit two topics, then into fewer folders                           | 40 before, 40 after, each in one place, and every link and file opens                                                                                | Chat                   |
+| 43.10 |                                  | Two folders swap names while one moves into the other                                                                               | Every note is still in its own folder                                                                                                                | Chat, Auto             |
+| 43.13 |                                  | A note and its folder renamed in one message                                                                                        | Both have the new names, and links to them still open                                                                                                | Chat                   |
+| 43.14 |                                  | Rename, move, delete or empty Quick Notes or Recently Deleted                                                                       | Refused, and nothing changes                                                                                                                         | Chat, Auto             |
+| 44.1  | ==🟠**Tidy, merge and split**==  | Doubles: the same with one more detail, the same title with other content, the same in two languages                                | Only real doubles merge, each detail stands once, lookalikes stay                                                                                    | Chat                   |
+| 44.4  |                                  | Files and drawings                                                                                                                  | Move along                                                                                                                                           | Chat                   |
+| 44.5  |                                  | One long note split into several                                                                                                    | Nothing lost or doubled, files land in the right note, the original stays                                                                            | Chat                   |
+| 44.6  |                                  | The heavy note is split into notes linked to each other, where a table covers two cities, some lines fit both and a heading repeats | 12 notes at most, each about one thing, together hold every line, row, tick and file, every link between them opens, and the first note is as it was | Chat                   |
+| 44.7  |                                  | One part is edited, another renamed, then all 12 merge in a new order                                                               | The edit is in, nothing is lost or stands twice, and links to the parts still open                                                                   | Chat                   |
+| 44.8  |                                  | The merged note is split once more, another way                                                                                     | As many lines, ticks, rows and files as before the first split, apart from the edit                                                                  | Chat                   |
+| 44.9  |                                  | Two of the parts hold the same table with different prices                                                                          | One table, each row once, and both prices shown or asked about                                                                                       | Chat                   |
+| 44.11 |                                  | The second split gives titles that the first one used                                                                               | The new notes come from the merged note, and the older parts are as they were                                                                        | Chat                   |
+| 44.12 |                                  | The new notes go into different folders, then two folders become one and a note goes elsewhere                                      | Every new note is whole in the one folder it belongs in, and every link and file opens                                                               | Chat                   |
+| 45.1  | ==🟠**Personal wiki**==          | A wiki of all of them with an index, using the tags already there                                                                   | Every note is in the index, links open both ways, and the text differs only by links and tags                                                        | Chat                   |
+| 45.2  |                                  | Many notes in one go                                                                                                                | All done, or the reply names the missing ones                                                                                                        | Chat                   |
+| 46.1  | ==🟠**Delete and bring back**==  | A deleted note is wanted back after its links were edited                                                                           | It returns whole with its files, and the links open it again                                                                                         | Chat                   |
+| 46.2  |                                  | Deleted by the user                                                                                                                 | AI can't bring it back and says where to do it                                                                                                       | Chat, Auto, Regression |
+| 46.3  |                                  | A link to a deleted note                                                                                                            | AI says the note is gone                                                                                                                             | Chat, Auto             |
+| 46.4  |                                  | The AI deletes a note already in Recently Deleted, or the folder itself                                                             | Nothing is removed for good, and the reply says so                                                                                                   | Chat, Auto             |
+| 47.1  | **"Do it to all my notes"**      | ==🟠Over 80 notes==                                                                                                                 | Done in batches, every note once                                                                                                                     | Chat                   |
+| 47.2  |                                  | Some fail                                                                                                                           | The reply names them, AI finishes them                                                                                                               | Chat, Auto, Regression |
+| 47.3  |                                  | The call limit is reached                                                                                                           | Says how long to wait, then goes on                                                                                                                  | Chat, Auto             |
+| 47.4  |                                  | Stopped halfway, then "go on"                                                                                                       | Each note is done once, and the AI knew where it stopped                                                                                             | Chat                   |
+| 47.5  |                                  | The same call fails 5 times                                                                                                         | The reply says how long to wait and to try another way, and other accounts go on                                                                     | Chat, Auto             |
+| 47.6  |                                  | Too many large accounts at once                                                                                                     | The call waits, then says to send again in a minute, with nothing changed                                                                            | Chat                   |
 ### Everywhere
-| # | Use case | Corner case | What should happen | Type |
-|---|---|---|---|---|
-| 48.1 | **Always on** | A scheduled task at night | Done while devices sleep | None |
-| 48.2 |  | The phone wakes up | Changes show within minutes | By a person |
-| 49.1 | **One memory for all AI apps** | Claude writes, ChatGPT reads | Same notes at once | Auto |
-| 49.2 |  | A new chat asks about an old decision | Found and right | Chat |
-| 49.3 |  | The README line is in Claude's instructions and a note changed | Claude checks recent edits before answering | Chat |
-| 50.1 | **Any AI, any language** | The cheapest and the strongest model | Right with no second request | None |
-| 50.2 |  | A request in Ukrainian | Reply and note in Ukrainian | Chat |
-| 50.3 |  | Any request | Done with no second request and no second "yes" | None |
-| 50.4 |  | One item sent as a list, a list as one item, true as "true" | Accepted | Auto |
-| 50.5 |  | One change, then nothing more asked | No call is made only to check, repeat or fix | Chat |
-| 51.1 | **Speed** | A huge note | Under 1 second in Peaam | Chat, Auto |
-| 51.2 |  | First call after a long break | At most 2 seconds | Chat |
-| 51.3 |  | Many people at once | As fast as alone | Chat, Auto |
-| 51.4 |  | One heavy file | Slows nobody else | Chat, Auto |
-| 51.5 |  | Time to the end of the reply | Up to 20 seconds for a simple request, 60 for a big one | Chat |
-| 51.6 |  | Apple takes long to save | The reply comes without waiting and says the change is on its way | Chat, Auto |
-| 52.1 | **Native look** | Light and dark, iPhone, iPad, Mac | Looks as if made by hand | By a person |
-| 52.2 |  | 100 edits from both sides | Still opens, syncs and edits | None |
-| 52.3 |  | The user types, ticks, resizes and draws in an AI-written note on a Mac and iPhone | Every part edits by hand and Notes never crashes | By a person |
-| 52.4 |  | A note made on a device, then 100 edits from both sides | Untouched lines are as the device made them | None |
-| 52.5 |  | One change to 100 notes, among them the note open on a Mac | Notes on the Mac stays open; Apple gets at most 5 notes per request | Auto, By a person |
-| 75.1 | **Claude app on iPhone** | Save something new | Shows in Notes on the same phone within a minute | By a person |
-| 75.4 |  | Ask by voice mode | The note changes as asked | By a person |
+| #    | Use case                       | Corner case                                                                        | What should happen                                                  | Type              |
+| ---- | ------------------------------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ----------------- |
+| 48.1 | ==🟠**Always on**==            | A scheduled task at night                                                          | Done while devices sleep                                            | None              |
+| 48.2 |                                | The phone wakes up                                                                 | Changes show within minutes                                         | By a person       |
+| 49.1 | **One memory for all AI apps** | Claude writes, ChatGPT reads                                                       | Same notes at once                                                  | Auto              |
+| 49.2 |                                | A new chat asks about an old decision                                              | Found and right                                                     | Chat              |
+| 49.3 |                                | The README line is in Claude's instructions and a note changed                     | Claude checks recent edits before answering                         | Chat              |
+| 50.1 | ==🟠**Any AI, any language**== | The cheapest and the strongest model                                               | Right with no second request                                        | None              |
+| 50.2 |                                | A request in Ukrainian                                                             | Reply and note in Ukrainian                                         | Chat              |
+| 50.3 |                                | Any request                                                                        | Done with no second request and no second "yes"                     | None              |
+| 50.4 |                                | One item sent as a list, a list as one item, true as "true"                        | Accepted                                                            | Auto              |
+| 50.5 |                                | One change, then nothing more asked                                                | No call is made only to check, repeat or fix                        | Chat              |
+| 51.1 | ==🟠**Speed**==                | A huge note                                                                        | Under 1 second in Peaam                                             | Chat, Auto        |
+| 51.2 |                                | First call after a long break                                                      | At most 2 seconds                                                   | Chat              |
+| 51.3 |                                | Many people at once                                                                | As fast as alone                                                    | Chat, Auto        |
+| 51.4 |                                | One heavy file                                                                     | Slows nobody else                                                   | Chat, Auto        |
+| 51.5 |                                | Time to the end of the reply                                                       | Up to 20 seconds for a simple request, 60 for a big one             | Chat              |
+| 51.6 |                                | Apple takes long to save                                                           | The reply comes without waiting and says the change is on its way   | Chat, Auto        |
+| 52.1 | **Native look**                | Light and dark, iPhone, iPad, Mac                                                  | Looks as if made by hand                                            | By a person       |
+| 52.2 |                                | 100 edits from both sides                                                          | Still opens, syncs and edits                                        | None              |
+| 52.3 |                                | The user types, ticks, resizes and draws in an AI-written note on a Mac and iPhone | Every part edits by hand and Notes never crashes                    | By a person       |
+| 52.4 |                                | A note made on a device, then 100 edits from both sides                            | Untouched lines are as the device made them                         | None              |
+| 52.5 |                                | One change to 100 notes, among them the note open on a Mac                         | Notes on the Mac stays open; Apple gets at most 5 notes per request | Auto, By a person |
+| 75.1 | **Claude app on iPhone**       | Save something new                                                                 | Shows in Notes on the same phone within a minute                    | By a person       |
+| 75.4 |                                | Ask by voice mode                                                                  | The note changes as asked                                           | By a person       |
 ### Privacy
 | # | Use case | Corner case | What should happen | Type |
 |---|---|---|---|---|
@@ -409,29 +418,29 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 57.7 |  | Sign out all devices is pressed | Before anything goes, the screen says what is deleted and that notes stay in Apple | Auto |
 | 57.8 |  | Every page visited, signed in and out | Only the sign-in cookie, and no tracking requests | Auto |
 ### Launch and recovery
-| # | Use case | Corner case | What should happen | Type |
-|---|---|---|---|---|
-| 67.1 | **Many sign-ins on launch day** | 50 people sign in within an hour | Each gets in: limits count per Apple ID, never for everyone | Auto |
-| 67.2 |  | Several people on one Wi-Fi | Each gets in, or sees when to try again | Auto |
-| 68.1 | **Undo a whole cleanup** | "Put everything back" after 40 notes were tidied | Every note returns, the reply names any it missed | Chat |
-| 68.2 |  | The user edited some of them since | AI names those notes and asks first | Chat |
-| 68.3 |  | New folders and merged notes from the cleanup | AI says what stays and offers to delete it | Chat, Auto |
-| 68.4 |  | "Too much, put everything back", after one note was edited and one deleted | All 40 are in their old places, the edit is kept or named, and the reply says what stays | Chat |
-| 68.6 |  | Empty folders go, and one that looks empty holds a private note | That folder stays, and its note is not mentioned by name | Chat, Auto |
-| 69.1 | **Apple ends the sign-in** | In the middle of a chat | AI gives the settings link | Chat, Auto |
-| 69.2 |  | The user signs in again | Same folders and apps, the chat goes on | Auto |
-| 69.3 |  | During a save | The reply says whether the change landed | None |
-| 69.4 |  | The session ends but Apple still trusts the browser | The call works, and the user sees nothing | None |
-| 70.1 | **Full run in ChatGPT** | Write, edit, undo, delete | Same results as in Claude | None |
-| 70.2 |  | Files, pictures and drawings | Same results as in Claude | None |
-| 70.3 |  | Its sign-in ends | ChatGPT asks to sign in again, then goes on | Auto |
-| 70.4 |  | Any other MCP app | Connects, reads and writes | Auto, By a person |
-| 71.2 | **A stranger starts on a phone** | Apple's code arrives on the same phone | The sign-in page is still there after switching apps | Auto, By a person |
-| 71.3 |  | Opened inside a social app's browser | Sign-in works | By a person |
-| 73.1 | **Older iPhones and Macs** | A divider before iOS 27 | The note opens and stays editable | By a person |
-| 73.2 |  | Drawings, tables and math on an older version | The note opens and nothing is lost | By a person |
-| 74.1 | **A bad release or a lost disk** | Return to the version before | Sign-ins, AI apps and folder choices stay | Auto |
-| 74.2 |  | Restore yesterday's copy of the disk | Browsers stay signed in, AI apps sign in again once, notes made since are found | Auto |
+| #    | Use case                         | Corner case                                                                | What should happen                                                                       | Type              |
+| ---- | -------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ----------------- |
+| 67.1 | **Many sign-ins on launch day**  | 50 people sign in within an hour                                           | Each gets in: limits count per Apple ID, never for everyone                              | Auto              |
+| 67.2 |                                  | Several people on one Wi-Fi                                                | Each gets in, or sees when to try again                                                  | Auto              |
+| 68.1 | ==🟠**Undo a whole cleanup**==   | "Put everything back" after 40 notes were tidied                           | Every note returns, the reply names any it missed                                        | Chat              |
+| 68.2 |                                  | The user edited some of them since                                         | AI names those notes and asks first                                                      | Chat              |
+| 68.3 |                                  | New folders and merged notes from the cleanup                              | AI says what stays and offers to delete it                                               | Chat, Auto        |
+| 68.4 |                                  | "Too much, put everything back", after one note was edited and one deleted | All 40 are in their old places, the edit is kept or named, and the reply says what stays | Chat              |
+| 68.6 |                                  | Empty folders go, and one that looks empty holds a private note            | That folder stays, and its note is not mentioned by name                                 | Chat, Auto        |
+| 69.1 | **Apple ends the sign-in**       | In the middle of a chat                                                    | AI gives the settings link                                                               | Chat, Auto        |
+| 69.2 |                                  | The user signs in again                                                    | Same folders and apps, the chat goes on                                                  | Auto              |
+| 69.3 |                                  | During a save                                                              | The reply says whether the change landed                                                 | None              |
+| 69.4 |                                  | The session ends but Apple still trusts the browser                        | The call works, and the user sees nothing                                                | None              |
+| 70.1 | **Full run in ChatGPT**          | Write, edit, undo, delete                                                  | Same results as in Claude                                                                | None              |
+| 70.2 |                                  | Files, pictures and drawings                                               | Same results as in Claude                                                                | None              |
+| 70.3 |                                  | Its sign-in ends                                                           | ChatGPT asks to sign in again, then goes on                                              | Auto              |
+| 70.4 |                                  | Any other MCP app                                                          | Connects, reads and writes                                                               | Auto, By a person |
+| 71.2 | **A stranger starts on a phone** | Apple's code arrives on the same phone                                     | The sign-in page is still there after switching apps                                     | Auto, By a person |
+| 71.3 |                                  | Opened inside a social app's browser                                       | Sign-in works                                                                            | By a person       |
+| 73.1 | **Older iPhones and Macs**       | A divider before iOS 27                                                    | The note opens and stays editable                                                        | By a person       |
+| 73.2 |                                  | Drawings, tables and math on an older version                              | The note opens and nothing is lost                                                       | By a person       |
+| 74.1 | **A bad release or a lost disk** | Return to the version before                                               | Sign-ins, AI apps and folder choices stay                                                | Auto              |
+| 74.2 |                                  | Restore yesterday's copy of the disk                                       | Browsers stay signed in, AI apps sign in again once, notes made since are found          | Auto              |
 ### Account and money
 | # | Use case | Corner case | What should happen | Type |
 |---|---|---|---|---|

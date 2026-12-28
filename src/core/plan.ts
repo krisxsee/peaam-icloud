@@ -21,18 +21,18 @@ import type { KeptDrawing } from "./drawing";
 import { gate, Late } from "./worker";
 import { pdfWords, placedPicture } from "./files";
 import { drawingPng } from "./preview";
-import { dividerRecord, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, newId, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
+import { copyRecords, dividerRecord, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, newId, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
 import { fetchAddress, type Fetched } from "./web";
 import { APPLE_SIZE, Conflict, type Decoded, PARALLEL_FETCHES, type Peer, accountOwner, attachmentSlot, cellWithEmbeds, currentGrid, decodeField, drawn, fileIn, fileKey, fileNamed, lookupMap, partsKey, readDrawing, refName, shownSize, slotsByParagraph, storedCells, strokeFile, tableFields, tableSummary, updatedTable, visibleNote, wikilink } from "./note";
 
 /** A shared note's attachment as a source for create or edit. `visible` settles once its note is known to be shared. */
-async function attachmentSource(client: AppleClient, visible: Promise<unknown>, attachmentId: string, attachment: CloudKitRecord): Promise<{ name: string; uti: string; source: AttachmentSource; unnamed: boolean }> {
+async function attachmentSource(visible: Promise<unknown>, attachmentId: string, attachment: CloudKitRecord, medias: Promise<Map<string, CloudKitRecord>>): Promise<{ name: string; uti: string; source: AttachmentSource; unnamed: boolean }> {
   await visible.catch(() => { throw new EditRefused(`No shared file matches attachment:${attachmentId}. Use a file marker from read.`); });
   if (attachment.recordType !== "Attachment" && attachment.recordType !== "InlineAttachment") throw new EditRefused("That marker is not a file. Use a file marker from read.");
   const uti = (attachment.fields.UTI?.value as string) ?? "public.data";
   const name = decodeAttachmentFilename(attachment.fields.TitleEncrypted, attachmentId, uti);
   const mediaId = refName(attachment.fields.Media);
-  const [media] = mediaId ? await client.lookup([mediaId]) : [];
+  const media = mediaId ? (await medias).get(mediaId) : undefined;
   if (mediaId && !media) throw new EditRefused("The source file's data cannot be fetched. Use another file marker from read, or tell the user.");
   // No stored title: the copy reads under its new record id, so the snapshot must too.
   return { name, uti, source: { attachment, ...(media ? { media } : {}) }, unnamed: !attachment.fields.TitleEncrypted };
@@ -177,6 +177,8 @@ type Writing = Omit<Awaited<ReturnType<typeof gather>>, "warnings"> & Omit<Retur
     displays: string[];
     uploads: Promise<(RecordCreate | RecordUpdate)[]>[];
     pictures: Promise<Uint8Array>[];
+    /** Files copied from other notes, by their new ids. */
+    copies: { id: string; source: AttachmentSource }[];
     /** Files an earlier edit removed that this one brings back. */
     revived: Set<string>;
     /** Each address or file id sent, with the id of the file it became. */
@@ -240,12 +242,14 @@ async function gather(client: AppleClient, index: AccountIndex, noteId: string, 
   const foreign = await lookupMap(client, [...foreignIds]);
   const sources = new Map<string, Promise<Awaited<ReturnType<typeof attachmentSource>>>>();
   const sourceNotes = new Map<string, Promise<unknown>>();
+  const medias = lookupMap(client, [...new Set([...foreign.values()].flatMap((att) => refName(att.fields.Media) ?? []))]);
+  medias.catch(() => {});
   for (const [id, att] of foreign) {
     const note = (att.fields.Note?.value as any)?.recordName as string | undefined;
     if (!note) continue;
     // This note's own file, brought back by a version or a marker, needs no second access check.
     if (!sourceNotes.has(note)) sourceNotes.set(note, note === noteId ? Promise.resolve() : visibleNote(client, index, note).catch(async (e) => { if (!(await deletedHere(client, index, note))) throw e; }));
-    sources.set(id, attachmentSource(client, sourceNotes.get(note)!, id, att));
+    sources.set(id, attachmentSource(sourceNotes.get(note)!, id, att, medias));
   }
   for (const p of sources.values()) p.catch(() => {});
   await probes;
@@ -345,7 +349,7 @@ async function placeTable(w: Writing, u: Use & { kind: "table" }): Promise<void>
 
 // A file marker: the note's own file, one an earlier edit removed, or a copy of another note's.
 async function placeFile(w: Writing, u: Use & { kind: "file" }): Promise<void> {
-  const { client, noteId, old, oldSlots, now, versionMap, slots, displays, ops, uploads, sizes, revived, downloaded, attached, keep, claims, foreign, sources, resize, newFileSize } = w;
+  const { client, noteId, old, oldSlots, slots, displays, ops, copies, sizes, revived, downloaded, attached, keep, claims, foreign, sources, resize, newFileSize } = w;
   const own = claims.get(u);
   if (own !== undefined) {
     const s = oldSlots[own]!;
@@ -380,7 +384,7 @@ async function placeFile(w: Writing, u: Use & { kind: "file" }): Promise<void> {
   // A file added under another name takes it, with its own extension when the new one names none.
   const was = src.unnamed ? decodeAttachmentFilename(undefined, u.id, src.uti) : src.name, given = label(u.name ?? "");
   const renamed = given && given !== label(was) && kindOf(src.uti) !== "drawing" ? (utiOfName(given) ? given : `${given}${src.unnamed ? "" : (/\.[^.]+$/.exec(was)?.[0] ?? "")}`) : undefined;
-  uploads.push(fileRecords(client, id, { source: { ...src.source, ...(renamed ? { name: renamed } : {}) } }, noteId, now, versionMap));
+  copies.push({ id, source: { ...src.source, ...(renamed ? { name: renamed } : {}) } });
   // A copied drawing reads by its shapes, as the one it came from.
   const parts = src.uti === PAPER_UTI && kept.get<KeptDrawing>(client.accountId, partsKey(u.id));
   if (parts) keep.push([partsKey(id), parts]);
@@ -434,7 +438,7 @@ async function placeDrawing(w: Writing, u: Use & { kind: "drawing" }): Promise<v
 
 // A web address: a file or a card.
 function placeAddress(w: Writing, u: Use & { kind: "address" }) {
-  const { client, noteId, now, versionMap, slots, displays, uploads, sizes, downloaded, attached, fetched, newFileSize } = w;
+  const { client, noteId, now, versionMap, slots, displays, ops, uploads, sizes, downloaded, attached, fetched, newFileSize } = w;
   const got = fetched.get(u) ?? { kind: "page" as const, title: "" };
   // An address that gave no file becomes a card; the reply names it, so a missing file shows. A file takes the id an earlier run of this write gave it.
   const id = got.kind === "file" ? w.fileId(u) : newId();
@@ -448,7 +452,7 @@ function placeAddress(w: Writing, u: Use & { kind: "address" }) {
   } else {
     const { name, uti } = got;
     if (got.saved.words) w.keep.push([wordsKey(id), got.saved.words]);
-    uploads.push(fileRecords(client, id, { name, uti, upload: got.saved }, noteId, now, versionMap));
+    ops.push(...fileRecords(id, { name, uti, upload: got.saved }, noteId, now, versionMap));
     slots.push(attachmentSlot(id, uti));
     displays.push(fileDisplay(name, id, newFileSize(id, uti, u.size)));
     downloaded.push([u.url, id]);
@@ -470,7 +474,7 @@ export async function planWrite(client: AppleClient, index: AccountIndex, noteId
     given.set(key, ids);
     return ids[n]!;
   };
-  const w: Writing = { client, noteId, replica, old, oldSlots, now, versionMap, ...taken, ...gathered, ...sizing(old, sizes), ...tags, slots: [], displays: [], ops, sizes, keep: [], uploads: [], pictures: [], revived: new Set(), downloaded: [], attached: [], fileId };
+  const w: Writing = { client, noteId, replica, old, oldSlots, now, versionMap, ...taken, ...gathered, ...sizing(old, sizes), ...tags, slots: [], displays: [], ops, sizes, keep: [], uploads: [], copies: [], pictures: [], revived: new Set(), downloaded: [], attached: [], fileId };
   const { slots, displays, warnings, resize } = w, { newTag } = tags;
   const unknownLeft = oldSlots.map((s, i) => (s.kind === "unknown" && !claimed.has(i) ? i : -1)).filter((i) => i >= 0);
   const unknownType = (i: number) => { const s = oldSlots[i]; return s?.kind === "unknown" ? (s.typeUti ?? "unknown") : ""; };
@@ -521,7 +525,7 @@ export async function planWrite(client: AppleClient, index: AccountIndex, noteId
   // A placeholder pointing at nothing may go; one holding an object Notes knows stays.
   if (unknownLeft.some((i) => unknownType(i) !== "unknown")) throw new EditRefused("An embed only Apple Notes can edit was removed. Keep its <apple-embed> marker where read showed it.");
   if (w.attached.length) warnings.push(`Attached: ${w.attached.join(", ")}.`);
-  ops.push(...(await Promise.all(w.uploads)).flat());
+  ops.push(...(await Promise.all([...w.uploads, copyRecords(client, w.copies, noteId, now)])).flat());
   // Embeds no paragraph keeps go to the note's trash; an older version brings them back under their own ids.
   const live = new Set(slots.flatMap((s) => (s.kind === "attachment" ? [s.ref.attachmentIdentifier] : [])));
   oldSlots.forEach((s, i) => {
