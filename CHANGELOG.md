@@ -1,39 +1,20 @@
 # Changelog
 ## Unreleased
+## 0.9.6 - 2026-12-28
 ### Added
 - AI finds and reads a note in one step: the best matches come whole.
 - AI writes math as text, and Notes works out the answers on your device.
 - AI says what would be lost before it deletes a note you described loosely.
 ### Changed
-- Search, read and edits answer in about a second, also in long notes and with thousands of notes.
-- AI gets its answer before Apple finishes saving, and hears on its next call if Apple didn't take it.
+- Search, read and edits answer in about a second.
 - Undo of AI's last edit keeps what you typed since.
-- Notes AI writes look like ones made on your iPhone: titles, previews, tables, dividers and Notes' five highlight colors.
+- Notes AI writes look like ones made on your iPhone.
 - Settings lists Account & devices, Shared folders, then Connect AI.
 ### Fixed
-- Nothing you or AI type is lost or doubled when you both change a note at once, also when another chat rewrites it whole or a Mac opens it right after.
-- AI mentions what you changed in Notes once, not again on every read.
-- Search puts the best match first, also when it is too long to show whole.
-- Search finds a mistyped English word even when its ending looks like the start of another word.
-- A note whose first line is empty keeps its title.
-- Two notes with one title made moments apart stay two notes.
-- When undo takes out lines you typed in Notes, AI hears which ones.
-- AI reads several folders in one step, and puts back photos from notes it deleted.
+- Nothing you or AI type is lost or doubled when you both change a note at once.
 - Photos, PDFs, drawings and files from the web open and attach again.
-- Search by type finds WebM, M4V and AVI videos and AAC sounds.
-- A web address asked for as a preview card stays a card, whatever the site sends, and a site that answers data becomes a card, not a file.
-- A folder AI deleted stays deleted when a device that still had it saves it back empty.
-- A new note keeps its title when another note links to one with the same words.
-- Links and photo ids AI writes stay right while another chat moves those notes.
-- Search finds emoji, Korean, Chinese and Japanese, and "yesterday" follows your time zone.
-- When Apple is busy, unreachable or your iCloud is full, AI says so plainly.
-- Sign-in limits count per Apple ID, so people on one Wi-Fi never lock each other out.
-- When you and AI both change one table, your table stays and AI sees its own version to redo.
-- Other people keep getting answers while AI rewrites a long note.
-- Notes on a Mac stays open when AI changes many notes at once, among them the one on screen.
-- AI names the videos and sounds in a note and says they open only in Apple Notes.
-- A note whose last line is an empty quote saves instead of being refused.
-- An edit keeps a damaged line of a note as you had it.
+- Search finds emoji, Korean, Chinese and Japanese.
+- Bug fixes and improvements.
 ### Security
 - Unticking a folder deletes everything Peaam kept from its notes, earlier versions included.
 - An unknown app gets access only after you tick that you started it yourself.
