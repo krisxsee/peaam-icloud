@@ -24,10 +24,10 @@ The choice, then why.
 - When the user and the AI change one note, both changes are merged, and the user's wins on the same line: refusing would make the AI read and send again.
 - A whole rewrite merges from the text it was written from, which the number in the note's reference names: Peaam can't tell chats apart, and merged from another chat's read, a rewrite takes out lines its own chat never saw.
 - A rewrite that names no read is refused: sending it again costs time, a wrong guess costs the user's lines.
-- A change is answered before Apple saves it: Apple takes about a second, and the user feels every one. The next call waits for the save, so the AI never reads old text.
+- A change is answered before its pictures and files reach Apple and before Apple saves it: uploads take seconds, and the user feels every one. The next call waits for the save, so the AI never reads old text.
 - Search fills its reply by text length, not by a few notes: with 3 or 8 notes AIs read more or answered without the one that mattered, and all of them load together, so later searches take as long as with 3.
 - A match that shares only a word or two of a longer query comes as an excerpt: whole unrelated notes slow the AI and mix into its answer.
-- A note asked for by its title comes without the text of others: a line meant for AI in an unrelated note made Claude's safety check stop the edit the user asked for.
+- A note asked for by its title comes without the text of others, and a list of notes shows none of it: a line meant for AI in an unrelated note made Claude's safety check stop the edit the user asked for.
 - The reminder to read again ends each reply: in tests, AIs skipped it in the server instructions and answered from memory.
 - A read names the newest edits in other notes: news often lands in another note, and the AI checks one call, not two.
 - Merge first, then parse the whole note: parsed in pieces, tables turn into text.
@@ -37,7 +37,7 @@ The choice, then why.
 - A `[[Title]]` links to a note made in the same call before an older one with that name: a new wiki's links stay inside it.
 - The AI moves a file by its id: the file itself doesn't pass through the AI, which saves time and tokens.
 - Files attach from the web only, for now: Claude doesn't yet pass chat files to custom connectors. ChatGPT does, so it can come first.
-- A file that can't be downloaded stays a link, and the reply says so: otherwise the user thinks it's attached.
+- A file that can't be downloaded stays a link, and the reply says so: otherwise the user thinks it's attached. Only a slow site's card is told in the next reply: waiting for the site held up every answer.
 - From a page, only the photo it declares for link previews attaches: every site names it the same way, and other files on a page would be a guess.
 - The AI places empty lines itself: Notes shows each one as an empty row, so adding them automatically would leave extra gaps.
 - Undo brings back a whole version: people know version history, and reversing single edits among later ones needs many rules.

@@ -1,4 +1,5 @@
 import { type AppleClient, type RecordCreate, StorageFull, storageFull } from "../apple/client";
+import { CARD_PAGE_MS } from "../config";
 import type { CloudKitRecord, RecordUpdate } from "../apple/codec/cloudkit";
 import { classifyNoteRecord } from "../apple/codec/decodeNoteRecord";
 import { showCellEmbeds, type FormattedCell } from "../apple/codec/decodeTableRecord";
@@ -21,7 +22,7 @@ import type { KeptDrawing } from "./drawing";
 import { gate, Late } from "./worker";
 import { pdfWords, placedPicture } from "./files";
 import { drawingPng } from "./preview";
-import { copyRecords, dividerRecord, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, newId, standardTag, tableRecord, uploadFile, urlPreviewRecord, type AttachmentSource, type LinkTarget, type Upload } from "./records";
+import { cardAsset, cardFields, cardRecord, copyRecords, dividerRecord, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, newId, standardTag, tableRecord, uploadFile, type AttachmentSource, type LinkTarget, type Upload } from "./records";
 import { fetchAddress, type Fetched } from "./web";
 import { APPLE_SIZE, Conflict, type Decoded, PARALLEL_FETCHES, type Peer, accountOwner, attachmentSlot, cellWithEmbeds, currentGrid, decodeField, drawn, fileIn, fileKey, fileNamed, lookupMap, partsKey, readDrawing, refName, shownSize, slotsByParagraph, storedCells, strokeFile, tableFields, tableSummary, updatedTable, visibleNote, wikilink } from "./note";
 
@@ -74,7 +75,14 @@ export type Plan = {
   keep: [string, unknown][];
   /** Each drawing this write made, as PNG. */
   pictures: Uint8Array[];
+  /** Waits for the files to reach Apple, after which the records can be saved. */
+  sent: () => Promise<void>;
 };
+
+/** What a web address gave, and the cards it makes, each with its id and the picture it shows. */
+export type Loading = { got: Promise<Fetched<Upload[]>>; cards: { id: string; picture?: ReturnType<typeof cardAsset> }[] };
+/** A web address turned out otherwise than the plan took it, so the plan is made again from what is known now. */
+export class Replan extends Conflict {}
 
 // Line one is the title on a new note, or when it was before. A changed first line of plain text or a heading becomes the title; a list, quote, code or table stays.
 export function titleFirst(base: string, markdown: string): string {
@@ -145,10 +153,19 @@ export function draftContext(client: AppleClient, index: AccountIndex, allowed: 
 }
 
 // The replica maps devices write on notes and attachments, read once from the account's records when a write needs them first.
-async function learnMaps(client: AppleClient, index: AccountIndex) {
-  const known = replicaMaps(client.accountId);
+// An account whose records name none is asked again after an hour.
+const MAPS_MS = 60 * 60_000, asked = new WeakMap<AccountIndex, { at: number; maps: Promise<ReplicaMaps> }>();
+async function learnMaps(client: AppleClient, index: AccountIndex): Promise<ReplicaMaps> {
+  const known = replicaMaps(client.accountId), last = asked.get(index);
+  if (known.notesVersion && known.userId && known.attachments) return known;
+  if (last && Date.now() - last.at < MAPS_MS) return last.maps.then(() => replicaMaps(client.accountId));
+  const maps = askMaps(client, index, known);
+  asked.set(index, { at: Date.now(), maps });
+  maps.catch(() => asked.delete(index));
+  return maps;
+}
+async function askMaps(client: AppleClient, index: AccountIndex, known: ReplicaMaps): Promise<ReplicaMaps> {
   const learned = known.notesVersion && known.userId;
-  if (learned && known.attachments) return known;
   const notes = [...index.notes.values()].filter((n) => n.folderId !== TRASH_FOLDER_RECORD_NAME);
   const withFile = notes.find((n) => n.embeds?.some((e) => kindOf(e.uti) !== "other"));
   if (learned && !withFile) return known;
@@ -175,7 +192,8 @@ type Writing = Omit<Awaited<ReturnType<typeof gather>>, "warnings"> & Omit<Retur
     client: AppleClient; noteId: string; replica: Uint8Array; old?: Decoded; oldSlots: readonly EmbedSlot[]; now: number; versionMap: ReplicaMaps["attachments"];
     /** What each embed reads as, beside its slot. */
     displays: string[];
-    uploads: Promise<(RecordCreate | RecordUpdate)[]>[];
+    /** Files on their way to Apple, each filling in its records once there. */
+    uploading: (...work: Promise<unknown>[]) => void;
     pictures: Promise<Uint8Array>[];
     /** Files copied from other notes, by their new ids. */
     copies: { id: string; source: AttachmentSource }[];
@@ -187,6 +205,8 @@ type Writing = Omit<Awaited<ReturnType<typeof gather>>, "warnings"> & Omit<Retur
     attached: string[];
     /** The id for a file from the web: the one an earlier run of this write gave the same address, while the note doesn't hold it. */
     fileId: (u: Use & { kind: "address" }) => string;
+    /** Lets a few cards at a time load and save their pictures. */
+    showing: ReturnType<typeof gate>;
   };
 
 /** Which of the note's embeds each use takes over. */
@@ -218,31 +238,38 @@ function claim(uses: Use[], oldSlots: readonly EmbedSlot[], old?: Decoded) {
 }
 
 /** Fetches what the uses name: files of notes and web addresses. */
-async function gather(client: AppleClient, index: AccountIndex, noteId: string, drafts: Draft[], uses: Use[], foreignIds: ReadonlySet<string>) {
+async function gather(client: AppleClient, index: AccountIndex, noteId: string, drafts: Draft[], uses: Use[], foreignIds: ReadonlySet<string>, loaded: Map<string, Loading>) {
   // Everything that needs a round trip starts at once: file lookups, their sources, web addresses.
-  const fetched = new Map<Use & { kind: "address" }, Fetched<Upload>>();
+  const fetched = new Map<Use & { kind: "address" }, Fetched<Upload> & { from: Loading; card: Loading["cards"][number]; late?: boolean }>();
   // Every address is fetched, even one the note already links, so a dead one stays a plain link and the reply says so.
   // One used twice downloads once.
-  const addresses = [...Map.groupBy(uses.filter((u): u is Use & { kind: "address" } => u.kind === "address"), (u) => `${u.url}\n${u.alt.trim()}\n${u.photo}\n${!!u.size}`).values()];
-  const loading = gate(PARALLEL_FETCHES);
-  const probes = Promise.all(addresses.map((same) => loading(async () => {
-    // Each file goes to Apple as soon as it is here, once for each place it takes.
-    const got = await fetchAddress<Upload[]>(same[0]!.url, same[0]!.alt.trim() || undefined, !!same[0]!.photo, (file) => {
-      const words = file.uti === "com.adobe.pdf" ? pdfWords(file.bytes) : undefined;
-      return Promise.all(same.map(async () => ({ ...await uploadFile(client, file), words: await words })));
-    }, fileNamed(same[0]!.url) ? false : same[0]!.size ? "any" : "data").catch((e): Fetched<Upload[]> => {
-      if (storageFull(e)) throw new StorageFull(same[0]!.alt.trim() || same[0]!.url);
-      // One too slow stays a link, so the rest of the note lands.
-      if (!(e instanceof Error && e.name === "TimeoutError")) throw e;
-      return { kind: "page", title: "", unreachable: "Apple took too long to save this file; a smaller one attaches" };
-    });
-    same.forEach((u, n) => fetched.set(u, got.kind === "file" ? { ...got, saved: got.saved[n]! } : got));
-  })));
+  const addresses = [...Map.groupBy(uses.filter((u): u is Use & { kind: "address" } => u.kind === "address"), (u) => `${u.url}\n${u.alt.trim()}\n${u.photo}\n${!!u.size}`)];
+  const loading = gate(PARALLEL_FETCHES), waited = Promise.withResolvers<undefined>(), timer = setTimeout(() => waited.resolve(undefined), CARD_PAGE_MS);
+  const probes = Promise.all(addresses.map(async ([address, same]) => {
+    const { url, alt, photo, size } = same[0]!, key = `${address}\n${same.length}`;
+    const from = loaded.get(key) ?? {
+      // Each file goes to Apple as soon as it is here, once for each place it takes.
+      got: loading(() => fetchAddress<Upload[]>(url, alt.trim() || undefined, !!photo, async (file) => {
+        const words = file.uti === "com.adobe.pdf" ? pdfWords(file.bytes) : undefined;
+        words?.catch(() => {});
+        return same.map(() => { const up = { ...uploadFile(client, file), words }; up.asset.catch(() => {}); return up; });
+      }, fileNamed(url) ? false : size ? "any" : "data", (files) => Promise.allSettled(files.map((f) => f.asset)))),
+      cards: same.map(() => ({ id: newId() })),
+    };
+    loaded.set(key, from);
+    from.got.catch(() => {});
+    // A sized address is a card whatever it serves, so one the AI named stands before its site answers.
+    const got = await (size && !photo && alt.trim() && !fileNamed(url) ? Promise.race([from.got, waited.promise]) : from.got);
+    same.forEach((u, n) => fetched.set(u, { ...(!got ? { kind: "page", title: "", late: true } : got.kind === "file" ? { ...got, saved: got.saved[n]! } : got), from, card: from.cards[n]! }));
+  })).finally(() => clearTimeout(timer));
   probes.catch(() => {}); // awaited below; this only keeps an early failure from counting as unhandled
-  const foreign = await lookupMap(client, [...foreignIds]);
+  // A file of a note read before names its data, so both come in one request.
+  const mediaOf = (att?: CloudKitRecord | null) => refName(att?.fields.Media) ?? [];
+  const known = [...foreignIds].flatMap((id) => [...index.seen.values()].flatMap((s) => mediaOf(s.related.get(id))));
+  const found = await lookupMap(client, [...new Set([...foreignIds, ...known])]), foreign = new Map([...found].filter(([id]) => foreignIds.has(id)));
   const sources = new Map<string, Promise<Awaited<ReturnType<typeof attachmentSource>>>>();
   const sourceNotes = new Map<string, Promise<unknown>>();
-  const medias = lookupMap(client, [...new Set([...foreign.values()].flatMap((att) => refName(att.fields.Media) ?? []))]);
+  const medias = lookupMap(client, [...new Set([...foreign.values()].flatMap(mediaOf))].filter((id) => !found.has(id))).then((more) => new Map([...found, ...more]));
   medias.catch(() => {});
   for (const [id, att] of foreign) {
     const note = (att.fields.Note?.value as any)?.recordName as string | undefined;
@@ -259,6 +286,8 @@ async function gather(client: AppleClient, index: AccountIndex, noteId: string, 
   for (const d of drafts) for (const u of d.uses.toReversed()) if (missed.some(([m]) => m === u)) asLink(d, u as Use & { kind: "address" });
   const warnings: string[] = missed.length ? [`Kept as plain links, not attached: ${missed.map(([u, why]) => `${u.url} (${why})`).join("; ")}. Real addresses, looked up on the web, attach them; for a photo, a page showing it does too, as ![name](url "photo").`] : [];
   for (const [u, got] of fetched) if (got.kind === "page" && got.note && !missed.some(([m]) => m === u)) warnings.push(`Shown as a preview card: ${u.url} (${got.note}).`);
+  const late = new Set([...fetched].flatMap(([u, got]) => (got.late ? [u.url] : [])));
+  if (late.size) warnings.push(`Not checked yet, as the site is slow: ${[...late].join("; ")}. A page that turns out dead lands as a plain link, and the reply to your next call says so.`);
   return { fetched, foreign, sources, warnings, missed: missed.map(([u]) => u.url) };
 }
 
@@ -338,9 +367,10 @@ async function placeTable(w: Writing, u: Use & { kind: "table" }): Promise<void>
     }
     slots.push(s);
   } else {
-    const id = newId();
+    const id = newId(), at = ops.length;
     grid = await cellsFor(id, u.grid);
-    ops.push(tableRecord(id, noteId, buildTableDocument(grid, replica).toString("base64"), now, tableSummary(u.grid), versionMap));
+    // Apple takes a table before the tags and links in its cells.
+    ops.splice(at, 0, tableRecord(id, noteId, buildTableDocument(grid, replica).toString("base64"), now, tableSummary(u.grid), versionMap));
     slots.push(attachmentSlot(id, TABLE_UTI));
   }
   if (grid.some((row) => row.some((cell) => cell.spans.some((s) => s.literal)))) w.code = true;
@@ -398,7 +428,7 @@ async function placeFile(w: Writing, u: Use & { kind: "file" }): Promise<void> {
 
 // An svg.
 async function placeDrawing(w: Writing, u: Use & { kind: "drawing" }): Promise<void> {
-  const { client, noteId, replica, old, oldSlots, now, versionMap, slots, displays, ops, uploads, pictures, revived, downloaded, keep, warnings, claimed, drawingClaims, foreign } = w;
+  const { client, noteId, replica, old, oldSlots, now, versionMap, slots, displays, ops, uploading, pictures, revived, downloaded, keep, warnings, claimed, drawingClaims, foreign } = w;
   // An edited drawing keeps every untouched stroke but lands as a new drawing in the same spot: a device saves its old
   // copy over an edit in place. Any other svg is a new drawing.
   const own = drawingClaims.get(u), slot = own === undefined ? undefined : oldSlots[own];
@@ -427,32 +457,45 @@ async function placeDrawing(w: Writing, u: Use & { kind: "drawing" }): Promise<v
   // Photos and shapes show in the picture until a device draws its own; without Apple's picture they are only missing there.
   const png = paper.placed.length && att ? fileIn(client, att, "FallbackImage").then((before) => (before ? placedPicture(paper, before) : drawingPng(paper.picture))).catch((e) => { console.warn(`[paper] ${id} picture without its photos:`, e instanceof Error ? e.message : e); return drawingPng(paper.picture); }) : drawingPng(paper.picture);
   pictures.push(png);
-  uploads.push(paperRecord(client, id, paper, png, noteId, now, versionMap, att).then((record) => {
-    const file = fileKey(record.fields);
-    keep.push([partsKey(id), parts], ...(file ? [[file, Buffer.from(paper.bytes).toString("base64")] as [string, string]] : []));
-    return [record];
-  }));
+  const { records, ready } = paperRecord(client, id, paper, png, noteId, now, versionMap, att);
+  ops.push(...records);
+  keep.push([partsKey(id), parts]);
+  uploading(ready.then(() => { const file = fileKey(records[0]!.fields); if (file) keep.push([file, Buffer.from(paper.bytes).toString("base64")]); }));
   slots.push(attachmentSlot(id, PAPER_UTI));
   displays.push(drawingLine(svg));
 }
 
 // A web address: a file or a card.
 function placeAddress(w: Writing, u: Use & { kind: "address" }) {
-  const { client, noteId, now, versionMap, slots, displays, ops, uploads, sizes, downloaded, attached, fetched, newFileSize } = w;
-  const got = fetched.get(u) ?? { kind: "page" as const, title: "" };
+  const { client, noteId, now, versionMap, slots, displays, ops, uploading, sizes, downloaded, attached, fetched, newFileSize } = w;
+  const got = fetched.get(u)!, { from, card } = got;
   // An address that gave no file becomes a card; the reply names it, so a missing file shows. A file takes the id an earlier run of this write gave it.
-  const id = got.kind === "file" ? w.fileId(u) : newId();
+  const id = got.kind === "file" ? w.fileId(u) : card.id;
   if (got.kind === "page") {
     const title = u.alt.trim() || got.title || u.url;
     const size = fitSize(URL_PREVIEW_UTI, u.size)!;
-    uploads.push(urlPreviewRecord(client, id, noteId, { url: u.url, title, summary: got.summary, cover: got.cover }, now, versionMap).then((card) => [card]));
+    const record = cardRecord(id, noteId, { url: u.url, title, summary: got.summary }, now, versionMap);
+    ops.push(record);
+    uploading((async () => {
+      const page = got.late ? await from.got : got;
+      if (page.kind !== "page" || (got.late && (page.unreachable || page.note))) throw new Replan("The site answered after the reply.");
+      const shown = await (card.picture ??= w.showing(() => cardAsset(client, id, page.cover)));
+      Object.assign(record.fields, cardFields({ url: u.url, title, summary: page.summary, cover: shown?.cover }, shown?.picture, now));
+    })());
     if (size !== APPLE_SIZE) sizes.set(id, size);
     slots.push(attachmentSlot(id, URL_PREVIEW_UTI));
     displays.push(cardDisplay(title, u.url, size));
   } else {
     const { name, uti } = got;
-    if (got.saved.words) w.keep.push([wordsKey(id), got.saved.words]);
-    ops.push(...fileRecords(id, { name, uti, upload: got.saved }, noteId, now, versionMap));
+    const { records, ready } = fileRecords(id, { name, uti, upload: got.saved }, noteId, now, versionMap);
+    ops.push(...records);
+    uploading(ready.catch((e) => {
+      if (storageFull(e)) throw new StorageFull(u.alt.trim() || u.url);
+      if (!(e instanceof Error && e.name === "TimeoutError")) throw e;
+      // One too slow stays a link, so the rest of the note lands.
+      from.got = Promise.resolve({ kind: "page", title: "", unreachable: "Apple took too long to save this file; a smaller one attaches" });
+      throw new Replan("Apple took too long to save a file.");
+    }), Promise.resolve(got.saved.words).then((words) => { if (words) w.keep.push([wordsKey(id), words]); }));
     slots.push(attachmentSlot(id, uti));
     displays.push(fileDisplay(name, id, newFileSize(id, uti, u.size)));
     downloaded.push([u.url, id]);
@@ -462,7 +505,7 @@ function placeAddress(w: Writing, u: Use & { kind: "address" }) {
 
 export async function planWrite(client: AppleClient, index: AccountIndex, noteId: string, drafts: Draft[], replica: Uint8Array, ctx: DraftContext, old?: Decoded): Promise<Plan> {
   const oldSlots = old?.classified.embedSlots ?? [], uses = drafts.flatMap((d) => d.uses);
-  const { foreignIds, ...taken } = claim(uses, oldSlots, old), { claimed } = taken, gathered = await gather(client, index, noteId, drafts, uses, foreignIds);
+  const { foreignIds, ...taken } = claim(uses, oldSlots, old), { claimed } = taken, gathered = await gather(client, index, noteId, drafts, uses, foreignIds, ctx.loaded ?? new Map());
   const now = Date.now(), versionMap = (await learnMaps(client, index)).attachments;
   const ops: Plan["ops"] = [], sizes: Plan["sizes"] = new Map(), newTags: Plan["newTags"] = [], tags = tagging(index, noteId, ctx, now, ops, newTags);
   const given = ctx.fileIds ?? new Map<string, string[]>(), using = new Map<string, number>();
@@ -474,7 +517,9 @@ export async function planWrite(client: AppleClient, index: AccountIndex, noteId
     given.set(key, ids);
     return ids[n]!;
   };
-  const w: Writing = { client, noteId, replica, old, oldSlots, now, versionMap, ...taken, ...gathered, ...sizing(old, sizes), ...tags, slots: [], displays: [], ops, sizes, keep: [], uploads: [], copies: [], pictures: [], revived: new Set(), downloaded: [], attached: [], fileId };
+  // A plan refused halfway leaves its uploads to end unheard.
+  const uploads: Promise<unknown>[] = [], uploading: Writing["uploading"] = (...work) => { for (const p of work) { p.catch(() => {}); uploads.push(p); } };
+  const w: Writing = { client, noteId, replica, old, oldSlots, now, versionMap, ...taken, ...gathered, ...sizing(old, sizes), ...tags, slots: [], displays: [], ops, sizes, keep: [], uploading, copies: [], pictures: [], revived: new Set(), downloaded: [], attached: [], fileId, showing: gate(PARALLEL_FETCHES) };
   const { slots, displays, warnings, resize } = w, { newTag } = tags;
   const unknownLeft = oldSlots.map((s, i) => (s.kind === "unknown" && !claimed.has(i) ? i : -1)).filter((i) => i >= 0);
   const unknownType = (i: number) => { const s = oldSlots[i]; return s?.kind === "unknown" ? (s.typeUti ?? "unknown") : ""; };
@@ -525,7 +570,8 @@ export async function planWrite(client: AppleClient, index: AccountIndex, noteId
   // A placeholder pointing at nothing may go; one holding an object Notes knows stays.
   if (unknownLeft.some((i) => unknownType(i) !== "unknown")) throw new EditRefused("An embed only Apple Notes can edit was removed. Keep its <apple-embed> marker where read showed it.");
   if (w.attached.length) warnings.push(`Attached: ${w.attached.join(", ")}.`);
-  ops.push(...(await Promise.all([...w.uploads, copyRecords(client, w.copies, noteId, now)])).flat());
+  const copied = copyRecords(client, w.copies, noteId, now), sending = Promise.allSettled([...uploads, copied.ready]);
+  ops.push(...copied.records);
   // Embeds no paragraph keeps go to the note's trash; an older version brings them back under their own ids.
   const live = new Set(slots.flatMap((s) => (s.kind === "attachment" ? [s.ref.attachmentIdentifier] : [])));
   oldSlots.forEach((s, i) => {
@@ -534,13 +580,21 @@ export async function planWrite(client: AppleClient, index: AccountIndex, noteId
     if (att?.recordChangeTag) ops.push(trashed(att));
   });
   // Search sees each embed as this write leaves it, table cells and their tags included.
-  const written = new Map<string, CloudKitRecord>([...(old?.attachmentRecords ?? [])]);
-  for (const op of ops) { const was = written.get(op.recordName); written.set(op.recordName, { ...was, recordName: op.recordName, fields: { ...was?.fields, ...op.fields } } as CloudKitRecord); }
-  const embeds = embedsOf(slots, written, (cell) => old?.cellText.get(cell) ?? (embedText("", written.get(cell)) || undefined));
+  const embedsNow = () => {
+    const written = new Map<string, CloudKitRecord>([...(old?.attachmentRecords ?? [])]);
+    for (const op of ops) { const was = written.get(op.recordName); written.set(op.recordName, { ...was, recordName: op.recordName, fields: { ...was?.fields, ...op.fields } } as CloudKitRecord); }
+    return embedsOf(slots, written, (cell) => old?.cellText.get(cell) ?? (embedText("", written.get(cell)) || undefined));
+  };
 
   const paragraphs = standing(drafts);
   const after = readLayout(paragraphs, displays).markdown;
-  return { paragraphs, text: paragraphs.map((p) => p.text).join("\n"), slots, ops, sizes, after, embeds, newTags, warnings, code: w.code || paragraphs.some((p) => p.spans.some((s) => s.literal)), sources: w.downloaded, missed: w.missed, keep: w.keep, pictures: await Promise.all(w.pictures) };
+  const plan: Plan = { paragraphs, text: paragraphs.map((p) => p.text).join("\n"), slots, ops, sizes, after, embeds: embedsNow(), newTags, warnings, code: w.code || paragraphs.some((p) => p.spans.some((s) => s.literal)), sources: w.downloaded, missed: w.missed, keep: w.keep, pictures: await Promise.all(w.pictures), sent: async () => {
+    const failed = (await sending).flatMap((r) => (r.status === "rejected" ? [r.reason] : []));
+    if (failed.length) throw failed.find(storageFull) ?? failed.find((e) => !(e instanceof Replan)) ?? failed[0];
+    // A slow site's words are here by now.
+    plan.embeds = embedsNow();
+  } };
+  return plan;
 }
 
 export const trashed = (att: CloudKitRecord): RecordUpdate => ({ recordName: att.recordName, recordType: att.recordType === "InlineAttachment" ? "InlineAttachment" : "Attachment", recordChangeTag: att.recordChangeTag!, force: true, fields: { Deleted: { value: 1 } }, parentRecordName: att.parentRecordName });

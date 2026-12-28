@@ -3,6 +3,10 @@
 ### Changed
 - Connecting an AI app again ends its earlier connection.
 - AI answers in a second or two when it adds cards, photos and files, which land right after.
+- A line meant for AI in one note no longer stops AI from changing another when it lists a folder.
+### Fixed
+- A note with a tag or a note link inside a new table reaches Apple Notes.
+- Bug fixes and improvements.
 ## 0.9.6 - 2026-12-28
 ### Added
 - AI finds and reads a note in one step: the best matches come whole.

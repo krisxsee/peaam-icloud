@@ -16,5 +16,7 @@ export const WEB_COOKIE_OPTIONS = { path: "/", httpOnly: true, sameSite: "Lax", 
 export const transferMs = (bytes: number) => 30_000 + Math.ceil(bytes / 1024 / 1024) * 6_000;
 // The longest a card's picture may take to arrive, and to reach Apple.
 export const CARD_PICTURE_MS = 15_000;
+// How long a write's reply waits for the site of a card whose look the AI has already named.
+export const CARD_PAGE_MS = 1_500;
 // The same write resent within this window counts as a retry.
 export const RETRY_MS = 10 * 60 * 1000;

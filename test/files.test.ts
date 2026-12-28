@@ -8,6 +8,7 @@ import { Readable } from "node:stream";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import sharp from "sharp";
 import { readPaper } from "../src/apple/codec/paperBundle";
+import { drain } from "../src/later";
 import { handleMcp } from "../src/mcp";
 import { accounts, grants, kept } from "../src/store";
 
@@ -26,14 +27,19 @@ function account(name = randomUUID().slice(0, 13), folder = "Ideas") {
     return now;
   };
   const asset = (bytes: Uint8Array) => { const n = files.push(bytes) - 1; return { receipt: `r${n}`, downloadURL: `${APPLE}/${name}/file/${n}`, size: bytes.length, fileChecksum: `c${n}` }; };
-  // The requests Apple got, and the kinds it never answers.
-  const requests: string[] = [], held = new Set<string>();
+  let stalled: (bytes: Uint8Array) => boolean = () => false;
+  // The requests Apple got, and the kinds it answers late, after that many ms.
+  const requests: string[] = [], held = new Map<string, number>();
   stores.set(name, async (path, body, signal) => {
     const kind = /private\/([^?]+)/.exec(path)?.[1] ?? path.split("/")[0]!;
     requests.push(kind);
-    if (held.has(kind)) await new Promise((_, no) => signal?.addEventListener("abort", () => no(signal.reason)));
+    if (held.has(kind)) await new Promise((yes, no) => { signal?.addEventListener("abort", () => no(signal.reason)); if (held.get(kind)! < Infinity) setTimeout(yes, held.get(kind)); });
     if (path.startsWith("file/")) return new Response(files[Number(path.slice(5))] as Uint8Array<ArrayBuffer>);
-    if (path === "upload") return Response.json({ singleFile: asset(new Uint8Array(await new Response(body).arrayBuffer())) });
+    if (path === "upload") {
+      const bytes = new Uint8Array(await new Response(body).arrayBuffer());
+      if (stalled(bytes)) await new Promise((_, no) => signal?.addEventListener("abort", () => no(signal.reason)));
+      return Response.json({ singleFile: asset(bytes) });
+    }
     const sent = JSON.parse(String(body)), op = /private\/([^?]+)/.exec(path)![1];
     if (op === "records/lookup") return Response.json({ records: sent.records.map(({ recordName }: Stored) => zone.get(recordName) ?? { recordName, serverErrorCode: "NOT_FOUND" }) });
     if (op === "records/modify") return Response.json({ records: sent.operations.map(({ record }: { record: Stored }) => put({ ...record, fields: { ...zone.get(record.recordName)?.fields, ...record.fields } })) });
@@ -54,7 +60,10 @@ function account(name = randomUUID().slice(0, 13), folder = "Ideas") {
   };
   put({ recordName: folder, recordType: "Folder", fields: { TitleEncrypted: { value: Buffer.from(folder).toString("base64") } } });
   const make = async (markdown: string) => {
-    const made = await call("create", { folder, markdown }), found = /note:([0-9A-F-]{36})/.exec(made.text);
+    const made = await call("create", { folder, markdown });
+    // The files land after the reply.
+    await drain(5_000);
+    const found = /note:([0-9A-F-]{36})/.exec(made.text);
     expect([made.failed, made.text.slice(0, 300), !!found]).toEqual([false, made.text.slice(0, 300), true]);
     return { reference: `note:${found![1]}`, reply: made.text, /** The reference the chat that made it goes on under. */ own: /note:[0-9A-F-]{36}@\d+/.exec(made.text)![0] };
   };
@@ -75,7 +84,7 @@ function account(name = randomUUID().slice(0, 13), folder = "Ideas") {
   const cards = () => new Map(of("Attachment").filter((r) => r.fields.URLStringEncrypted).map((r) => [decoded(r.fields.URLStringEncrypted), r]));
   /** The drawing on the page now, as stored. */
   const paper = () => readPaper(file(of("Attachment").findLast((r) => r.fields.PaperDatabase && !r.fields.Deleted?.value)!.fields.PaperDatabase.value))!;
-  return { id, zone, put, asset, call, make, text, of, file, attached, cards, paper, requests, hold: (kind: string) => held.add(kind) };
+  return { id, zone, put, asset, call, make, text, of, file, attached, cards, paper, requests, stall: (which: typeof stalled) => { stalled = which; }, hold: (kind: string, ms = Infinity) => held.set(kind, ms) };
 }
 
 beforeAll(() => {
@@ -88,17 +97,18 @@ afterAll(() => { globalThis.fetch = online; });
 
 // The web, at a public address, answering inside the test through Peaam's own download. An address it doesn't know is a 404.
 const WEB = "https://93.184.215.14";
-type Page = { status?: number; type?: string; body?: Uint8Array | string; headers?: Record<string, string>; hang?: "answer" | "body" };
+type Page = { status?: number; type?: string; body?: Uint8Array | string; headers?: Record<string, string>; hang?: "answer" | "body"; /** How long the site takes to answer, in ms. */ wait?: number };
 function web(pages: Record<string, Page>) {
   const asked: { url: string; headers: Record<string, string> }[] = [];
   const spy = spyOn(https, "request").mockImplementation(((url: URL, options: { headers: Record<string, string>; signal: AbortSignal }, answered: (res: Readable) => void) => {
     const req = new EventEmitter() as EventEmitter & { end: () => void };
-    req.end = () => {
+    req.end = async () => {
       asked.push({ url: url.href, headers: options.headers });
       const page = pages[url.pathname] ?? { status: 404, type: "text/html", body: "Not found" };
       let res: Readable | undefined;
       options.signal?.addEventListener("abort", () => (res ? res.readableEnded || res.destroy(new Error("aborted")) : req.emit("error", new Error("aborted"))));
       if (page.hang === "answer") return;
+      if (page.wait) await new Promise((done) => setTimeout(done, page.wait));
       const body = Buffer.from(page.body ?? "");
       res = page.hang === "body" ? new Readable({ read() {} }) : Readable.from(body.length ? [body] : []);
       answered(Object.assign(res, { statusCode: page.status ?? 200, headers: { "content-type": page.type ?? "text/plain", ...page.headers } }));
@@ -339,6 +349,68 @@ describe("preview cards", () => {
       }
     } finally { fast.mockRestore(); soon.mockRestore(); site.stop(); }
   });
+});
+
+describe("replies that wait for nothing", () => {
+  const timed = async <T>(work: Promise<T>) => { const began = performance.now(), got = await work; return [got, performance.now() - began] as const; };
+  const big = (name: string) => `![Hotel ${name}](${WEB}/${name} "large")`;
+
+  test("six big cards, a photo and a drawing answer within 2 seconds while pictures and uploads are slow, and all land after it (51.7)", async () => {
+    const names = ["a", "b", "c", "d", "e", "f"], photo = await png(640, 480);
+    const site = web({ "/view.png": { type: "image/png", body: photo }, ...Object.fromEntries(names.flatMap((n) => [[`/${n}`, { ...html(`<title>Page ${n}</title><meta property="og:description" content="Rooms of ${n}"><meta property="og:image" content="${WEB}/${n}.png">`), wait: n === "f" ? 2_500 : 200 }], [`/${n}.png`, { type: "image/png", body: photo, wait: 1_000 }]])) });
+    try {
+      const it = account();
+      await it.make("# Old\nx");
+      it.hold("upload", 1_000);
+      const [made, took] = await timed(it.call("create", { folder: "Ideas", markdown: `# Hotels\n${names.map(big).join("\n")}\n![View.png](${WEB}/view.png)\n<svg viewBox="0 0 768 200"><circle cx="100" cy="100" r="40"/></svg>` }));
+      expect([made.failed, took < 2_000, it.of("Note").length, made.text.includes(`slow: ${WEB}/f.`)]).toEqual([false, true, 1, true]);
+      const now = await it.text(/note:[0-9A-F-]{36}/.exec(made.text)![0]);
+      expect([names.every((n) => now.includes(big(n))), /!\[View\.png\]\(attachment:/.test(now), now.includes("![Drawing]")]).toEqual([true, true, true]);
+      expect(names.map((n) => { const { fields } = it.cards().get(`${WEB}/${n}`)!; return [fields.PreviewImages.value.length, Buffer.from(fields.SummaryEncrypted.value, "base64").toString(), Buffer.from(fields.MetadataData.value, "base64").toString()]; })).toEqual(names.map((n) => [1, `Rooms of ${n}`, '{"small_icons":false}']));
+      // The words a slow site sent later are found.
+      expect((await it.call("search", { query: "Rooms of f" })).text).toContain("Hotels");
+      expect(it.requests.filter((r) => r === "assets/upload").length).toBeLessThan(9);
+    } finally { site.stop(); }
+  }, 20_000);
+
+  test("a big card of a slow site whose page turns out dead: the reply names the site, the card lands as a plain link, and the next reply says so once (34.11)", async () => {
+    const site = web({ "/fine": html("<title>Fine</title>"), "/gone": { status: 404, type: "text/html", body: "No", wait: 2_500 } });
+    try {
+      const it = account(), { reference } = await it.make("# Trip\nx");
+      const [edited, took] = await timed(it.call("edit", { reference, edits: [{ new: `${big("fine")}\n${big("gone")}` }] }));
+      expect([edited.failed, took < 2_000, edited.text.includes(`slow: ${WEB}/gone.`)]).toEqual([false, true, true]);
+      const next = (await it.call("read", { reference })).text, after = (await it.call("read", { reference })).text;
+      expect([next.includes(`\n[Hotel gone](${WEB}/gone)`), next.includes(big("fine")), next.match(/Kept as plain links, not attached: [^\n]*gone/g)?.length, /Kept as plain links/.test(after)]).toEqual([true, true, 1, false]);
+      expect(site.asked.map((a) => a.url).sort()).toEqual([`${WEB}/fine`, `${WEB}/gone`]);
+    } finally { site.stop(); }
+  }, 20_000);
+
+  test("Apple never takes one of two files: the note lands with the other, once uploaded, and the next reply names the one that stays a link (34.12)", async () => {
+    const limit = AbortSignal.timeout, soon = spyOn(AbortSignal, "timeout").mockImplementation((ms) => limit.call(AbortSignal, ms > 30_000 ? 300 : ms));
+    const site = web({ "/big.pdf": { ...pdf, body: Buffer.concat([PDF, Buffer.alloc(100, 32)]) }, "/small.pdf": pdf });
+    try {
+      for (const tool of ["create", "edit"]) {
+        const it = account(), { reference } = await it.make("# Old\nx"), files = `![Big.pdf](${WEB}/big.pdf)\n![Small.pdf](${WEB}/small.pdf)`;
+        it.stall((bytes) => bytes.length > PDF.length);
+        const said = await it.call(tool, tool === "create" ? { folder: "Ideas", markdown: `# Trip\n${files}` } : { reference, edits: [{ new: files }] }), id = /note:[0-9A-F-]{36}/.exec(said.text)![0];
+        const next = (await it.call("read", { reference: id })).text;
+        expect([tool, said.failed, next.includes(`[Big.pdf](${WEB}/big.pdf)`), /!\[Small\.pdf\]\(attachment:/.test(next), /not attached: [^\n]*big\.pdf/.test(next)]).toEqual([tool, false, true, true, true]);
+        expect(it.requests.filter((r) => r === "upload").length).toBe(2);
+      }
+    } finally { soon.mockRestore(); site.stop(); }
+  }, 20_000);
+
+  test("a search while another note is still saving waits at most 2 seconds and names the change on its way (51.8)", async () => {
+    const site = web({ "/slow.pdf": pdf });
+    try {
+      const it = account(), { reference } = await it.make("# Trip\nx");
+      it.hold("upload", 4_000);
+      expect((await it.call("edit", { reference, edits: [{ new: `![Slow.pdf](${WEB}/slow.pdf)` }] })).failed).toBe(false);
+      const [found, took] = await timed(it.call("search", { query: "trip" }));
+      expect([found.text.includes(reference), took < 2_500, /slow to take this earlier change/.test(found.text)]).toEqual([true, true, true]);
+      await drain(5_000);
+    } finally { site.stop(); }
+  }, 20_000);
 });
 
 const INK = ["pen", "monoline", "pencil", "marker", "fountain", "watercolor", "crayon"] as const;

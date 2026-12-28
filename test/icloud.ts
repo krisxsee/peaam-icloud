@@ -75,8 +75,13 @@ export function icloud(name: string) {
     if (op === "records/modify") gate.notes.push(sent.operations.filter(({ record }: { record: Stored }) => record.recordType === "Note").length);
     // Apple turns down a save when the note changed a moment before, as when another chat moves it.
     if (op === "records/modify" && gate.refuse > 0 && gate.refuse--) return Response.json({ records: sent.operations.map(({ record }: { record: Stored }) => ({ recordName: record.recordName, serverErrorCode: "CONFLICT", reason: "record changed" })) });
+    // Apple turns down a batch where a record points to one that comes after it.
+    if (op === "records/modify") {
+      const all: Stored[] = sent.operations.map((o: { record: Stored }) => o.record), broken = all.find((r, i) => Object.values(r.fields ?? {}).some((f) => !zone.has(f?.value?.recordName) && all.findIndex((o) => o.recordName === f?.value?.recordName) > i));
+      if (broken) return Response.json({ records: all.map((r) => ({ recordName: r.recordName, ...(r === broken ? { serverErrorCode: "VALIDATING_REFERENCE_ERROR", reason: "Record inserted with broken validating reference, rejecting update" } : { serverErrorCode: "ATOMIC_ERROR", reason: "One or more parts of an atomic batch failed" }) })) });
+    }
     if (op === "records/modify") return Response.json({ records: sent.operations.map(({ operationType, record }: { operationType: string; record: Stored }) => operationType === "forceDelete" ? put({ recordName: record.recordName, deleted: true, fields: {} } as unknown as Stored) : put({ ...record, fields: { ...zone.get(record.recordName)?.fields, ...record.fields } })) });
-    if (op === "assets/upload") return Response.json({ tokens: [{ url: `${APPLE}/${name}/upload` }] });
+    if (op === "assets/upload") return Response.json({ tokens: sent.tokens.map((t: object) => ({ ...t, url: `${APPLE}/${name}/upload` })) });
     if (op === "assets/rereference") return Response.json({ assets: sent.assets.map((a: { recordName: string; fieldName: string }) => ({ ...zone.get(a.recordName)!.fields[a.fieldName].value })) });
     return Response.json({ zones: [{ records: [...zone.values()].filter((r) => r.seq > Number(sent.zones[0].syncToken ?? 0)), syncToken: String(seq), moreComing: false }] });
   });
@@ -143,7 +148,7 @@ export const body = (reply: string) => reply.slice(reply.indexOf("\n\n") + 2).re
 // An edit's own time and the one that undoes it.
 export const times = (reply: string) => (reply.match(/\d{4}-\d\d-\d\dT[\d:]{8}Z/g) ?? []).slice(-2);
 // The web: what each address serves. An address it doesn't know is dead.
-export type Served = { name?: string; bytes?: Uint8Array; uti?: string; page?: { title: string; summary?: string; cover?: Awaited<ReturnType<typeof cardPicture>> } };
+export type Served = { name?: string; bytes?: Uint8Array; uti?: string; page?: { title: string; summary?: string; cover?: () => Promise<Awaited<ReturnType<typeof cardPicture>>> } };
 export const served = (at: Record<string, Served>) => spyOn(web, "fetchAddress").mockImplementation(async (url, name, _photo, save) => {
   const it = at[url], file = { name: name ?? it?.name ?? "", uti: it?.uti ?? "public.plain-text", bytes: it?.bytes ?? new TextEncoder().encode("Pack the adapter") };
   if (!it) return { kind: "page", title: "", unreachable: "404 Not Found" };

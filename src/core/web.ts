@@ -69,7 +69,7 @@ async function destination(url: URL): Promise<LookupAddress[]> {
 class Answered extends EditRefused {
   constructor(readonly status: number) { super(`That address answered ${status}.`); }
 }
-/** What a site answered, with its body still on the way: `read` takes it whole or, for a page, up to the limit. */
+/** What a site answered, with its body still on the way: `read` takes it whole or, for a page, its head, up to the limit. */
 type Answer = { status: number; location?: string; contentType: string; sentName: string; read: (limit: number, cut?: boolean) => Promise<Uint8Array>; drop: () => void };
 
 function requestOnce(url: URL, pinned: LookupAddress[], until?: AbortSignal): Promise<Answer> {
@@ -99,12 +99,14 @@ function requestOnce(url: URL, pinned: LookupAddress[], until?: AbortSignal): Pr
         timer = setTimeout(end, transferMs(cut ? 0 : Math.min(length || 0, limit)));
         try {
           const chunks: Buffer[] = [];
-          let room = limit;
+          let room = limit, tail = "";
           for await (const chunk of res as AsyncIterable<Buffer>) {
             if (chunk.length > room && !cut) throw tooBig();
             chunks.push(chunk.subarray(0, room));
             room -= chunk.length;
-            if (room <= 0 && cut) break;
+            if (!cut) continue;
+            tail = tail.slice(-6) + chunk.toString("latin1").toLowerCase();
+            if (room <= 0 || tail.includes("</head")) break;
           }
           if (ending.signal.aborted || (!cut && length > limit - room)) throw new Error("Cut off");
           return Buffer.concat(chunks);
@@ -189,18 +191,23 @@ const isHtml = (contentType: string) => /^text\/html|^application\/xhtml\+xml/i.
 
 /** A file from the web, named and typed, with its size in pixels when it is a picture. */
 export type WebFile = { name: string; uti: string; bytes: Uint8Array; width?: number; height?: number };
-/** A page, or a file as `save` left it. `unreachable` says why nothing usable is there, `note` what a card lacks, `summary` and `cover` what it shows. */
-export type Fetched<T> = { kind: "page"; title: string; unreachable?: string; note?: string; summary?: string; cover?: Cover } | { kind: "file"; name: string; uti: string; pixels?: string; saved: T };
+/** A page, or a file as `save` left it. `unreachable` says why nothing usable is there, `note` what a card lacks, `summary` and `cover` what it shows, the picture loaded when asked for. */
+export type Fetched<T> = { kind: "page"; title: string; unreachable?: string; note?: string; summary?: string; cover?: () => Promise<Cover | undefined> } | { kind: "file"; name: string; uti: string; pixels?: string; saved: T };
 
 // What a site's interface answers, rather than a document someone keeps.
 const isData = (contentType: string) => /^application\/(?:[\w.-]+\+)?(?:json|xml)\b|^text\/(?:plain|xml)\b/i.test(contentType);
-/** What an address serves, in one fetch. With `photo`, a page gives the picture it declares for link previews. With `card` "any", a file is shown as a card too; with "data", only data like JSON is. A file stays in memory only until `save` is done. */
-export async function fetchAddress<T>(url: string, name: string | undefined, photo: boolean, save: (file: WebFile) => Promise<T>, card: "any" | "data" | false = false): Promise<Fetched<T>> {
-  const page = (title: string, more: { unreachable?: string; note?: string; summary?: string; cover?: Cover } = {}) => ({ kind: "page" as const, title, ...more });
+/** What an address serves, in one fetch. With `photo`, a page gives the picture it declares for link previews. With `card` "any", a file is shown as a card too; with "data", only data like JSON is. A file stays in memory only until `save` is done, and `sent` when it goes on past the answer. */
+export async function fetchAddress<T>(url: string, name: string | undefined, photo: boolean, save: (file: WebFile) => Promise<T>, card: "any" | "data" | false = false, sent?: (saved: T) => Promise<unknown>): Promise<Fetched<T>> {
+  const page = (title: string, more: Omit<Fetched<T> & { kind: "page" }, "kind" | "title"> = {}) => ({ kind: "page" as const, title, ...more });
+  const held = (file: Answer & { url: URL }, name: string | undefined, picture: boolean) => new Promise<Fetched<T>>((done, fail) => void holding(async () => {
+    const got = await take(file, name, save, picture);
+    done(got);
+    if (got.kind === "file") await sent?.(got.saved);
+  }).catch(fail));
   try {
     const got = await answer(url);
     if (!isHtml(got.contentType) && !photo && (card === "any" || (card === "data" && isData(got.contentType)))) { got.drop(); return page(""); }
-    if (!isHtml(got.contentType)) return await holding(async () => take(got, name, save, false));
+    if (!isHtml(got.contentType)) return await held(got, name, false);
     const { title: read, declared } = readHead(new TextDecoder().decode(await got.read(PAGE_LIMIT, true)));
     // A title in an encoding this can't read says nothing about the page.
     const garbled = read.includes("\ufffd"), title = garbled ? "" : read;
@@ -209,12 +216,12 @@ export async function fetchAddress<T>(url: string, name: string | undefined, pho
     const home = /^\/[^/]*\/?$/.test(got.url.pathname) && !got.url.search;
     if (!garbled && !home && (!bare(title) || got.url.hostname.split(".").some((label) => bare(label) === bare(title)))) return page(title, { unreachable: "The page there is empty: it names only its site." });
     const picture = declared.get("og:image") || declared.get("twitter:image"), summary = garbled ? undefined : declared.get("og:description") ?? declared.get("description");
-    if (!photo) return page(title, { summary, cover: await coverOf(picture, got.url) });
+    if (!photo) return page(title, { summary, cover: () => coverOf(picture, got.url) });
     const none = page(title, { note: "that page names no photo that loads" });
     if (!picture || !URL.canParse(picture, got.url.href)) return none;
     try {
       const file = await answer(new URL(picture, got.url).href);
-      return await holding(async () => take(file, name || title || undefined, save, true));
+      return await held(file, name || title || undefined, true);
     } catch (e) {
       if (e instanceof EditRefused) return none;
       throw e;

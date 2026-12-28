@@ -8,6 +8,7 @@ import { HASHTAG_RE, parseNoteMarkdown, plainAt } from "../apple/codec/parseNote
 import { DIVIDER } from "../apple/codec/uti";
 import { CARD_EMBED, DRAWING_EMBED, DRAWING_LINE, EditRefused, evenRows, Fault, FILE_EMBED, MARKER_EMBED, markerType } from "./edit";
 import { blocks, carry, carryRange, isTable, sameRuns, tableRuns, versionOf, type Line } from "./layout";
+import type { Loading } from "./plan";
 import type { LinkTarget } from "./records";
 import { eachInTurn } from "./worker";
 
@@ -40,6 +41,8 @@ export type DraftContext = {
   tagsReady: boolean;
   /** Ids given to files from the web by address, so a write that goes again after Apple refused it names them the same. */
   fileIds?: Map<string, string[]>;
+  /** What each web address gave, so a write that goes again neither downloads nor uploads twice. */
+  loaded?: Map<string, Loading>;
 };
 
 // [[Title|note:<id>]] picks one note among several with that title; the words before the bar are the title.

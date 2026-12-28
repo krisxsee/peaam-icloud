@@ -11,6 +11,13 @@ import { OTHER, words, unpack, fresh, served, shownRows, asTable, useApple } fro
 useApple();
 
 
+test("a new table with a tag, a note link and a web link in its cells lands in a new note and in one already there (21.9)", async () => {
+  const { call, make, text } = fresh(), bags = await make("# Bags\nCoat"), table = "| City | More |\n| - | - |\n| Nara #trip | [[Bags]] |\n| Kobe | [Policy](https://peaam.com/privacy.html) |";
+  const made = await make(`# Plan\n${table}`), added = await make("# Old\nx");
+  expect((await call("edit", { reference: added, edits: [{ new: table }] })).failed).toBe(false);
+  for (const note of [made, added]) expect((await text(note)).replace(`\\|${bags}]]`, "]]")).toContain(table.split("\n").slice(2).join("\n"));
+});
+
 rule("a table keeps every cell and style while rows and columns come, go and change (20.3, 21.3, 21.4)", 30, async (r, size) => {
   const cell = () => (r.n(6) ? words(r, 1 + r.n(3)) : ""), { call, make, text } = fresh();
   const width = 2 + r.n(4);
@@ -84,7 +91,7 @@ test("a link card is stored as a device stores it: its picture as PNG up to 1024
   expect((await cardPicture(await sized(8064, 6048))).width).toBe(1024);
   await expect(cardPicture(await sized(8064, 6300))).rejects.toThrow();
   const [wide, bare, map, store] = ["https://peaam.com/a", "https://news.ycombinator.com/", "https://maps.apple.com/?q=Lisbon", "https://apps.apple.com/app/id1"];
-  const site = served({ [wide!]: { page: { title: "Wide", summary: "Notes", cover } }, [bare!]: { page: { title: "Bare" } }, [map!]: { page: { title: "Map" } }, [store!]: { page: { title: "App" } } });
+  const site = served({ [wide!]: { page: { title: "Wide", summary: "Notes", cover: async () => cover } }, [bare!]: { page: { title: "Bare" } }, [map!]: { page: { title: "Map" } }, [store!]: { page: { title: "App" } } });
   try {
     const { make, text, records, used } = fresh();
     await used();

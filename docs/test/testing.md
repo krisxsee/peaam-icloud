@@ -4,7 +4,7 @@ Four tests prove that [requirements.md](../requirements.md) holds.
 | Test | Question | When | Time |
 |---|---|---|---|
 | `bun test` | Does Peaam's own code work, such as joining the user's edits with the AI's? It runs the real code, so the answer is reliable. | On each push, by itself | 35 seconds |
-| `bun run check` | Does Apple accept and save the note? Only real Apple Notes can tell. | Before a release, by hand | 1 minute |
+| `bun run check` | Does Apple accept and save the note? Only real Apple Notes can tell. | Before a release, by hand | 2 minutes |
 | `bun run chat` | Chat: does a real AI, given the user's words, leave the right note and say what is true? A script judges. | When the user asks, by hand | About 10 seconds a case on the cheapest model |
 | [User journays](<user journays.md>) | Does a real AI understand people and get it right the first time? | When the user asks, by hand | 30 minutes at most |
 
@@ -40,13 +40,13 @@ On 3 notes. `bun run check rich`, `linked` or `cut` runs one of them alone.
 - Three services work on copies of the local data: one for the AI, one as the phone, one that is stopped mid-write. The local service first asks Apple for what changed since the last run, once for all three, and keeps it for the next run.
 - **Rich:** every kind of text, list, table, file, card and drawing Format, Files and Draw name. It is written, edited in one call, sent twice, undone and redone, and the phone reads each step. A line typed on the phone survives an undo sent twice and an AI's rewrite, and stands once when the AI writes it too. The AI and the phone write at once, and each change lands once.
 - **Linked:** links to the rich one and back. Its folder is deleted, and the note comes back whole. In a private folder it stays closed to every tool, and once the user deletes it there, the AI can't bring it back.
-- **Cut:** its service is stopped right after it answers the new note, and again during an edit. Sent again, each is there once and whole.
+- **Cut:** its service is stopped right after it answers the new note, and again while an edit's card still loads. Sent again, each is there once and whole.
 - **Together**, in a full run: the rich note is renamed, moved and found, and the link to it follows.
 - No title or text reaches the log.
 - The run's calls and requests to Apple join the call log of the local data, and its last line says how many there were.
 - A piece added to the requirements joins the rich note.
 - Any broken rule turns the run red and names the check, what was expected, what came, and whose fault it is: Apple's when Apple refused the call, else Peaam's.
-- At 1 minute the run stops, turns red and names the checks it did not finish.
+- At 2 minutes the run stops, turns red and names the checks it did not finish.
 - No verdict: only Apple failed, a site the files come from is down, or another run is going.
 - The notes stay in one folder until the next run, to open in Notes on Mac, iPhone and iPad.
 ## Chat tests
@@ -124,7 +124,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 8.3  |                                            | "Yesterday"                                                                                                         | The user's day, also when the AI sends no time zone and across a clock change                | Chat, Auto             |
 | 8.4  |                                            | Each file type in turn                                                                                              | Only notes holding that kind                                                                 | Chat, Auto             |
 | 8.5  |                                            | Nothing passed                                                                                                      | Folders, tags in use and newest notes                                                        | Chat, Auto             |
-| 8.6  |                                            | A whole folder skimmed                                                                                              | Each note in two lines, the folder's own path said once                                      | Chat, Auto             |
+| 8.6  |                                            | A whole folder skimmed                                                                                              | Each note in one line with none of its text, the folder's own path said once                                      | Chat, Auto             |
 | 9.1  | **Find words inside files**                | A word only in a photo, scan or PDF                                                                                 | Found, and the file is named                                                                 | Chat                   |
 | 9.2  |                                            | A file changed on the phone                                                                                         | New words are found                                                                          | Chat, Regression       |
 | 9.3  |                                            | Handwriting                                                                                                         | Found when Apple read it, else AI looks at the page                                          | Chat                   |
@@ -198,6 +198,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 21.6 |  | A big table becomes one per city, then one again with a new column | The same rows, each once, with their styles | Chat |
 | 21.7 |  | A table becomes a checklist with some items done, then a table again | Every row and every done state is back | Chat |
 | 21.8 |  | The change stands next to cells with two lines, a \ | sign, an emoji and Arabic | Chat, Auto |
+| 21.9 |  | A new table with a tag, a note link and a web link in its cells, in a new note and added to one | Both notes land whole | Auto, Regression |
 | 22.1 | **Live math and budgets** | Three prices change, and the budget outside the table depends on them | Rows, subtotals and the total agree in both currencies | Chat, Auto |
 | 22.2 |  | Percentages and two currencies | Right results | Chat |
 | 22.3 |  | The user changes a number on the phone | Notes recalculates | Chat, Auto |
@@ -384,6 +385,8 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 51.6 |                                | Apple takes long to save                                                           | The reply comes without waiting and says the change is on its way   | Chat, Auto        |
 | 51.7 |  | Six big cards, a photo and a drawing, while sites send pictures slowly and Apple takes files slowly | The reply comes within 2 seconds, and all of them land after it | Auto |
 | 51.8 |  | A search while another note is still saving | Waits at most 2 seconds and names the change on its way | Auto |
+| 51.9 |  | A folder is deleted while Apple is slow, then asked for by name | It is gone in the next reply | Auto, Regression |
+| 51.10 |  | Apple refuses a change twice before taking it, and the note is read meanwhile | The read waits and shows the change | Auto |
 | 52.1 | **Native look**                | Light and dark, iPhone, iPad, Mac                                                  | Looks as if made by hand                                            | By a person       |
 | 52.2 |                                | 100 edits from both sides                                                          | Still opens, syncs and edits                                        | None              |
 | 52.3 |                                | The user types, ticks, resizes and draws in an AI-written note on a Mac and iPhone | Every part edits by hand and Notes never crashes                    | By a person       |

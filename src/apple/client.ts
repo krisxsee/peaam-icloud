@@ -132,6 +132,9 @@ const busy = (res: Response, data: any, body: any): boolean =>
 const answerOf = (res: Response, data: any): string =>
   String(data?.serverErrorCode ?? [data?.records, data?.zones, data?.assets].flatMap((l) => (Array.isArray(l) ? l : [])).find((r) => r?.serverErrorCode)?.serverErrorCode ?? (res.ok ? "ok" : res.status));
 
+/** A file waiting for the address it uploads to. */
+type Wanted = { token: { recordName: string; recordType: string; fieldName: string }; done: (url: string) => void; fail: (e: unknown) => void };
+
 export type ModifyResult = { recordName: string; ok: true; record: CloudKitRecord } | { recordName: string; ok: false; code: string; reason: string };
 
 export class AppleClient {
@@ -354,11 +357,35 @@ export class AppleClient {
     );
   }
 
+  private wanted: Wanted[] = [];
+  private asking = false;
+  // Addresses to upload to, one request at a time: those wanted meanwhile go together in the next. When Apple refuses several, each asks alone.
+  private async askUrls() {
+    this.asking = true;
+    await Bun.sleep(0);
+    while (this.wanted.length) await this.urlsFor(this.wanted.splice(0, 50));
+    this.asking = false;
+  }
+  private async urlsFor(all: Wanted[]): Promise<void> {
+    const alone = () => Promise.all(all.map((w) => this.urlsFor([w])));
+    try {
+      const { tokens } = await this.ck("assets/upload", { tokens: all.map((w) => w.token), zoneID: NOTES_ZONE });
+      const urls = all.map(({ token }) => (all.length === 1 ? tokens?.[0] : tokens?.find((t: any) => t.recordName === token.recordName && t.fieldName === token.fieldName))?.url);
+      if (urls.every((u): u is string => typeof u === "string")) all.forEach((w, i) => w.done(urls[i]!));
+      else if (all.length > 1) await alone();
+      else throw new CloudKitError(200, undefined, "No upload URL returned");
+    } catch (e) {
+      if (all.length > 1 && e instanceof CloudKitError && !busyAnswer(e) && !storageFull(e)) await alone();
+      else for (const w of all) w.fail(e);
+    }
+  }
+
   // Uploads an asset: get a signed URL for the record field, POST the bytes, put the receipt in the record.
   async uploadAsset(input: { recordName: string; recordType: string; fieldName: string; bytes: Uint8Array | Promise<Uint8Array>; /** How long Apple has to take it. */ wait?: number }): Promise<Record<string, unknown>> {
-    const data = await this.ck("assets/upload", { tokens: [{ recordName: input.recordName, recordType: input.recordType, fieldName: input.fieldName }], zoneID: NOTES_ZONE });
-    const url = data?.tokens?.[0]?.url;
-    if (typeof url !== "string") throw new CloudKitError(200, undefined, "No upload URL returned");
+    const url = await new Promise<string>((done, fail) => {
+      this.wanted.push({ token: { recordName: input.recordName, recordType: input.recordType, fieldName: input.fieldName }, done, fail });
+      if (this.wanted.length === 1 && !this.asking) void this.askUrls();
+    });
     const bytes = await input.bytes;
     const t0 = performance.now();
     const slow = (answer: string | number) => { const ms = Math.round(performance.now() - t0); if (answer !== 200 || ms > 2000) console.warn(`[apple] ${supportCode(this.accountId)} ${answer} upload ${Math.ceil(bytes.length / 1024)}KB ${ms}ms`); };

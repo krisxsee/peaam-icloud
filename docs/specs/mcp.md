@@ -18,8 +18,8 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - Many items answer one by one. Edits to one note land as one write.
 - A write answers once it is checked, and says it is on its way. Card pictures, copied files and uploads reach Apple after the answer, before the note. A move with a rename, or a new folder, answers when done.
 - A named card with a size waits up to 1.5 seconds for its site. The reply names a site that hasn't answered. When the page then turns out dead, the card lands as a plain link, and the next reply says so.
-- A write not ready after 5 seconds, such as one with a big file, answers that it goes on by itself. The reply to the next call says how it went.
-- The next call waits for earlier changes, so it sees them: up to 40 seconds for a note it names by id, 2 for any other. Past that, the reply names the change still on its way.
+- A write not ready after 5 seconds, such as one with a big file, answers that it goes on by itself, a new note with its id. The reply to the next call says how it went.
+- The next call waits for earlier changes, so it sees them: up to 40 seconds for a note it names by id and for a folder change when it names a folder or a title, 2 for any other. Past that, the reply names the change still on its way.
 - A change that failed after its answer is told once, in the reply to the next call. One that went in differently is told once, in the reply to the next call that names or shows that note.
 - A refusal names the fix. Every other reply ends by telling the AI to answer from the notes given in full, and to call again when the user writes next.
 - While an account loads for the first time, a search, or a folder or title not known yet, waits up to 10 seconds for it. Past that, search shows what has come, and shared folders take notes at once. A folder Apple hasn't sent yet is never made anew: the reply says how far the loading is and names the folders open now.
@@ -36,7 +36,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 ### search
 `{query?, folder?, after?, before?, type?, related?, cursor?}`
 - `query` takes up to 1,000 characters.
-- 25 notes per page, 100 when no words are given, best first, each with an excerpt and up to 3 files that match, by kind, name and the words found in them.
+- 25 notes per page, best first, each with an excerpt and up to 3 files that match, by kind, name and the words found in them. Without words, 100 per page, newest first, with title, folder and time and none of their text.
 - The first page brings the whole text of the best matches, about 10,000 characters and at most 12 notes together, as `read` with `attachments: false`. A best match whose title holds every word comes at any length, up to one part. One that can't be opened stays in the list with its excerpt. A better match that doesn't come whole is named above those that do.
 - A match comes whole when it holds at least half as much of the query as the fullest match, rare words counting more, a telling word no better match holds, or a title made of the query's words. The others come as excerpts.
 - When `query` holds the whole title of one of the 12 best matches, only the notes it names so come with their text. The others on that page show title, folder and time. A one-word title counts when it is the whole query.
@@ -58,7 +58,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - When a device changed a note since the AI's last write, the read lists those lines until a read has shown the note whole with them, so the AI keeps them and parts texts that ran together. A line whose numbers only changed format, as a device writes its math answers, is not listed.
 - A long note comes in parts of about 40,000 characters, each with the cursor for the next.
 - Several notes share one part with their files. Notes that don't fit whole with their files are named to read next.
-- A folder lists its notes, 100 per page, newest made first, so none is skipped while notes change. Its own path heads the list, and only notes in its subfolders name theirs. A note of files alone opens with the words Apple read in them.
+- A folder lists its notes, 100 per page, newest made first, so none is skipped while notes change. Its own path heads the list, and only notes in its subfolders name theirs. Each note is one line: title, time, tags and how many files of each kind, with none of its text.
 - `guide:drawing` returns the drawing guide, with no sign-in.
 ### create
 `{markdown? | notes?, folder?}`

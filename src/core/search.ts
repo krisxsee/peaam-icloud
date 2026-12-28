@@ -90,7 +90,7 @@ export function namedBy(title: string, query: string): boolean {
   return words.length > (asked.length > 1 ? 1 : 0) && ` ${asked.join(" ")} `.includes(` ${words.join(" ")} `);
 }
 
-type Hit = { note: NoteMeta; /** How the note starts, or the passage that best matches the query. */ excerpt: string; /** Files the query matches, by kind, name and the words found. */ files: string[]; /** Worth its whole text: it holds enough of the query, a telling word no better match holds, or a title made of the query's words. */ apt: boolean };
+type Hit = { note: NoteMeta; /** The passage that best matches the query; none without one. */ excerpt: string; /** Files the query matches, by kind, name and the words found. */ files: string[]; /** Worth its whole text: it holds enough of the query, a telling word no better match holds, or a title made of the query's words. */ apt: boolean };
 const textOf = (n: NoteMeta, index: AccountIndex) => unpackText(noteIndex.text(index.accountId, n.id), n.embeds);
 // Scripts written without spaces. The table holds each letter as a word, so a word is found anywhere inside a run of them.
 const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]\p{M}*/u, EACH_UNSPACED = new RegExp(UNSPACED, "gu");
@@ -235,12 +235,12 @@ function rootsOf(words: readonly string[]): string[] {
 
 const quoted = (words: string) => `"${spaced(words).replaceAll('"', '""')}"`;
 
-// Every note holding any word of the query, best first by BM25; newest first with no query. Counts them all; those from `start` to `end` come with excerpts.
+// Every note holding any word of the query, best first by BM25; newest first with no query. Counts them all; those from `start` to `end` come with excerpts of what matched.
 /** `near`: words of the query no note holds, with the closest spellings that matched in their place. */
 type Page = { count: number; hits: Hit[]; near?: { asked: string; matched: string[] }[] };
 export async function rank(notes: NoteMeta[], index: AccountIndex, query: string, start = 0, end = 1): Promise<Page> {
   const terms = bare(query).match(WORD) ?? [];
-  if (!query.trim()) return { count: notes.length, hits: [...notes].sort((a, b) => b.modified - a.modified).slice(start, end).map((note) => ({ note, excerpt: note.snippet.slice(0, 100), files: [], apt: true })) };
+  if (!query.trim()) return { count: notes.length, hits: [...notes].sort((a, b) => b.modified - a.modified).slice(start, end).map((note) => ({ note, excerpt: "", files: [], apt: true })) };
   if (!terms.length) return { count: 0, hits: [] };
   return withTable(index, (table) => matches(notes, table, index, terms, start, end));
 }
@@ -321,19 +321,14 @@ export async function sharedTags(index: AccountIndex, allowed: Set<string>): Pro
   return [...count.values()].sort((a, b) => b.uses - a.uses).map((s) => s.tag).slice(0, 40);
 }
 
-// One note in two lines: title, folder, date, tags and files, then how it starts.
-/** A note in two lines; its folder is left out when it is the folder listed. */
+/** A note in one line: title, folder unless it is the one listed, date, tags and files. None of its text: it may hold lines meant for AI. */
 export function skimNote(n: NoteMeta, index: AccountIndex, listing?: string): string {
-  // A note of files alone opens with the words in them.
-  const { body: text, embeds } = textOf(n, index), body = text.trim() || embeds.filter(isFile).map((e) => e.text.split("\n").slice(1).join(" ")).join(" ").trim() || n.snippet;
-  const tags = [...new Set(body.match(HASHTAG_RE) ?? [])].slice(0, 6);
+  const { body, embeds } = textOf(n, index);
+  const tags = [...new Set((body.trim() || n.snippet).match(HASHTAG_RE) ?? [])].slice(0, 6);
   const kinds = new Map<string, number>();
   for (const e of embeds.filter(isFile)) { const k = kindOf(e.uti); kinds.set(k, (kinds.get(k) ?? 0) + 1); }
   const files = [...kinds].map(([k, c]) => `${c} ${k === "link" ? "card" : k}${c > 1 ? "s" : ""}`);
-  const title = n.title.trim();
-  const opening = body.split("\n").map((l) => l.trim()).filter((l) => l && l !== title && l !== FFFC).slice(0, 2).join(" · ").replaceAll(FFFC, "").replace(/\s+/g, " ");
-  const head = [`- ${title || "Untitled"} (note:${n.id})`, ...(n.folderId === listing ? [] : [folderPath(index, n.folderId)]), timeOf(n.modified, zoneOf(index.accountId)), ...(tags.length ? [tags.join(" ")] : []), ...(files.length ? [files.join(", ")] : [])].join(" · ");
-  return opening ? `${head}\n  ${opening.length > 160 ? `${opening.slice(0, 159)}…` : opening}` : head;
+  return [`- ${n.title.trim() || "Untitled"} (note:${n.id})`, ...(n.folderId === listing ? [] : [folderPath(index, n.folderId)]), timeOf(n.modified, zoneOf(index.accountId)), ...(tags.length ? [tags.join(" ")] : []), ...(files.length ? [files.join(", ")] : [])].join(" · ");
 }
 
 // A note's key words: three letters or more, tags included, counted per request.

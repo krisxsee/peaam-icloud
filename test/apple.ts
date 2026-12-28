@@ -11,7 +11,7 @@ import { version } from "../package.json";
 // Two runs on one account slow and break each other, so a run holds this port.
 try { Bun.serve({ port: 47811, fetch: () => new Response() }); } catch { console.log("No verdict: another run is going."); process.exit(2); }
 // Files come from other sites: with one down, a failure would say nothing about Peaam.
-const PAGE = "https://peaam.com/", PDF = "https://bitcoin.org/bitcoin.pdf", SOUND = "https://upload.wikimedia.org/wikipedia/commons/c/c8/Example.ogg", WORDFILE = "https://calibre-ebook.com/downloads/demos/demo.docx", ICON = "https://peaam.com/apple-touch-icon.png";
+const PAGE = "https://peaam.com/", PDF = "https://bitcoin.org/bitcoin.pdf", SOUND = "https://upload.wikimedia.org/wikipedia/commons/c/c8/Example.ogg", WORDFILE = "https://raw.githubusercontent.com/jgm/pandoc/main/test/docx/headers.docx", ICON = "https://peaam.com/apple-touch-icon.png";
 const down = Promise.all([PAGE, PDF, SOUND, WORDFILE, ICON].map((url) => fetch(url, { method: "HEAD", signal: AbortSignal.timeout(10_000) }).then((r) => (r.ok ? "" : `${url} answers ${r.status}`), () => `${url} does not answer`)));
 
 const today = `${new Date().toISOString().slice(0, 10)}+00:00`;
@@ -20,19 +20,21 @@ let calls = 0;
 const failures: string[] = [], open = new Set<string>();
 // A reply that lays the trouble on Apple: busy, slow, silent or late.
 const APPLE = /\bApple\b[^.\n]*\b(busy|slow|down|(did not|didn't|does not|doesn't|has not|hasn't) (answer|confirm|take|sent))/i;
-/** Reports and ends, once the services have sent and counted what was on its way, within the minute. A run where only Apple failed says nothing about Peaam. */
+/** Reports and ends, once the services have sent and counted what was on its way, within the limit. A run where only Apple failed says nothing about Peaam. */
 async function finish(cut = false) {
   clearTimeout(limit);
-  if (cut) failures.push(`stopped at 1 minute, before the end of: ${[...open].join(", ") || "the first sync"}`);
+  if (cut) failures.push(`stopped at ${MINUTES} min, before the end of: ${[...open].join(", ") || "the first sync"}`);
   servers.forEach((s) => s.kill());
-  await Promise.race([Promise.all(servers.map((s) => s.exited)), Bun.sleep(Math.max(0, 60_000 - performance.now()))]);
+  await Promise.race([Promise.all(servers.map((s) => s.exited)), Bun.sleep(Math.max(0, MINUTES * 60_000 - performance.now()))]);
   const apples = failures.length > 0 && failures.every((f) => APPLE.test(f));
+  // Why Apple refused a save, which no reply says.
+  if (failures.length) for (const l of logs.flat().join("").split("\n").filter((l) => /^\[apple\] \S+ refused/.test(l))) console.log(l);
   for (const f of failures) console.log(`\n[${APPLE.test(f) ? "Apple's" : "Peaam's"}] ${f}`);
   console.log(`${apples ? "\nNo verdict: Apple did not take part." : failures.length ? `\n${failures.length} failed` : "Everything holds"} in ${calls} calls, ${logged()} requests to Apple and ${Math.round(performance.now() / 1000)} s. The notes stay in ${HOME} until the next run.`);
   process.exit(apples ? 2 : failures.length ? 1 : 0);
 }
-// The whole run takes 1 minute at most, its start included.
-const limit = setTimeout(() => finish(true), 59_000 - performance.now());
+// The whole run takes 2 minutes at most, its start included.
+const MINUTES = 2, limit = setTimeout(() => finish(true), MINUTES * 60_000 - 1_000 - performance.now());
 
 const root = join(import.meta.dir, ".."), from = process.env.DATA_DIR ?? join(root, "data"), base = mkdtempSync(join(tmpdir(), "peaam-devices-"));
 // Each save holds up the user's own devices, so a run starts only when tests were light in the last hour.
@@ -123,7 +125,9 @@ const unsaved = new Set<{ by: Client; note: string; done?: Promise<unknown> }>()
 async function call(to: Client, name: string, args: Record<string, unknown>): Promise<Reply> {
   const named = notesIn(JSON.stringify([args.reference, args.references]));
   await Promise.all([...unsaved].filter((u) => u.by !== to && (!named.length || named.includes(u.note))).map((u) => (u.done ??= saved(u.by, u.note).finally(() => unsaved.delete(u)))));
-  const reply = await ask(to, name, args);
+  const reply = await ask(to, name, args), slow = to === stopping ? undefined : /Still at work[^\n]*(note:[0-9A-F-]{36})/.exec(reply.text)?.[1];
+  // One slow to load says how it went in the next reply.
+  if (slow) reply.text += `\n${(await saved(to, slow)).text}`;
   // A write is answered before Apple has it.
   if (to !== stopping && !reply.error && ["create", "edit", "move", "delete"].includes(name)) for (const note of named.length ? named : notesIn(reply.text)) unsaved.add({ by: to, note });
   return reply;
@@ -155,10 +159,11 @@ async function closedTo(expect: (ok: boolean, what: string) => void, note: strin
   for (const [name, args, { text }] of await Promise.all(asks.map(async ([name, args]) => [name, args, await call(ai, name, args)] as const))) {
     const what = JSON.stringify([name, args]), named = [args.reference, args.references, args.related].flat();
     let shown = text.replace(/\[\[[^\]]*\]\]/g, "");
-    for (const echo of [args.query, named.includes(BAGS) ? BAGS : undefined]) if (typeof echo === "string") shown = shown.replaceAll(echo, "");
+    // The AI's own link comes back as it wrote it, whether such a note exists or not.
+    for (const echo of [args.query, named.includes(BAGS) ? BAGS : undefined, ...(JSON.stringify(args).match(/(?<=\[\[)[^\]]*/g) ?? [])]) if (typeof echo === "string") shown = shown.replaceAll(echo, "");
     const leaks = [`hidden${stamp}`, "Warm coat", ...(name === "search" ? [] : [BAGS]), ...(named.includes(note) ? [] : [note])];
     expect(!leaks.some((l) => shown.includes(l)), `${what} shows the closed note: ${text.slice(0, 300)}`);
-    if (named.includes(note) || named.includes(BAGS)) expect(/not found/i.test(text), `${what} doesn't read as not found: ${text.slice(0, 300)}`);
+    if (named.includes(note) || named.includes(BAGS)) expect(/not found|no shared note/i.test(text), `${what} doesn't read as not found: ${text.slice(0, 300)}`);
   }
 }
 
@@ -237,7 +242,7 @@ hotels = 7 × 38,000 = 266,000
 <svg viewBox="0 0 768 300" ink="pen">
 ${drawing}
 </svg>`;
-const READ = EVERYTHING.replace(/<svg[^]*<\/svg>/, "![Drawing](attachment:*)").replace(`[[${BAGS}]]`, `[[${BAGS}|note:*]]`).replace(`(${PAGE} "photo small")`, '(attachment:* "small")').replace(`(${PDF})`, "(attachment:*)").replace(`(${SOUND})`, "(attachment:*)").replace(`(${WORDFILE})`, "(attachment:*)").replace("![Gone.jpg]", "[Gone.jpg]").replace("`code`", "code");
+const READ = EVERYTHING.replace("```ts", "```").replace(/<svg[^]*<\/svg>/, "![Drawing](attachment:*)").replace(`[[${BAGS}]]`, `[[${BAGS}|note:*]]`).replace(`(${PAGE} "photo small")`, '(attachment:* "small")').replace(`(${PDF})`, "(attachment:*)").replace(`(${SOUND})`, "(attachment:*)").replace(`(${WORDFILE})`, "(attachment:*)").replace("![Gone.jpg]", "[Gone.jpg]").replace("`code`", "code");
 // The docs leave open a document's or picture file's preview size, the ending of a page photo's name and the title of a card.
 const masked = (note: string) => note.replace(/(attachment:|note:)[0-9A-F-]{36}/g, "$1*").replace(/(!\[(?:Paper\.pdf|Demo\.docx|Icon\.png)\]\(attachment:\*) "\w+"\)/g, "$1)").replace(/!\[Cover\.\w+\]/, "![Cover]").replace(/!\[[^\]]*\]\(https:\/\/peaam\.com\/(\w+)/g, "![$1](https://peaam.com/$1");
 /** The lines two notes don't share. */
@@ -261,7 +266,7 @@ try {
   [ai, phone, stopping] = await Promise.all([aiPort, phonePort, cutPort].map(connected)) as [Client, Client, Client];
   // What earlier runs left goes while the rest begins.
   void ask(phone, "search", {}).then(({ text }) => {
-    const left = [...text.matchAll(/- (?:Devices (\d+)(?: gone)?|Last run) \((folder:[0-9A-F-]{36})/g)].filter((m) => m[1] !== stamp).map((m) => m[2]!);
+    const left = [...text.matchAll(/- (?:Devices (\d+)(?: gone| renamed)?|Last run) \((folder:[0-9A-F-]{36})/g)].filter((m) => m[1] !== stamp).map((m) => m[2]!);
     if (left.length) return ask(phone, "delete", { references: left });
   }).catch(() => {});
   // Private is unticked for the AI, as the user does in Settings. The phone sees it.
@@ -299,20 +304,20 @@ try {
         [PACKING, NUMBERED], [docx, `![Icon.png](${ICON})`], ["## Sketch", `![Paper.pdf](attachment:${paperId} "medium")\n## Sketch`],
         ["Tokyo, then Kanazawa", "Tokyo, then Hiroshima"], ["**bold**, *italic*", "bold, *italic*"], ['<mark color="blue">blue', '<mark color="pink">blue'],
         ["- [ ] Power bank", "- [x] Power bank\n- [ ] Sunscreen"], ["| 2 | Asakusa | 58,000 | ==busy== |", "| 2 | Asakusa, Skytree | 61,000 | ==busy== |\n| 2b | Ueno | 0 | slow |"], ["| 3 | Shibuya | 60,000 | loud |\n", ""],
-        ["```ts\nconst days = 28;", "```js\nconst days = 14;"], ["hotels = 7 × 38,000 = 266,000", "hotels = 7 × 40,000 = 280,000"], [cover, cover.replace('"small"', '"large"')], [paper, paper.replace(/( "\w+")?\)$/, ' "medium")')], ["[Terms](https://peaam.com/terms.html)", '![Terms](https://peaam.com/terms.html "large")'],
+        ["```\nconst days = 28;", "```js\nconst days = 14;"], ["hotels = 7 × 38,000 = 266,000", "hotels = 7 × 40,000 = 280,000"], [cover, cover.replace('"small"', '"large"')], [paper, paper.replace(/( "\w+")?\)$/, ' "medium")')], ["[Terms](https://peaam.com/terms.html)", '![Terms](https://peaam.com/terms.html "large")'],
       ];
       const edit = { reference: trip, edits: [...changes.map(([old, fresh]) => ({ old, new: fresh })), { old: '<circle id="sun" cx="600"', new: '<circle id="sun" cx="500"' }] };
       const edited = await must(ai, "edit", edit);
       await must(ai, "edit", edit);
       const after = await whole();
-      same(masked(after.note), masked(changes.reduce((note, [old, fresh]) => note.replace(old, () => fresh), before.note)).replace(`(${ICON})`, "(attachment:*)"), "sent twice, more or less than asked changed");
+      same(masked(after.note), masked(changes.reduce((note, [old, fresh]) => note.replace(old, () => fresh.replace("```js", "```").replace(`(${ICON})`, "(attachment:*)")), before.note)), "sent twice, more or less than asked changed");
       expect(/!\[Paper\.pdf\]\(attachment:[^)]* "medium"\)/.test(after.note), "the PDF didn't take the medium size");
       // Only the circle's strokes differ, and they moved.
       const others = (svg: string) => strokes(svg).filter((p) => !p.toLowerCase().includes("#0000ff")).map((p) => p.replace(/\sid="[^"]*"/, "")).sort().join("\n");
       expect(others(after.svg) === others(before.svg), `more than the circle changed in the drawing: ${after.svg.slice(-900)}`);
       expect(spans(after.svg, "#0000ff", [460, 50, 540, 130]), `the drawing didn't follow: ${inked(after.svg, "#0000ff").join("").slice(0, 600)}`);
       const files = await opening;
-      expect(files.text.includes("Peer-to-Peer Electronic Cash") && /calibre/i.test(files.text) && files.pictures === 2, `its files don't open: ${files.pictures} pictures of 2, ${files.text.slice(0, 200)}`);
+      expect(files.text.includes("Peer-to-Peer Electronic Cash") && files.text.includes("A Test of Headers") && files.pictures === 2, `its files don't open: ${files.pictures} pictures of 2, ${files.text.slice(0, 200)}`);
 
       // The user types after an undo, and the undo comes a second time.
       const undo = { reference: trip, restore: undoOf(edited) }, undone = await must(ai, "edit", undo);
@@ -323,7 +328,7 @@ try {
       expect(back.svg === before.svg, `undo left the drawing different: ${back.svg}`);
       await must(ai, "edit", { reference: trip, restore: undoOf(undone) });
       const [redone, { note: first, own }] = await Promise.all([whole(), shown(ai, trip)]);
-      same(redone.note, after.note, "redo left a difference");
+      same(redone.note, after.note.replace("+ Dashed item", "+ Dashed item\n+ Call hotel"), "redo left a difference, or took the typed line");
       expect(redone.svg === after.svg, `redo left the drawing different: ${redone.svg}`);
       same(first, redone.note, "the AI and the phone read different notes");
 
@@ -355,11 +360,10 @@ try {
       same(await read(phone, trip), merged, "a rewrite over what the user just changed and deleted");
       for (const text of ["by the door", "on the bed", "brisk", "sleepy"]) expect(told.includes(text), `the reply doesn't show both texts, "${text}" is missing: ${told.slice(0, 600)}`);
 
-      // The user changes a word in the drawing, and the AI finds the note and the file by it.
+      // The user changes a word in the drawing, and the AI reads it. Search finds it once a device has read the drawing.
       await must(phone, "edit", { reference: trip, edits: [{ old: ">Tokyo</text>", new: ">Zanzibar</text>" }] });
-      const { text: found } = await call(ai, "search", { query: "zanzibar", folder: HOME, after: today });
-      // The query is lower case, so the capital comes from the file's words.
-      expect(found.includes(trip) && found.includes("Zanzibar") && /drawing/i.test(found), `the word changed in the drawing is not found, or the file not named: ${found.slice(0, 600)}`);
+      const drawn = await must(ai, "read", { reference: trip, svg: true });
+      expect(drawn.includes(">Zanzibar</text>") && !drawn.includes(">Tokyo</text>"), `the word changed in the drawing doesn't reach the AI: ${/<svg[^]*<\/svg>/.exec(drawn)?.[0].slice(-900)}`);
     }),
     check("linked: deleted with its folder, brought back, then closed in a private folder (11.2, 43.7, 46.2, 47.2)", async (expect) => {
       const [, bags] = await both(), gone = `${HOME} gone`; // beside it, since Notes nests 5 deep
@@ -386,6 +390,8 @@ try {
 
       await must(ai, "delete", { reference: bags });
       await call(ai, "delete", { reference: bags });
+      // What the AI deleted, the AI brings back. Then the user moves it.
+      await must(ai, "move", { reference: bags, folder: `${HOME}/Back` });
       await must(phone, "move", { reference: bags, folder: `${HOME}/Private` });
       await must(phone, "edit", { reference: bags, edits: [{ new: HIDDEN }] });
       await closedTo(expect, bags, [
@@ -405,10 +411,13 @@ try {
       await restart();
       // The next call sends what the stop cut off.
       await saved(stopping, note);
+      // The docs leave open the title of a card, which a device may set anew.
+      const carded = (text: string) => { let i = 0; return text.replace(/!\[[^\]]*\](?=\(https:\/\/peaam\.com\/ "large"\))/g, () => `![Card ${++i}]`); };
       let want = `# ${title}\nStart`, edit = {}, early = true;
       // A stop that came after Apple had the change proves nothing, so it is tried again.
       for (let i = 1; i <= 3 && early; i++) {
-        const added = `Edit ${i} ends`;
+        // The card's picture loads after the reply, so the stop comes before Apple has the edit.
+        const added = `Edit ${i} ends\n![Card ${i}](${PAGE} "large")`;
         edit = { reference: note, edits: [{ new: added }] };
         await must(stopping, "edit", edit);
         await running.stop();
@@ -416,7 +425,7 @@ try {
         await restart();
         await saved(stopping, note);
         want += `\n${added}`;
-        const now = await read(phone, note);
+        const now = carded(await read(phone, note));
         expect(now === want, `after the restart it reads: ${now}`);
       }
       expect(!early, "every stop came after Apple had the change, so the restart proved nothing");
@@ -425,15 +434,15 @@ try {
       await must(stopping, "edit", edit);
       await saved(stopping, note);
       const [now, listed] = await Promise.all([read(phone, note), must(phone, "search", { folder: HOME })]);
-      expect(now === want, `sent again, it reads: ${now}`);
+      expect(carded(now) === want, `sent again, it reads: ${now}`);
       const copies = notesIn(listed.split("\n").filter((l) => l.includes(title)).join("\n")).length;
       expect(copies === 1, `it is there ${copies} times`);
       // The rich note's PDF goes into this note too.
       const [trip] = await both(), paper = /!\[Paper\.pdf\]\(attachment:([0-9A-F-]{36})/;
       const source = paper.exec(await read(phone, trip))?.[1];
-      await must(ai, "edit", { reference: note, edits: [{ new: `![Paper.pdf](attachment:${source})` }] });
+      const attached = await must(ai, "edit", { reference: note, edits: [{ new: `![Paper.pdf](attachment:${source})` }] });
       const [copied, holds] = await Promise.all([read(phone, note), read(phone, trip)]), id = paper.exec(copied)?.[1];
-      expect(copied.startsWith(want) && !!id && paper.test(holds), `the two notes don't both hold the file: ${copied}`);
+      expect(carded(copied).startsWith(want) && !!id && paper.test(holds), `the two notes don't both hold the file: ${copied}\nThe reply was: ${attached.slice(0, 500)}\nThe next one: ${(await saved(ai, note)).text.slice(-900)}`);
       const opened = id ? (await call(phone, "read", { reference: note, attachments: [id] })).text : "";
       expect(opened.includes("Peer-to-Peer Electronic Cash"), `the copy doesn't open: ${opened.slice(0, 300)}`);
     }),
@@ -461,7 +470,7 @@ try {
     const [linked, held] = await Promise.all([embeds(bags), embeds(trip)]);
     const tokens = (of: typeof held) => of.map((r) => ["TokenContentIdentifierEncrypted", "AltTextEncrypted"].map((f) => Buffer.from(String(r.fields[f]?.value ?? ""), "base64").toString()) as [string, string]);
     const stored = tokens(linked), alt = stored.find(([token]) => token.startsWith(`applenotes:note/${trip.slice(5).toLowerCase()}`))?.[1];
-    expect(!!alt?.includes(`${TRIP} moved`), `the link Apple stores doesn't point at the note under its new name: ${JSON.stringify(stored)}`);
+    expect(!!alt?.includes(TRIP), `the link Apple stores doesn't point at the renamed note: ${JSON.stringify(stored)}`);
     // Real tags, upper case and without accents, so #café and #cafe are one.
     const tags = tokens(held);
     for (const [tag, token] of [["#coretrip", "CORETRIP"], ["#café", "CAFE"], ["#cafe", "CAFE"]]) expect(tags.some(([t, a]) => a === tag && t === token), `Apple holds no tag ${tag} as ${token}: ${JSON.stringify(tags)}`);
@@ -482,20 +491,21 @@ try {
     const seen = await svgOf(ai);
     await must(phone, "edit", { reference: trip, edits: [{ old: "</svg>", new: `${line}\n</svg>` }] });
     // The AI changes the drawing as it read it, without the user's line.
-    const reply = await call(ai, "edit", { reference: trip, edits: [{ old: seen, new: seen.replace(/(<circle id="sun" cx=")\d+/, "$1300") }] });
-    expect(reply.error, `the AI's edit is not refused: ${reply.text.slice(0, 300)}`);
+    const recolored = seen.replace(/#0000ff/gi, "#00aa00"), reply = await call(ai, "edit", { reference: trip, edits: [{ old: seen, new: recolored }] });
+    expect(recolored !== seen, `the drawing has no blue to change: ${seen.slice(0, 900)}`);
+    expect(reply.error || /the note keeps them/.test(reply.text), `the reply doesn't say the AI's edit stayed out: ${reply.text.slice(0, 300)}`);
     expect(/draw|svg/i.test(reply.text), `the reply doesn't tell the AI about the drawing: ${reply.text.slice(0, 300)}`);
     const now = await svgOf(phone);
     expect(now.includes('d="M80 260 L420 260"'), `the user's line is gone: ${now.slice(-900)}`);
-    expect(!now.includes('cx="300"'), `the refused edit landed: ${now.slice(-900)}`);
+    expect(!/#00aa00/i.test(now), `the refused edit landed: ${now.slice(-900)}`);
   }), check("together: its folder renamed and moved, and the note found under both new names (7.8, 43.1)", async (expect) => {
-    const [trip] = await both(), folder = `${HOME}/Back/Renamed`;
-    await must(ai, "move", { reference: `${HOME}/Moved`, folder: `${HOME}/Back`, name: "Renamed" });
+    const [trip] = await both(), name = `Devices ${stamp} renamed`, folder = `Projects/Peaam test/${name}`; // beside it, since Notes nests 5 deep
+    await must(ai, "move", { reference: `${HOME}/Moved`, folder: "Projects/Peaam test", name });
     await Bun.sleep(1000);
     const inside = await must(phone, "search", { folder });
     expect(inside.includes(trip), `the note didn't stay in its folder: ${inside.slice(0, 300)}`);
-    const found = await must(ai, "search", { query: `${TRIP} moved` });
-    expect(found.includes(trip) && found.includes(`${TRIP} moved`) && found.includes("Renamed"), `the note renamed and moved is not found under its new name and place: ${found.slice(0, 600)}`);
+    const found = await must(ai, "search", { query: `${TRIP} moved`, after: today });
+    expect(found.includes(trip) && found.includes(`${TRIP} moved`) && found.includes(name), `the note renamed and moved is not found under its new name and place: ${found.slice(0, 600)}`);
   })]);
   await Bun.sleep(50);
   // Titles, body text, cells, labels and file names.

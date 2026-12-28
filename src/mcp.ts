@@ -16,7 +16,7 @@ import { findFolder, namedBy, rank, relatedNotes, scopeOf, sharedTags, skimNote,
 import { keepZone, startOf, timeOf, zoneOf } from "./core/zone";
 import { brief, noteShown, noteVersions, isoTime, readNo, unread } from "./core/versions";
 import { Conflict, Gone, type WriteResult, type Tell, NotFound, Partly } from "./core/note";
-import { createNote, reserveNotes, editNote, readFiles, readNote } from "./core/notes";
+import { createNote, editNote, pendingNote, reserveNotes, readFiles, readNote } from "./core/notes";
 import { deleteFolders, moveFolder, moveNotes, renameFolder, resolveOrCreateFolder, syncAllowed, trashNotes } from "./core/folders";
 import { PICTURE } from "./core/files";
 import { previewImages } from "./core/preview";
@@ -213,7 +213,7 @@ function ago(at: number): string {
 // The pixels all pictures of one read share.
 const PIXELS = 12_000_000;
 // How long a call may take, in ms: a read then leaves out files, a write goes on by itself. AI apps give up on a call after a minute.
-const ANSWER_TIME = 45_000;
+const ANSWER_TIME = 45_000, WRITE_TIME = 5_000;
 // Notes loaded at a time in a read of several.
 const BATCH = 8;
 // The drawing guide, read on request, so sessions that never draw spend no tokens on it.
@@ -302,7 +302,7 @@ const NOTE_ID = /^(?:note:)?([0-9A-F]{8}-[0-9A-F-]{27})(?:@\d+)?$/i;
 // A title or a link can mean any note.
 const needsOf = (tool: string, input: Record<string, unknown>): Needs => {
   const ids = refsOf(input.reference as string, input.references as string[]).map((r) => NOTE_ID.exec(r.trim())?.[1]?.toUpperCase());
-  return { named: ids.filter((id) => id !== undefined), others: tool === "search" || ids.includes(undefined) || JSON.stringify(input).includes("[[") ? "all" : input.folder ? "folders" : null };
+  return { named: ids.filter((id) => id !== undefined), folder: !!input.folder || ids.includes(undefined), others: tool === "search" || ids.includes(undefined) || JSON.stringify(input).includes("[[") ? "all" : input.folder ? "folders" : null };
 };
 const FOR_CALLS = "The times are for your calls, not for the user.";
 const ON_ITS_WAY = "Apple is saving this now. If it fails, the reply to your next call says so.";
@@ -499,7 +499,7 @@ function buildServer(account: string | null, fits = true): McpServer {
         const line = ({ note: n, excerpt, files }: (typeof page)[number]) => (quiet ? listed(index, n) : `${listed(index, n, excerpt)}${files.length ? ` · matching files: ${files.join("; ")}` : ""}`);
         if (above.length) lines.push(`${found}. Ranked first, not given in full here; read ${above.length > 1 ? "them" : "it"} for the rest:`, ...above.map(line));
         if (shown) lines.push(`${above.length ? "The next best" : `${found}. The best`} ${shown.ids.size} as they are now${shown.whole ? ", in full" : ""}:\n\n${read!.content.map((c) => c.text).join("")}\n\n---\n`);
-        if (others.length || !shown) lines.push(`${shown ? "Other matches" : found}${!others.length ? "." : quiet ? ", without their text; read those that may hold more of the answer:" : ", excerpts only; read a note for the rest:"}`);
+        if (others.length || !shown) lines.push(`${shown ? "Other matches" : found}${!others.length ? "." : !query ? ", without their text:" : quiet ? ", without their text; read those that may hold more of the answer:" : ", excerpts only; read a note for the rest:"}`);
         lines.push(...others.map(line));
         if (next) lines.push(`More: pass cursor "${next}".`);
         if (late) lines.push(BEHIND);
@@ -513,7 +513,7 @@ function buildServer(account: string | null, fits = true): McpServer {
     "read",
     {
       title: "Read notes",
-      description: `A note as markdown, each file in place with its name and id, then what its files hold: drawings, pictures and scans as pictures, documents as text. A long document names the page to read on from. A folder lists every note in it in two lines: title, date, tags, files and first lines, ${SKIM_PAGE} per page.`,
+      description: `A note as markdown, each file in place with its name and id, then what its files hold: drawings, pictures and scans as pictures, documents as text. A long document names the page to read on from. A folder lists every note in it by title, date, tags and files, ${SKIM_PAGE} per page.`,
       inputSchema: {
         reference: z.string().optional().describe("note:<id>, folder:<id>, a note title or a folder path."),
         references: manyRefs.optional().describe("Several notes in one call."),
@@ -528,7 +528,7 @@ function buildServer(account: string | null, fits = true): McpServer {
     (input) => openNotes(input),
   );
   type Holding = { note: Awaited<ReturnType<typeof readNote>>; files: string[]; block: any[] };
-  // A skim: every note in two lines, synced first so device changes show. The order by creation holds while notes change
+  // A skim: every note in one line, synced first so device changes show. The order by creation holds while notes change
   // or leave between pages, so none is skipped.
   const skimFolder = async ({ client, index }: Ctx, id: string, cursor?: string): Promise<ToolResult> => {
     await refreshIndex(client, true);
@@ -539,7 +539,7 @@ function buildServer(account: string | null, fits = true): McpServer {
     const start = next < 0 ? notes.length : next, page = notes.slice(start, start + SKIM_PAGE);
     const lines = [`${notes.length} note(s) in ${folderPath(index, id)}${start ? `, from ${start + 1}` : ""}:`];
     if (index.behind) lines.push(BEHIND);
-    if (textPending(index, scope)) lines.push("Some notes are still being fetched; their lines may be short. Read the folder again in a moment.");
+    if (textPending(index, scope)) lines.push("Some notes are still being fetched; their tags and files may be missing. Read the folder again in a moment.");
     for (const n of page) lines.push(skimNote(n, index, id));
     if (start + SKIM_PAGE < notes.length) lines.push(`${notes.length - start - SKIM_PAGE} more note(s): read the folder with cursor "${page.at(-1)!.created}:${page.at(-1)!.id}".`);
     return { content: [{ type: "text", text: lines.join("\n") }] };
@@ -725,12 +725,12 @@ function buildServer(account: string | null, fits = true): McpServer {
       if (!final) key ??= keep(accountId, call);
       if (list.every((_, i) => told[i])) all.resolve(null);
     });
-    const waited = Promise.withResolvers<"slow">(), timer = setTimeout(() => waited.resolve("slow"), Math.max(1_000, ANSWER_TIME - (performance.now() - began)));
+    const waited = Promise.withResolvers<"slow">(), timer = setTimeout(() => waited.resolve("slow"), Math.max(1_000, WRITE_TIME - (performance.now() - began)));
     const first = await Promise.race([done, all.promise, waited.promise]).finally(() => clearTimeout(timer));
     // What isn't ready in time, as with a big file, goes on and is told later.
     const late = new Set(first === "slow" ? list.flatMap((_, i) => (told[i] ? [] : [i])) : []);
     if (late.size) key ??= keep(accountId, call);
-    for (const i of late) told[i] = { ...what(list[i]!), changed: true, summary: "Still at work, as with a big file on a slow connection. It goes on by itself and the reply to your next call says how it went, so don't send it again." };
+    for (const i of late) told[i] = { ...what(list[i]!), changed: true, summary: "Still at work, as with a big file or a slow site. It goes on by itself and the reply to your next call says how it went, so don't send it again." };
     const results = first === "slow" ? null : first ?? (key ? null : await done);
     if (results) { if (key) letGo(accountId, key); return { results, early: false }; }
     const said = told.map((r) => (r instanceof Error ? "" : line(r).split("\n", 1)[0]!));
@@ -747,7 +747,7 @@ function buildServer(account: string | null, fits = true): McpServer {
           if (r instanceof Error && pause && passing(r)) failed.push(i);
           else if (r instanceof Error && maybeIn.has(i) && passing(r)) tellNext(accountId, `Apple didn't answer for an earlier change, though its reply said it would go in. ${said[i]}\n${describeError(new Unsure())}`);
           else if (r instanceof Error) tellNext(accountId, `An earlier change did not go through, though its reply said it would. ${said[i]}\n${describeError(r)}`);
-          else if (late.has(i)) tellNext(accountId, `An earlier change is in:\n${line(r)}`, was.id ? [r.id] : undefined);
+          else if (late.has(i)) tellNext(accountId, `An earlier change is in:\n${line(r)}`, call.tool === "create" ? undefined : [r.id]);
           else if (r.changed && r.summary !== was.summary) tellNext(accountId, `An earlier change went in differently from its reply:\n${line(r)}`, [r.id]);
         });
         console.info(`[late] ${code} ${call.tool} ${Math.round(performance.now() - t0)}ms ${failed.length ? `${failed.length} again in ${pause / 1000}s` : "settled"}`);
@@ -839,7 +839,7 @@ function buildServer(account: string | null, fits = true): McpServer {
         const requests = docs.map((md) => ({ requestId: requestIdOf(md), markdown: md }));
         // Notes made together know each other's ids before any is written, so their links land in the first write.
         const peers = docs.length > 1 ? await reserveNotes(client, requests) : [];
-        const made = await promptly({ tool: "create", input }, ctx, requests, ({ markdown }) => ({ id: "", title: markdown.trim().split("\n", 1)[0]!.replace(/^#+\s*/, "") }), (list, tell) => writeEach(list, (r, tell) => createNote(client, index, { ...r, folderId, peers }, allowed, tell), tell)), [only] = made.results;
+        const made = await promptly({ tool: "create", input }, ctx, requests, ({ requestId, markdown }) => ({ id: pendingNote(accountId, requestId), title: markdown.trim().split("\n", 1)[0]!.replace(/^#+\s*/, "") }), (list, tell) => writeEach(list, (r, tell) => createNote(client, index, { ...r, folderId, peers }, allowed, tell), tell)), [only] = made.results;
         if (docs.length === 1) { if (only instanceof Error) throw only; return reply(line(only!), made.results, made.early); }
         return batch("created", made, (i) => `note ${i + 1}`);
       })();

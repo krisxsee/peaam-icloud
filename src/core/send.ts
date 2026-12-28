@@ -1,6 +1,7 @@
 import { busyAnswer, CloudKitError, Unsure, type AppleClient, type ModifyResult, type RecordCreate } from "../apple/client";
 import type { CloudKitRecord, RecordDelete, RecordUpdate } from "../apple/codec/cloudkit";
 import { encodeViewSize, userSpecificRecordName, type ViewSize } from "../apple/codec/attachmentViewSize";
+import { supportCode } from "../crypto";
 import { EditRefused } from "./edit";
 import { Conflict, Gone, withLock } from "./note";
 
@@ -81,6 +82,8 @@ export async function commit(client: AppleClient, ops: (RecordUpdate | RecordCre
   const failures = results.filter((r) => !r.ok);
   const failed = failures.find((r) => !r.ok && !/atomic batch/i.test(r.reason)) ?? failures[0];
   if (failed && !failed.ok) {
+    const { recordType, fields } = ops.find((o) => o.recordName === failed.recordName) as RecordCreate;
+    console.warn(`[apple] ${supportCode(client.accountId)} refused a ${recordType} of ${Object.keys(fields ?? {}).join(" ")}: ${failed.code} ${failed.reason}`);
     // A stale copy can name an asset a device has replaced, which Apple refuses before checking the change tag.
     if (failed.code === "CONFLICT" || /missing upload receipt/i.test(failed.reason)) throw new Conflict("Apple rejected the write because it changed a moment ago. Send it again.");
     const refused = new CloudKitError(200, failed.code, failed.reason);

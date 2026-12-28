@@ -24,7 +24,7 @@ import { alert } from "../alert";
 import { newId } from "./records";
 import { Conflict, type CreateInput, type Decoded, type EditInput, Gone, type Peer, type ReadNote, type Tell, type WriteResult, accountOwner, decode, decodeField, fill, isDeleted, lookupMap, parseViewSizeRecords, refName, remember, slotKey, slotsEqual, tableBytes, tableFields, updatedTable, visibleNote, withLock, zoneOwner } from "./note";
 import { OUTSIDE, REWRITE, type Stored, askKey, brief, bySource, changedBy, changedSince, handOut, handedOut, isoTime, keepRead, keepVersion, linesLost, listed, newRead, nextVersion, plain, plainLinks, readsKey, retitled, missedFiles, rememberMissed, rememberSources, solid, takenOut, unread, versionBy, wholeReads } from "./versions";
-import { type Plan, draftContext, embedsOf, listText, planWrite, revive, titleFirst, trashed } from "./plan";
+import { type Loading, type Plan, Replan, draftContext, embedsOf, listText, planWrite, revive, titleFirst, trashed } from "./plan";
 import { commit, commitNew, recheck, sizeOps } from "./send";
 
 export async function readNote(client: AppleClient, index: AccountIndex, noteId: string, drawn = false, time?: string): Promise<ReadNote> {
@@ -255,7 +255,7 @@ export const takenBack = ({ was, is }: Pick<Intent, "was" | "is">, now: string):
   return solid(linesLost(from, to)).some((l) => news.includes(l)) || (added.length > 0 && !news.length && !added.some((l) => stand.has(l)));
 };
 // When Apple refuses a write because the note just changed, or doesn't say, the note is fetched again and the write runs once more; a second refusal stands. A write that had landed finds its change already there.
-type Sent = { after?: string; finish?: (title: string) => WriteResult; tell?: Tell; fileIds?: Map<string, string[]> };
+type Sent = { after?: string; finish?: (title: string) => WriteResult; tell?: Tell; fileIds?: Map<string, string[]>; loaded?: Map<string, Loading> };
 const attempt = (client: AppleClient, index: AccountIndex, input: EditInput, allowed: Set<string>, tell?: Tell) => {
   const sent: Sent = { tell };
   return edit(client, index, input, sent, allowed).catch((e) => {
@@ -395,7 +395,7 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   if (merged.markdown === d.layout.markdown) return settled();
 
   // The whole note is drafted: every unchanged paragraph goes back as Apple stored it.
-  const ctx = { ...draftContext(client, index, allowed, d, { id: noteId, title: d.classified.titleLine }), fileIds: sent.fileIds ??= new Map() };
+  const ctx = { ...draftContext(client, index, allowed, d, { id: noteId, title: d.classified.titleLine }), fileIds: sent.fileIds ??= new Map(), loaded: sent.loaded ??= new Map() };
   const target = merged.markdown && normalize(merged.markdown, new Set(now.map((l) => l.text)));
   const drafts = await draft(now, target ? target.split("\n") : [], ctx);
   if (!drafts.length) throw new EditRefused("The note would be empty. Keep at least its title, or delete the note instead.");
@@ -447,7 +447,7 @@ async function goBack(client: AppleClient, index: AccountIndex, seen: Seen & { f
   const sizes = new Map<string, ViewSize | null>([...stay].flatMap((id) => { const size = back.sizes[id] ?? null; return size === (now.get(id) ?? null) ? [] : [[id, size]]; }));
   if (index.owner) for (const o of sizeOps(index.owner, noteId, sizes, new Map(ids.map((id) => [sizeId(id), related.get(sizeId(id))?.recordChangeTag ?? ""])))) records.set(o.recordName, { ...related.get(o.recordName), ...o } as CloudKitRecord);
   const is = await decode(client, index, { ...d.record, fields: { ...d.record.fields, TextDataEncrypted: { ...d.record.fields.TextDataEncrypted!, value: back.text } } }, records);
-  const plan: Plan = { paragraphs: then.format, text: then.bodyText, slots, ops, sizes, after: is.markdown, embeds: embedsOf(slots, is.attachmentRecords, (cell) => is.cellText.get(cell)), newTags: [], warnings: [], sources: [], missed: [], keep: [], pictures: [] };
+  const plan: Plan = { paragraphs: then.format, text: then.bodyText, slots, ops, sizes, after: is.markdown, embeds: embedsOf(slots, is.attachmentRecords, (cell) => is.cellText.get(cell)), newTags: [], warnings: [], sources: [], missed: [], keep: [], pictures: [], sent: async () => {} };
   const was = toMarkdown(d.markdown), will = toMarkdown(plan.after);
   const runs = parseNoteDocument(new Uint8Array(decompressNoteDocument(Buffer.from(back.text, "base64")))).attributeRuns;
   return save(client, index, seen, d, plan, replica, sent, {
@@ -518,14 +518,15 @@ async function save(client: AppleClient, index: AccountIndex, seen: Seen & { fol
   const payload = seal(doc, plan);
   const fields = buildNoteUpdateFields(record, payload, listText(plan), Date.now());
   const ops = [...plan.ops, ...sizes, { recordName: noteId, recordType: "Note", recordChangeTag: record.recordChangeTag ?? "", fields, parentRecordName: record.parentRecordName }];
-  keepDrawings(accountId, plan);
   const table = textChanged || styled ? undefined : plan.ops.find((o) => "recordChangeTag" in o && o.fields?.MergeableDataEncrypted);
+  named = nextVersion(before);
+  sent.tell?.(answer(titleOf(plan.text), named));
+  await plan.sent();
+  keepDrawings(accountId, plan);
   how.asking.remember(plan.after, table?.recordName ?? noteId, table ? reach(table as unknown as CloudKitRecord, replica) : writtenTo(doc, replica));
   // Kept for a second run, should Apple save this write yet not say so.
   sent.after = plan.after;
   sent.finish = finish;
-  named = nextVersion(before);
-  sent.tell?.(answer(titleOf(plan.text), named));
   const saved = await commit(client, ops);
   const created = stamp(record, "created");
   const result = finish(rememberWrite(client, index, noteId, seen, ops, saved, plan, folderId, created));
@@ -534,6 +535,8 @@ async function save(client: AppleClient, index: AccountIndex, seen: Seen & { fol
 // ---- create -----------------------------------------------------------------
 
 const pendingKey = (requestId: string) => `pending:${requestId}`, reservedKey = (title: string) => `reserved:${lookupHash(titleKey(title))}`;
+/** The id a create under way gave its note. */
+export const pendingNote = (accountId: string, requestId: string) => kept.get<string>(accountId, pendingKey(requestId)) ?? "";
 const firstLine = (markdown: string) => markdown.trim().split("\n", 1)[0]!.replace(/^#+\s*/, "");
 /** Gives notes made in one call their ids ahead: the ones a resend already has, new ones for the rest. */
 export async function reserveNotes(client: AppleClient, notes: { requestId: string; markdown: string }[]): Promise<Peer[]> {
@@ -567,7 +570,8 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
   const taken = kept.get<string>(client.accountId, reserved) === recordName;
   if (taken) kept.delete(client.accountId, reserved);
   const left = await takenOutSince(client, index, unread(input.markdown), allowed, recordName);
-  return made(client, index, { ...input, markdown: left.markdown }, allowed, recordName, tell, left.said).catch((e) => {
+  const once = { loaded: new Map<string, Loading>(), read: newRead() }, write = () => made(client, index, { ...input, markdown: left.markdown }, allowed, recordName, once, tell, left.said);
+  return write().catch((e) => { if (e instanceof Replan) return write(); throw e; }).catch((e) => {
     if (taken) kept.put(client.accountId, reserved, recordName, RETRY_MS);
     throw e;
   });
@@ -600,11 +604,11 @@ async function takenOutSince(client: AppleClient, index: AccountIndex, markdown:
   return { markdown: lines.join("\n"), said };
 }
 
-async function made(client: AppleClient, index: AccountIndex, input: CreateInput, allowed: Set<string>, recordName: string, tell?: Tell, said = ""): Promise<WriteResult> {
+async function made(client: AppleClient, index: AccountIndex, input: CreateInput, allowed: Set<string>, recordName: string, { loaded, read }: { loaded: Map<string, Loading>; read: string }, tell?: Tell, said = ""): Promise<WriteResult> {
 
   // A new note is an edit of an empty one: every line is new.
   const markdown = normalize(titleFirst("", fromMarkdown(input.markdown)));
-  const ctx = draftContext(client, index, allowed, undefined, { id: recordName, title: markdown.split("\n")[0]!.replace(/^#+\s*/, "") }, input.peers);
+  const ctx = { ...draftContext(client, index, allowed, undefined, { id: recordName, title: markdown.split("\n")[0]!.replace(/^#+\s*/, "") }, input.peers), loaded };
   const drafts = await draft([], markdown.split("\n"), ctx);
   const replica = replicaId();
   const plan = await planWrite(client, index, recordName, drafts, replica, ctx);
@@ -618,9 +622,10 @@ async function made(client: AppleClient, index: AccountIndex, input: CreateInput
   const note: RecordCreate = { recordName, recordType: "Note", parentRecordName: input.folderId, fields: buildNoteCreateFields(payload, listText(plan), now, input.folderId, replicaMaps(client.accountId)) };
   const owner = plan.sizes.size ? await accountOwner(client, index) : undefined;
   const ops = [note, ...plan.ops, ...(owner ? sizeOps(owner, recordName, plan.sizes, new Map()) : [])];
-  keepDrawings(client.accountId, plan);
-  const answer: WriteResult = { id: recordName, changed: true, summary: `Created in ${folderPath(index, input.folderId)}.${plan.warnings.map((w) => ` ${w}`).join("")}${readsBack(plan, markdown) || (ctx.unlinked.size ? "" : AS_SENT)}${said}`, title: titleOf(plan.text), read: newRead(), unlinked: [...ctx.unlinked], pictures: plan.pictures };
+  const answer: WriteResult = { id: recordName, changed: true, summary: `Created in ${folderPath(index, input.folderId)}.${plan.warnings.map((w) => ` ${w}`).join("")}${readsBack(plan, markdown) || (ctx.unlinked.size ? "" : AS_SENT)}${said}`, title: titleOf(plan.text), read, unlinked: [...ctx.unlinked], pictures: plan.pictures };
   tell?.(answer);
+  await plan.sent();
+  keepDrawings(client.accountId, plan);
   const saved = await commitNew(client, recordName, ops);
   // An account's first note names the owner only once saved, and preview sizes are stored under it.
   const named = plan.sizes.size && !owner ? saved.get(recordName) : undefined;
