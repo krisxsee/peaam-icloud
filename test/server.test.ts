@@ -455,7 +455,7 @@ test("after a restart for a deploy, the connected AI and the browser go on witho
   } finally { await after.stop(); }
 });
 
-test("a fresh install set up as the README says takes an AI app, with no plans (66.1)", async () => {
+test("a fresh install set up as the README says takes an AI app, with no add-on (66.1)", async () => {
   const data = join(dir, "fresh"), BASE_URL = "https://notes.example.test";
   mkdirSync(data);
   const own = await start("src/server.ts", data, { NODE_ENV: "production", BASE_URL, DATA_KEY: KEY, DATA_DIR: data });

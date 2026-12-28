@@ -104,7 +104,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 5.2 |  | Asked for a folder that is still loading | Says so, makes no second copy | Chat, Auto |
 | 5.3 |  | An empty account | The first note still lands | Auto |
 | 5.4 |  | Thousands of notes | New notes save while the rest loads | Auto |
-| 6.1 | **Second Apple ID on one computer** | Switching accounts | Each keeps its own folders and plan | Auto |
+| 6.1 | **Second Apple ID on one computer** | Switching accounts | Each keeps its own folders | Auto |
 | 6.2 |  | Both use one AI app | Notes never mix | Auto |
 ### ==🟠Find==
 
@@ -459,7 +459,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 62.4 | **A paused account** | The host pauses an account | Every call says why, and the notes stay | Auto |
 | 65.1 | **Reports and feedback** | AI wants to send a report | Asks first, sends after yes | Chat |
 | 65.2 |  | The report | No note titles or text | Chat, Auto |
-| 66.1 | **Self-host** | A fresh install from the README | Works with no plans | Auto |
+| 66.1 | **Self-host** | A fresh install from the README | Works with no add-on | Auto |
 | 66.2 |  | Started again with another key | Old data stays closed, and sign-in starts fresh | Auto |
 | 66.3 |  | A production start without BASE_URL or DATA_KEY | It doesn't start and names what's missing | Auto |
 ### Failures
