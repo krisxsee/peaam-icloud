@@ -117,20 +117,18 @@ describe("merge", () => {
       expect([base, user, ai, got, kept.some((k) => k.ai.includes(moved))]).toEqual([base, user, ai, want, true]);
     }
   });
-  test("a table the user changed while the AI changed and moved it stays one table with both changes", () => {
-    const [milk, eggs, tea] = ["| Milk | 1 |", "| Eggs | 6 |", "| Tea | 3 |"] as const;
-    const { markdown } = merge(["Trip", ...HEAD, milk, eggs, "", "Hotel", "Food"], ["Trip", ...HEAD, milk, eggs, tea, "", "Hotel", "Food"], ["Trip", "Hotel", "Food", ...HEAD, "| Milk | 2 |", eggs, ""], []);
-    expect(markdown.trimEnd().split("\n")).toEqual(["Trip", "Hotel", "Food", ...HEAD, "| Milk | 2 |", eggs, tea]);
+  test("a table both changed, which the AI also moved, stands once as the user has it where the AI put it, and the reply shows the AI's", () => {
+    const [milk, eggs, tea] = ["| Milk | 1 |", "| Eggs | 6 |", "| Tea | 3 |"] as const, ai = [...HEAD, "| Milk | 2 |", eggs];
+    const { markdown, kept } = merge(["Trip", ...HEAD, milk, eggs, "", "Hotel", "Food"], ["Trip", ...HEAD, milk, eggs, tea, "", "Hotel", "Food"], ["Trip", "Hotel", "Food", ...ai, ""], []);
+    expect(markdown.trimEnd().split("\n")).toEqual(["Trip", "Hotel", "Food", ...HEAD, milk, eggs, tea]);
+    expect(kept).toEqual([{ user: [...HEAD, milk, eggs, tea], ai }]);
   });
-  test("a row the user edits while the AI moves it to another table stays as the user has it, and joined tables keep the edit (29.2)", () => {
+  test("a row the AI moves to another table: the table the user also changed stays the user's and is shown, the other is the AI's (29.2)", () => {
     const [milk, mine, eggs, soap, rope] = ["| Milk | 1 |", "| Milk | 3 |", "| Eggs | 6 |", "| Soap | 2 |", "| Rope | 4 |"] as const;
     const base = [...HEAD, milk, eggs, "", ...HEAD, soap, rope], user = [...HEAD, mine, eggs, "", ...HEAD, soap, rope];
-    const moved = merge(base, user, [...HEAD, eggs, "", ...HEAD, soap, rope, milk], []), got = moved.markdown.split("\n");
-    expect([mine, milk, eggs, soap, rope].map((l) => got.filter((g) => g === l).length)).toEqual([1, 0, 1, 1, 1]);
-    // In the first table still, the move didn't land, and the reply shows both texts.
-    if (got.indexOf(mine) < got.indexOf("")) expect(moved.kept.some((k) => k.user.includes(mine) && k.ai.includes(milk))).toBe(true);
-    const joined = merge(base, user, ["", ...HEAD, soap, rope, milk, eggs], []).markdown.split("\n").filter(Boolean);
-    expect([...joined].sort()).toEqual([...HEAD, mine, eggs, soap, rope].sort());
+    const moved = merge(base, user, [...HEAD, eggs, "", ...HEAD, soap, rope, milk], []);
+    expect(moved.markdown.split("\n")).toEqual([...HEAD, mine, eggs, "", ...HEAD, soap, rope, milk]);
+    expect(moved.kept).toEqual([{ user: [...HEAD, mine, eggs], ai: [...HEAD, eggs] }]);
     // With the row left alone by the user, the move lands.
     expect(merge(base, [...user.with(2, milk), "Note"], [...HEAD, eggs, "", ...HEAD, soap, rope, milk], []).markdown.split("\n")).toEqual([...HEAD, eggs, "", ...HEAD, soap, rope, milk, "Note"]);
   });
@@ -138,10 +136,10 @@ describe("merge", () => {
     const { markdown } = merge(["Trip", "Hotel", "Food"], ["Trip", "Hotel", "Food", "Call bank"], ["Trip", "Hotel", "Snacks", "Call bank"], []);
     expect(markdown.split("\n")).toEqual(["Trip", "Hotel", "Snacks", "Call bank"]);
   });
-  test("both sides change one table: rows from both stay", () => {
-    const base = ["| Item | Count |", "| - | - |", "| Milk | 1 |", "| Eggs | 6 |"];
-    const { markdown } = merge(base, [...base.slice(0, 2), "| Milk | 2 |", base[3]!], [...base, "| Tea | 3 |"], []);
-    expect(markdown.split("\n")).toEqual([...base.slice(0, 2), "| Milk | 2 |", "| Eggs | 6 |", "| Tea | 3 |"]);
+  test("both sides change one table: the user's stays and the reply shows the AI's", () => {
+    const base = ["| Item | Count |", "| - | - |", "| Milk | 1 |", "| Eggs | 6 |"], user = [...base.slice(0, 2), "| Milk | 2 |", base[3]!], ai = [...base, "| Tea | 3 |"];
+    const { markdown, kept } = merge(base, user, ai, []);
+    expect([markdown.split("\n"), kept]).toEqual([user, [{ user, ai }]]);
   });
 });
 

@@ -13,6 +13,7 @@
 - Nothing you or AI type is lost or doubled when you both change a note at once, also when another chat rewrites it whole or a Mac opens it right after.
 - AI mentions what you changed in Notes once, not again on every read.
 - Search puts the best match first, also when it is too long to show whole.
+- Search finds a mistyped English word even when its ending looks like the start of another word.
 - A note whose first line is empty keeps its title.
 - Two notes with one title made moments apart stay two notes.
 - When undo takes out lines you typed in Notes, AI hears which ones.
@@ -26,10 +27,12 @@
 - Search finds emoji, Korean, Chinese and Japanese, and "yesterday" follows your time zone.
 - When Apple is busy, unreachable or your iCloud is full, AI says so plainly.
 - Sign-in limits count per Apple ID, so people on one Wi-Fi never lock each other out.
-- When you and AI each add a column to one table, every value stays under its own column.
-- Other chats and accounts keep getting answers while AI rewrites a long note.
+- When you and AI both change one table, your table stays and AI sees its own version to redo.
+- Other people keep getting answers while AI rewrites a long note.
 - Notes on a Mac stays open when AI changes many notes at once, among them the one on screen.
 - AI names the videos and sounds in a note and says they open only in Apple Notes.
+- A note whose last line is an empty quote saves instead of being refused.
+- An edit keeps a damaged line of a note as you had it.
 ### Security
 - Unticking a folder deletes everything Peaam kept from its notes, earlier versions included.
 - An unknown app gets access only after you tick that you started it yourself.

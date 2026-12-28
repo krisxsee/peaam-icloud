@@ -95,7 +95,8 @@ describe("search", () => {
     const words = r.times(size * 40, () => { const letters = [...r.pick(scripts)]; return r.times(4 + r.n(11), () => r.pick(letters)).join(""); });
     words.forEach((word, i) => noteIndex.upsertNote(who, { id: `n${i}`, title: `Note ${i}`, snippet: "", ...packText(`Note ${i}\n${note(r, 1)}\n${word}`, []), folderId: "F", modified: 1, created: 1, tag: "1", textTag: "1" }));
     noteIndex.saveSyncToken(who, "s", true);
-    const index = loadIndex(who), find = async (query: string) => (await rank([...index.notes.values()], index, query)).hits.map((h) => h.note.id);
+    // One page of hits, as search shows the AI: a typo can sit one letter from another note's word too.
+    const index = loadIndex(who), find = async (query: string) => (await rank([...index.notes.values()], index, query, 0, 25)).hits.map((h) => h.note.id);
     // Each wrong letter at its own place, in the word's own script.
     const wrong = (word: string, at: number) => { const letters = [...scripts.find((s) => s.includes(word[0]!))!]; return word.slice(0, at) + r.pick(letters.filter((l) => l !== word[at])) + word.slice(at + 1); };
     for (let k = 0; k < 10; k++) {
@@ -543,10 +544,10 @@ describe("changing", () => {
     const replies = await Promise.all([first, second].map((to) => app.call("edit", { reference, edits: [{ old: row, new: to }] })));
     return { replies, rows: shownRows(await app.text(reference)) };
   };
-  test("two chats change two cells of one table row at once: the first lands, the other is named (30.1)", async () => {
+  test("two chats change two cells of one table at once: the first lands, the reply to the other shows its table (30.1)", async () => {
     const { replies, rows } = await both("| Milk | 3 | shop |", "| Milk | 2 | market |");
     expect([replies.map((r) => r.failed), rows.slice(1)]).toEqual([[false, false], [["Milk", "3", "shop"]]]);
-    expect(replies[1]!.text).toMatch(/not written:\n.*market/);
+    expect(replies[1]!.text).toMatch(/not written:\n[^]*\| Milk \| 2 \| market \|/);
   });
   test("two chats change one cell at once: one lands, and the reply shows both texts (30.1)", async () => {
     const { replies, rows } = await both("| Milk | 3 | shop |", "| Milk | 4 | shop |");
@@ -605,7 +606,6 @@ describe("changing", () => {
     open();
     expect([(await edited).failed, (await moved).failed, Math.max(...app.gate.notes)]).toEqual([false, false, 5]);
   });
-
 
   test("one edit of many notes says once what its times are for (27.4)", async () => {
     const app = fresh(), references = await Promise.all(["# One\nx", "# Two\nx", "# Three\nx"].map(app.make));

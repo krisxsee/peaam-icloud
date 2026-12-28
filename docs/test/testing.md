@@ -3,7 +3,7 @@ Four tests prove that [requirements.md](../requirements.md) holds.
 
 | Test | Question | When | Time |
 |---|---|---|---|
-| `bun test` | Does Peaam's own code work, such as joining the user's edits with the AI's? It runs the real code, so the answer is reliable. | On each push, by itself | 25 seconds |
+| `bun test` | Does Peaam's own code work, such as joining the user's edits with the AI's? It runs the real code, so the answer is reliable. | On each push, by itself | 35 seconds |
 | `bun run check` | Does Apple accept and save the note? Only real Apple Notes can tell. | Before a release, by hand | 1 minute |
 | `bun run chat` | Chat: does a real AI, given the user's words, leave the right note and say what is true? A script judges. | When the user asks, by hand | About 10 seconds a case on the cheapest model |
 | [User journays](<user journays.md>) | Does a real AI understand people and get it right the first time? | When the user asks, by hand | 30 minutes at most |
@@ -14,7 +14,7 @@ Whether a note looks right on an iPhone, only a person looking at it can tell.
 - A question the code, the call log or `bun test` can answer never goes to Apple: each save holds up the user's own devices.
 - `bun run check` starts only when at most 1,700 requests went to Apple in the last hour. A full run sends about 210.
 - A run on real Apple Notes takes 5 minutes at most, with the fewest notes and calls possible. It goes past 1 minute only when that at least doubles its coverage and reliability.
-- `bun test` finishes in under 1 minute.
+- `bun test --parallel` finishes in under 1 minute, one file per core; GitHub runs it so.
 - As reliable as possible. A test earns its place by catching what makes a user upset, angry or unable to go on, not by adding cases.
 - A check counts once it catches a planted bug.
 - A failure breaks a rule, so its fix covers every case of that kind.
@@ -190,7 +190,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 21.1 | **Tables** | Many columns | All there and readable | Chat, Auto |
 | 21.3 |  | Rows and columns added, moved, removed | The rest stays | Chat, Auto |
 | 21.4 |  | A column added, one removed, two rows moved, all sorted by price, with bold, colored and linked cells | Each cell keeps its text, style and link in its own row, and no row is lost or doubled | Chat, Auto |
-| 21.5 |  | Two rows are equal and a third differs by one sign. The second one changes | Only the second row differs | Chat, Auto |
+| 21.5 |  | Two rows are equal and a third differs by one sign. The second one changes, while the user changes another | The user's table stays, the reply shows the AI's | Chat, Auto |
 | 21.6 |  | A big table becomes one per city, then one again with a new column | The same rows, each once, with their styles | Chat |
 | 21.7 |  | A table becomes a checklist with some items done, then a table again | Every row and every done state is back | Chat |
 | 21.8 |  | The change stands next to cells with two lines, a \ | sign, an emoji and Arabic | Chat, Auto |
@@ -237,11 +237,11 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 28.1 | **Tick, sort and move items** | Items with similar names | The right one is ticked | Chat |
 | 28.2 |  | Sort a checklist | Ticks and sub-items move along | Chat, Auto |
 | 29.1 | **Type while AI writes** | Different lines | Both land | Chat, Auto, Regression |
-| 29.2 |  | The same line or table cell | The user's text wins, the reply shows both | Chat, Auto, Regression |
+| 29.2 |  | The same line or table | The user's text wins, the reply shows both | Chat, Auto, Regression |
 | 29.3 |  | A line the user just deleted | Stays deleted | Chat, Auto, Regression |
 | 29.4 |  | The user says the device still shows old text | AI asks to bring Notes to the front and fixes the same note, no second copy | Chat |
 | 29.5 |  | The note changes again while Peaam retries | Refused, the user's text stays, and the AI says so | Chat |
-| 30.1 | **Two chats in one note** | Two chats change one table row at the same moment: first two cells, then the same cell | The first lands, the other is named | Chat, Auto |
+| 30.1 | **Two chats in one note** | Two chats change one table at the same moment | The first lands, the reply to the other shows its table | Chat, Auto |
 | 30.2 |  | One chat rewrites a long part while the other ticks an item and adds a line in it | Tick and line are there, or the reply shows them and undo brings them back | Chat, Auto |
 | 30.3 |  | One chat rewrites or translates the whole note after the user or the other chat changed it, also when the other chat read it since | That change stays and the reply names it apart, or the reply shows both | Chat, Auto |
 | 30.4 |  | One chat attaches a photo and links sibling notes while the other moves those notes to a new folder | The photo's id in the reply opens it, and every link opens | Chat, Auto |

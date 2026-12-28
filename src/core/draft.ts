@@ -336,8 +336,8 @@ export function standing(drafts: readonly Draft[]): FormatParagraph[] {
     at += p.text.length + 1;
     return p;
   });
-  // A note ends with a newline, or a Mac adds it on open and saves the note again. An empty last list item needs it too, since its style is on that newline.
+  // A note ends with a newline, or a Mac adds it on open and saves the note again. An empty last list item or quote line needs it too, since its style is on that newline.
   const last = paragraphs.at(-1);
-  if (last && (last.text || last.kind !== "body")) paragraphs.push({ kind: "body", indent: 0, blockQuoteLevel: 0, startNumber: 0, text: "", spans: [], start: at });
+  if (last && (last.text || last.kind !== "body" || last.blockQuoteLevel || last.indent)) paragraphs.push({ kind: "body", indent: 0, blockQuoteLevel: 0, startNumber: 0, text: "", spans: [], start: at });
   return paragraphs;
 }

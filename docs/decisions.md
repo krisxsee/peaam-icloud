@@ -31,6 +31,7 @@ The choice, then why.
 - The reminder to read again ends each reply: in tests, AIs skipped it in the server instructions and answered from memory.
 - A read names the newest edits in other notes: news often lands in another note, and the AI checks one call, not two.
 - Merge first, then parse the whole note: parsed in pieces, tables turn into text.
+- A table both changed stays the user's whole, and the reply shows the AI's: markdown gives rows and columns no identity, so any finer merge guesses, and the AI reads again and redoes its change on the user's table.
 - Each markdown line is read alone: in standard markdown, one line can change how the next one looks.
 - Files are matched by id: matched by the text around them, a file could land beside the wrong copy of that text.
 - A `[[Title]]` links to a note made in the same call before an older one with that name: a new wiki's links stay inside it.

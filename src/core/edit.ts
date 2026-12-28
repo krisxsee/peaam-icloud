@@ -71,10 +71,11 @@ const DRAWN_FILE = /^\s*!\[[^\]\n]*\]\(attachment:([A-Za-z0-9-]+)\)\s*$/;
 const SVG_END = /<\/svg>/gi;
 /**
  * The agent's markdown as the note's lines: each <svg> on its own lines outside code becomes one drawing line. Svg code
- * already in `note`, such as a logo's, stays code.
+ * already in `note`, such as a logo's, stays code. A carriage return breaks the line, except in a line `note` holds as is.
  */
 export function fromMarkdown(markdown: string, note = ""): string {
-  markdown = markdown.replace(/\r\n?/g, "\n");
+  const own = new Set(note.split("\n"));
+  markdown = markdown.split("\n").map((line, i, all) => (own.has(line) ? line : (i < all.length - 1 ? line.replace(/\r$/, "") : line).replace(/\r/g, "\n"))).join("\n");
   if (!/<svg\b/i.test(markdown)) return markdown;
   const scan = codeScanner();
   let out = "", done = 0, shut: RegExpExecArray | null | undefined;

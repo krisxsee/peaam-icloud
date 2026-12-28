@@ -37,7 +37,7 @@ rule("a table keeps every cell and style while rows and columns come, go and cha
 
 // Signs a user types in a cell, which markdown reads as styles, borders or lines of its own.
 const TYPED = ["*stars*", "5 * 3 * 2", "**x**", "a|b", "C:\\new", "\\|", "`code`", "<b>t</b>", "<br>", "a_b_c", "~~no~~", "==eq==", "# title", "- item", "[x](y)", "[[Note]]", "&amp;", "", "two\nlines", "שלום עולם", "مرحبا (١)", "👨‍👩‍👧", "||", "**"];
-rule("a table with typed signs and equal rows: AI and the user each change only their own row (21.5, 21.8)", 30, async (r, size) => {
+rule("a table with typed signs and equal rows: AI and the user each change their own row: the user's table stays, the reply shows the AI's (21.5, 21.8)", 30, async (r, size) => {
   const { call, device, raw, reads, embed, records, change, store } = fresh(), extra = r.times(size % 3, () => r.pick(TYPED));
   // Two equal rows, a third one sign apart, and beside them two lines, a bar, an emoji and Arabic.
   const beside = ["two\nlines", "a|b", "👨‍👩‍👧 🍜", "مرحبا (١)"], row = (price: string, note: string) => ["Hotel", price, note, ...extra];
@@ -55,8 +55,9 @@ rule("a table with typed signs and equal rows: AI and the user each change only 
   // The second row is the third line of the table, under the header and its rule.
   const at = rows[3]!, lines = seen.split("\n"), changed = lines.with(at, lines[at]!.replace("40 €", "55 €"));
   expect(changed[at]).not.toBe(lines[at]);
-  expect((await call("edit", { reference: own, markdown: changed.join("\n") })).failed).toBe(false);
-  expect(stored()).toEqual(mine.map((c, i) => (i === 2 ? c.with(1, "55 €") : c)));
+  const done = await call("edit", { reference: own, markdown: changed.join("\n") });
+  expect([done.failed, stored()]).toEqual([false, mine]);
+  expect(done.text).toMatch(/not written:\n[^]*55 €/);
 });
 
 test("a resent row keeps its note links, and a link to no shared note reads as its title (25.1, 25.2, 25.5)", async () => {

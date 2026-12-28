@@ -11,7 +11,7 @@
  *
  * New pair UUIDs append to the end of `uuidItem` where Apple places them beside their axis; the mapping is index-based, so appending leaves every existing `UUIDIndex` untouched.
  *
- * `applyTableEdit` lines columns, then rows, up by content and adds or removes only those that differ, then fills cells, each step in its own write session. A moved row is removed and added again, and our edits win over concurrent ones.
+ * `applyTableEdit` pairs columns, then rows, by `tableIds` and adds or removes only those unpaired, then fills cells, each step in its own write session. A moved row is removed and added again, and our edits win over concurrent ones.
  */
 
 import { randomBytes } from "node:crypto";
@@ -46,6 +46,7 @@ import {
   type TopotextClockSource,
 } from "./tableCellEdit.js";
 import { pushObject, pushUuid, requireKeyIndex, stampedDictionaryElement, type VersionStamp } from "./mergeableDataPool.js";
+import { diff } from "../../diff.js";
 import { OBJECT_REPLACEMENT_CHARACTER } from "./noteAttachments.js";
 import {
   DictionarySchema,
@@ -251,11 +252,14 @@ export function applyTableEdit(doc: TableDocument, desiredGrid: readonly Formatt
   const current = gridFromTableDocument(doc);
   if (gridsEqual(current, desiredGrid)) return false;
 
-  // Columns pair by similar cells, then rows by their cells in kept columns, so adding, removing or editing one keeps the others' ids.
-  const column = (grid: readonly FormattedCell[][], c: number) => grid.map((cells) => cells[c]!.text);
-  const columns = align((current[0] ?? []).map((_, c) => column(current, c)), desiredGrid[0]!.map((_, c) => column(desiredGrid, c)), (a, b) => common(a, b) / Math.max(a.length, b.length, 1));
-  const row = (cells: readonly FormattedCell[], side: 0 | 1) => columns.kept.map((pair) => cells[pair[side]]!.text);
-  const rows = align(current.map((cells) => row(cells, 0)), desiredGrid.map((cells) => row(cells, 1)), (a, b) => (a.length ? a.filter((t, i) => t === b[i]).length / a.length : 1));
+  // Rows and columns keep their ids by `tableIds`; a moved one is removed and added again.
+  const texts = (grid: readonly FormattedCell[][]) => grid.map((cells) => cells.map((cell) => cell.text));
+  const ids = tableIds(texts(current), texts(desiredGrid));
+  const plan = (at: number[], from: number) => {
+    const kept = new Set(at.filter((i) => i >= 0));
+    return { removed: Array.from({ length: from }, (_, i) => i).filter((i) => !kept.has(i)), added: at.flatMap((i, j) => (i >= 0 ? [] : [j])) };
+  };
+  const columns = plan(ids.cols, current[0]?.length ?? 0), rows = plan(ids.rows, current.length);
 
   // Each step runs in its own session and is validated before the next builds on it.
   const step = (edit: (session: TableWriteSession) => void) => {
@@ -287,48 +291,25 @@ export function applyTableEdit(doc: TableDocument, desiredGrid: readonly Formatt
   return true;
 }
 
-/**
- * Pairs two sequences in order by similarity; items under half alike pair by position if nothing better fits. The rest
- * are removed from the first or added from the second, by ascending index.
- */
-function align<T>(from: readonly T[], to: readonly T[], like: (a: T, b: T) => number): { kept: [number, number][]; removed: number[]; added: number[] } {
-  // Equal ends pair at once, so a small change in a large table compares only what lies between.
-  const most = Math.min(from.length, to.length);
-  let head = 0, tail = 0;
-  while (head < most && like(from[head]!, to[head]!) === 1) head++;
-  while (tail < most - head && like(from[from.length - 1 - tail]!, to[to.length - 1 - tail]!) === 1) tail++;
-  const n = from.length - head - tail, m = to.length - head - tail;
-  const middle = to.slice(head, head + m);
-  const pair = from.slice(head, head + n).map((a) => middle.map((b) => { const s = like(a, b); return s >= 0.5 ? s : 0; }));
-  const best = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) best[i]![j] = Math.max(best[i + 1]![j]!, best[i]![j + 1]!, pair[i]![j]! + best[i + 1]![j + 1]!);
-  const kept = Array.from({ length: head }, (_, k): [number, number] => [k, k]), removed: number[] = [], added: number[] = [];
-  let i = 0, j = 0;
-  while (i < n && j < m) {
-    if (best[i]![j] === pair[i]![j]! + best[i + 1]![j + 1]!) kept.push([head + i++, head + j++]);
-    else if (best[i]![j] === best[i + 1]![j]) removed.push(head + i++);
-    else added.push(head + j++);
+// For each item of `to`, the item of `from` it is, or -1 when new: those reading the same in order, and between them the rest by place.
+function pairUp(from: readonly string[], to: readonly string[]): number[] {
+  const at = to.map(() => -1);
+  let j = 0;
+  for (const part of diff(from, to)) {
+    part.news.slice(0, part.olds.length).forEach((_, k) => { at[j + k] = part.at + k; });
+    j += part.news.length;
   }
-  while (i < n) removed.push(head + i++);
-  while (j < m) added.push(head + j++);
-  for (let k = 0; k < tail; k++) kept.push([head + n + k, head + m + k]);
-  return { kept, removed, added };
+  return at;
 }
 
-// How many items two sequences share in order.
-function common(a: readonly string[], b: readonly string[]): number {
-  let head = 0, tail = 0;
-  while (head < Math.min(a.length, b.length) && a[head] === b[head]) head++;
-  while (tail < Math.min(a.length, b.length) - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
-  a = a.slice(head, a.length - tail);
-  b = b.slice(head, b.length - tail);
-  let prev = new Array<number>(b.length + 1).fill(0);
-  for (const x of a) {
-    const next = [0];
-    b.forEach((y, k) => next.push(x === y ? prev[k]! + 1 : Math.max(prev[k + 1]!, next[k]!)));
-    prev = next;
-  }
-  return head + prev[b.length]! + tail;
+/** Which column and row of `from` each of `to`'s is: columns by their header, rows by their cells in the columns both have. The top row is always the top row. */
+function tableIds(from: readonly string[][], to: readonly string[][]): { cols: number[]; rows: number[] } {
+  const trim = (s = "") => s.trim();
+  const cols = pairUp((from[0] ?? []).map(trim), (to[0] ?? []).map(trim));
+  const both = cols.flatMap((i, j) => (i >= 0 ? [[i, j] as const] : []));
+  const key = (row: readonly string[], side: 0 | 1) => both.map((pair) => trim(row[pair[side]])).join("\u0000");
+  const body = pairUp(from.slice(1).map((row) => key(row, 0)), to.slice(1).map((row) => key(row, 1)));
+  return { cols, rows: [0, ...body.map((i) => (i < 0 ? i : i + 1))] };
 }
 
 function applyCellEdits(session: TableWriteSession, edits: readonly CellEdit[]): void {

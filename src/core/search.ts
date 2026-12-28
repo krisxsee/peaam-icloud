@@ -235,6 +235,7 @@ export async function rank(notes: NoteMeta[], index: AccountIndex, query: string
 }
 async function matches(notes: NoteMeta[], table: Table, index: AccountIndex, terms: string[], start: number, end: number): Promise<Page> {
   const { db } = table, has = db.query("SELECT 1 FROM notes WHERE notes MATCH ? LIMIT 1"), near: { asked: string; matched: string[] }[] = [];
+  const begun = db.query<{ word: string }, [string]>("SELECT word FROM spelled WHERE word >= ?1 AND word < ?1 || char(1114111)");
   // A whole word counts twice, as itself and as a word start; the whole phrase once more.
   // Two words may be one in the note, as "note book".
   const wanted = terms.length > 1 ? [quoted(terms.join(" ")), ...terms.slice(1).map((t, i) => quoted(terms[i]! + t))] : [];
@@ -248,7 +249,8 @@ async function matches(notes: NoteMeta[], table: Table, index: AccountIndex, ter
     // Korean adds endings to words of any length.
     const forms = [quoted(t), ...(t.length > 2 || /\p{sc=Hangul}/u.test(t) ? [`${quoted(root)}*`] : [])];
     ways.push(...forms);
-    if (t.startsWith("#") || has.get(forms.join(" OR "))) continue;
+    // English endings are cut from a half word too ("kahs*" reads as "kah*"), so in Latin letters a written word has to begin with it.
+    if (t.startsWith("#") || (has.get(forms.join(" OR ")) && (has.get(quoted(t)) || !/\p{sc=Latin}/u.test(t) || begun.all(t).some(({ word }) => has.get(quoted(word)))))) continue;
     // A run of unspaced words found nowhere whole is looked for by its pairs of letters.
     if (UNSPACED.test(t)) { const letters = t.match(/\P{M}\p{M}*/gu)!; ways.push(...letters.slice(1).map((l, i) => quoted(letters[i]! + l))); continue; }
     // Words that hold this one, and those spelled closest to it that a note still has.
