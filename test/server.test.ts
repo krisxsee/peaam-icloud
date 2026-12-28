@@ -8,7 +8,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import * as mupdf from "mupdf";
 import sharp from "sharp";
 import { authRoutes } from "../src/apple/auth";
-import { lookupHash, sha256, supportCode } from "../src/crypto";
+import { sha256, supportCode } from "../src/crypto";
 import { handleMcp } from "../src/mcp";
 import { issueCode, oauthRoutes } from "../src/oauth";
 import { accounts, grants, kept, noteIndex, oauth, webSessions } from "../src/store";
