@@ -97,6 +97,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 4.10 |  | A form or sign-in step sent from another site | Refused, and nothing changes | Auto |
 | 4.11 |  | A known AI app at its exact address | Its name is the title, and Allow needs no tick | Auto |
 | 4.12 |  | Add to Claude on the home page | Claude opens with Peaam's name and address filled in | Auto, By a person |
+| 4.13 |  | The same AI app connects again | Its earlier connection ends, the new one and other apps work | Auto |
 | 5.1 | **First chat while notes load** | Search too early | Says how much is read so far | Chat, Auto |
 | 5.2 |  | Asked for a folder that is still loading | Says so, makes no second copy | Chat, Auto |
 | 5.3 |  | An empty account | The first note still lands | Auto |

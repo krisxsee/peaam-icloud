@@ -101,6 +101,18 @@ describe("connecting and leaving", () => {
     expect((await chatgpt.refresh(two.refresh_token)).status).toBe(200);
     expect((await visit(server, "/settings", cookie)).status).toBe(200);
   });
+  test("an app that connects again ends its earlier connection, the other stays (4.13)", async () => {
+    const id = live("again@example.test", { Ideas: ["Ferry times", "Board at nine"] });
+    const claude = await connect(id), chatgpt = await connect(id, "https://chatgpt.com/connector_platform_oauth_redirect", "ChatGPT");
+    const other = await chatgpt.trade(chatgpt.code()), first = await claude.trade(claude.code()), second = await claude.trade(claude.code());
+    expect((await rpc(server, first.access_token, "tools/list")).status).toBe(401);
+    expect((await claude.refresh(first.refresh_token)).status).toBe(400);
+    expect((await rpc(server, second.access_token, "tools/list")).status).toBe(200);
+    expect((await claude.refresh(second.refresh_token)).status).toBe(200);
+    expect((await rpc(server, other.access_token, "tools/list")).status).toBe(200);
+    expect((await chatgpt.refresh(other.refresh_token)).status).toBe(200);
+  });
+
   test("a signed-out browser is out, and the app stays", async () => {
     const id = live("browsers@example.test", { Ideas: ["Ferry times", "Board at nine"] }), here = webSessions.create(id), [own] = devices(await settingsOf(here));
     const there = webSessions.create(id), app = await connect(id), { access_token } = await app.trade(app.code());

@@ -47,6 +47,7 @@ The choice, then why.
 - Math is plain text and Notes on a device works out its answers, as when a user types it: answers Peaam calculated and stored itself broke in big notes.
 ## Tools
 - Consent shows the receiving site: a connector can claim any name.
+- Each AI app has one live connection: stale connections never pile up.
 - An AI app is trusted only when nobody else can receive at its address: Microsoft Copilot and VS Code share theirs with other developers, so they get the warning.
 - Tool descriptions hold facts, no examples: AIs act on examples nobody asked for.
 - A read brings the files with the note, and only as many notes as fit with theirs: when AIs have to ask for files, they answer without looking.

@@ -18,6 +18,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - Anyone with an Apple ID signs in with 2FA. Works with Advanced Data Protection.
 - A newcomer signs in, picks folders, then connects an AI, and has a first note in 5 minutes with only what the screen says.
 - Every wrong turn, such as a missed code, a closed page or a setting that is off, says what to do and goes on from there.
+- When an AI app connects again, its earlier connection to that Apple ID ends.
 - When an AI opens Peaam first, the user signs in, picks folders, allows access and returns to the chat.
 - When the user is signed in already, the AI asks only for Allow.
 - Settings adds Peaam to Grok Build, VS Code and LM Studio in one click.

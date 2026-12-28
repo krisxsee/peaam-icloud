@@ -341,6 +341,10 @@ export const oauth = {
   revokeFamily(family: string) {
     db.run("UPDATE oauth_tokens SET revoked = 1, rotated_at = NULL WHERE family = ?", [family]);
   },
+  // Ends the client's other connections to the account, with no grace minute.
+  revokeOthers(accountId: string, clientId: string, family: string) {
+    db.run("UPDATE oauth_tokens SET revoked = 1, rotated_at = NULL WHERE account_id = ? AND client_id = ? AND family != ?", [accountId, clientId, family]);
+  },
   // Ends the refresh token just used, stamped so a retry within the grace minute still works. Calls under way keep their access token.
   rotate(tokenHash: string) {
     db.run("UPDATE oauth_tokens SET revoked = 1, rotated_at = ? WHERE token_hash = ?", [now(), tokenHash]);

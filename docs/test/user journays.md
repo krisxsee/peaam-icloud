@@ -19,6 +19,7 @@ A runner and two chat agents (`.claude/agents/journey.md`) run the journeys alon
 11. Reread both chats whole, from the first message to the last: every thought, every tool call with all it sent, every full reply. Print them in parts small enough to show uncut, long edits and replies to their last line. Logs and the agents' summaries only add to this, never replace it.
 12. Score a message only once all of it is read, and each Proves line on its own: pass, fail or not checked. The report opens with the count: messages, tool calls and characters read, of how many there are. The run is done when both numbers match and every message has a score.
 13. List the problems, biggest first, then the choices made on the way and what could not be checked.
+14. Chat tabs are never closed, especially after a passed run.
 ## Score
 How natural Peaam is for an AI. A rule passes when 10 of 10 fresh chats land it, on the cheapest model and on the strongest. Counted for each message:
 - **Right first time:** the note holds what was asked, with no second request.

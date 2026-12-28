@@ -186,7 +186,9 @@ oauthRoutes.post("/token", async (c) => {
     const verifier = p("code_verifier");
     if (!verifier || sha256(verifier) !== code.code_challenge) return oauthError(c, "invalid_grant", "PKCE verification failed");
     if (foreign(p("resource"))) return oauthError(c, "invalid_target", "Unknown resource");
-    const tokens = issueTokens({ client_id: clientId, account_id: code.account_id, scope: code.scope, family: token(16) });
+    const family = token(16);
+    const tokens = issueTokens({ client_id: clientId, account_id: code.account_id, scope: code.scope, family });
+    oauth.revokeOthers(code.account_id, clientId, family);
     changed(code.account_id);
     return c.json(tokens);
   }
