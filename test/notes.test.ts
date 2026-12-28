@@ -73,7 +73,7 @@ function icloud(name: string) {
   const put = (r: Stored) => { for (const f of Object.values(r.fields)) { if (f?.value?.receipt) f.type = "ASSETID"; if (f?.value?.zoneID) f.value = { ...f.value, zoneID: { ...f.value.zoneID, ownerRecordName: "_owner" } }; } const at = { timestamp: Date.now() }, now = { created: zone.get(r.recordName)?.created ?? at, ...r, modified: at, recordChangeTag: String(++seq), seq }; zone.set(r.recordName, now); return now; };
   const asset = (bytes: Uint8Array) => { const n = files.push(bytes) - 1; return { receipt: `r${n}`, downloadURL: `${APPLE}/${name}/file/${n}`, size: bytes.length, fileChecksum: `c${n}` }; };
   // Apple's saves wait for this, to stand for a slow one.
-  const gate = { saving: Promise.resolve() as Promise<unknown>, refuse: 0, slow: null as { id: string; until: Promise<unknown> } | null };
+  const gate = { saving: Promise.resolve() as Promise<unknown>, refuse: 0, slow: null as { id: string; until: Promise<unknown> } | null, notes: [] as number[] };
   apples.set(name, async (path, body) => {
     if (path.startsWith("file/")) return new Response(files[Number(path.slice(5))] as Uint8Array<ArrayBuffer>);
     if (path === "upload") return Response.json({ singleFile: asset(new Uint8Array(await new Response(body).arrayBuffer())) });
@@ -81,6 +81,7 @@ function icloud(name: string) {
     if (op === "records/lookup" && gate.slow && sent.records.some((r: Stored) => r.recordName === gate.slow!.id)) await gate.slow.until;
     if (op === "records/lookup") return Response.json({ records: sent.records.map(({ recordName }: Stored) => zone.get(recordName) ?? { recordName, serverErrorCode: "NOT_FOUND" }) });
     if (op === "records/modify") await gate.saving;
+    if (op === "records/modify") gate.notes.push(sent.operations.filter(({ record }: { record: Stored }) => record.recordType === "Note").length);
     // Apple turns down a save when the note changed a moment before, as when another chat moves it.
     if (op === "records/modify" && gate.refuse > 0 && gate.refuse--) return Response.json({ records: sent.operations.map(({ record }: { record: Stored }) => ({ recordName: record.recordName, serverErrorCode: "CONFLICT", reason: "record changed" })) });
     if (op === "records/modify") return Response.json({ records: sent.operations.map(({ operationType, record }: { operationType: string; record: Stored }) => operationType === "forceDelete" ? put({ recordName: record.recordName, deleted: true, fields: {} } as unknown as Stored) : put({ ...record, fields: { ...zone.get(record.recordName)?.fields, ...record.fields } })) });
@@ -1089,6 +1090,18 @@ describe("changing", () => {
     expect([theirs.includes("Call Anna"), theirs.includes("Hotel booked"), undone.text.includes("Hotel booked")]).toEqual([true, false, true]);
     expect((await app.call("edit", { reference, restore: times(undone.text)[1] })).failed).toBe(false);
     expect(await app.text(reference)).toBe(mine);
+  });
+
+  test("a change to many notes reaches Apple a few notes per request, so a Mac with one of them open stays open (52.5)", async () => {
+    const app = fresh(), references = await Promise.all(Array.from({ length: 12 }, (_, i) => app.make(`# Note ${i}\nx`)));
+    let open!: () => void;
+    app.gate.saving = new Promise<void>((resolve) => (open = resolve));
+    app.gate.notes.length = 0;
+    const edited = app.call("edit", { references, edits: [{ old: "x", new: "y" }] });
+    const moved = app.call("move", { references, folder: "Ideas/Later" });
+    await Bun.sleep(50);
+    open();
+    expect([(await edited).failed, (await moved).failed, Math.max(...app.gate.notes)]).toEqual([false, false, 5]);
   });
 
   test("one edit of many notes says once what its times are for (27.4)", async () => {

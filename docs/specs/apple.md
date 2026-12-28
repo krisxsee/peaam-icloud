@@ -69,7 +69,7 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - The replica table, in notes and table cells, sorts by UUID bytes, and runs name replicas by rank. A writer joins at its sorted place and shifts later ranks up. Appending hands text to another device and crashes a merging Mac on every launch.
 - A run whose only child is the next run, with continuing ids, same stamp and deletion state, must be joined.
 - Devices omit a zero replica clock: keep it optional so records re-encode byte for byte.
-- A Mac merging a burst of incoming note edits can quit: its section outline reads a note's text on another thread while the merge changes it. No record is at fault, and a later launch merges the same changes. Seen on macOS 15.
+- A Mac quits when a change to the note it shows lands among many other notes' changes: its section outline reads the text on another thread while the merge changes it, and it quits on every launch until those changes are in. Each change alone merges fine. 5 notes per `records/modify` keeps it open. Seen on macOS 15.
 ## Drawings
 - `MinimumSupportedNotesVersion` follows the newest ink in `MetadataData`: 9 enhanced canvas only, 10 `hasNewInksKey`, 13 `hasNewInks2023Key`, 14 `hasNewInksSpring2024Key`, 15 `hasMathKey`. Fountain, monoline, crayon and watercolor are the 2023 inks.
 - A text box names its font as `Helvetica`.

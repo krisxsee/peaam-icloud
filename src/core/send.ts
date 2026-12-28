@@ -39,6 +39,9 @@ type Sending = { ops: (RecordUpdate | RecordCreate | RecordDelete)[]; atomic: bo
 const sending = new Map<string, Sending[]>();
 // Apple saves about 7 notes a second, and a write waits 30 seconds.
 export const MAX_OPS = 100;
+// A Mac with a note open quits when that note's change lands amid many others, so a request carries a few notes, as a device's does.
+export const NOTES_PER_REQUEST = 5;
+const notes = (ops: Sending["ops"]) => ops.filter((o) => o.recordType === "Note").length;
 export function send(client: AppleClient, ops: (RecordUpdate | RecordCreate | RecordDelete)[], atomic: boolean): Promise<ModifyResult[]> {
   const key = client.accountId;
   return new Promise((resolve, reject) => {
@@ -52,9 +55,10 @@ export function send(client: AppleClient, ops: (RecordUpdate | RecordCreate | Re
       while (all.length) {
         // Joined writes share no record and stay within one request; the rest go next.
         const batch: Sending[] = [], names = new Set<string>();
+        let joined = 0;
         for (const s of [...all]) {
-          if (batch.length && (s.atomic !== batch[0]!.atomic || names.size + s.ops.length > MAX_OPS || s.ops.some((o) => names.has(o.recordName)))) continue;
-          batch.push(s); all.splice(all.indexOf(s), 1);
+          if (batch.length && (s.atomic !== batch[0]!.atomic || names.size + s.ops.length > MAX_OPS || joined + notes(s.ops) > NOTES_PER_REQUEST || s.ops.some((o) => names.has(o.recordName)))) continue;
+          batch.push(s); all.splice(all.indexOf(s), 1); joined += notes(s.ops);
           for (const o of s.ops) names.add(o.recordName);
         }
         try {

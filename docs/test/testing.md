@@ -370,6 +370,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 52.2 |  | 100 edits from both sides | Still opens, syncs and edits | None |
 | 52.3 |  | The user types, ticks, resizes and draws in an AI-written note on a Mac and iPhone | Every part edits by hand and Notes never crashes | By a person |
 | 52.4 |  | A note made on a device, then 100 edits from both sides | Untouched lines are as the device made them | None |
+| 52.5 |  | One change to 100 notes, among them the note open on a Mac | Notes on the Mac stays open; Apple gets at most 5 notes per request | Auto, By a person |
 | 75.1 | **Claude app on iPhone** | Save something new | Shows in Notes on the same phone within a minute | By a person |
 | 75.4 |  | Ask by voice mode | The note changes as asked | By a person |
 ### Privacy

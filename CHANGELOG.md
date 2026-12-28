@@ -28,6 +28,7 @@
 - Sign-in limits count per Apple ID, so people on one Wi-Fi never lock each other out.
 - When you and AI each add a column to one table, every value stays under its own column.
 - Other chats and accounts keep getting answers while AI rewrites a long note.
+- Notes on a Mac stays open when AI changes many notes at once, among them the one on screen.
 - AI names the videos and sounds in a note and says they open only in Apple Notes.
 ### Security
 - Unticking a folder deletes everything Peaam kept from its notes, earlier versions included.

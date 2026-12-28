@@ -10,7 +10,7 @@ import { findFolder } from "./search";
 import { newId } from "./records";
 import { Conflict, DAY, Gone, Partly, type Tell, type TellAll, type WriteResult, decodeField, isDeleted, lookupMap, refName, visibleFolder, withLock } from "./note";
 import { deletedKey } from "./versions";
-import { MAX_OPS, commit, commitNew, recheck, send } from "./send";
+import { NOTES_PER_REQUEST, commit, commitNew, recheck, send } from "./send";
 
 // The Notes app shows folders five levels deep and lists deeper ones side by side.
 const LEVELS = 5;
@@ -220,7 +220,7 @@ async function relocate(client: AppleClient, ids: string[], target: (record: Clo
       }
     }
     if (!attempt && ops.length) tell?.(new Map([...out, ...[...sent].map(([id, record]) => [id, { record, tag: "", changed: true }] as const)]));
-    const parts = Array.from({ length: Math.ceil(ops.length / MAX_OPS) }, (_, i) => ops.slice(i * MAX_OPS, (i + 1) * MAX_OPS));
+    const parts = Array.from({ length: Math.ceil(ops.length / NOTES_PER_REQUEST) }, (_, i) => ops.slice(i * NOTES_PER_REQUEST, (i + 1) * NOTES_PER_REQUEST));
     const answers = await Promise.all(parts.map(async (part) => ({ part, results: await send(client, part, false).catch((e: Error) => e) })));
     for (const { part, results } of answers) if (results instanceof Error) for (const { recordName: id } of part) {
       if (results instanceof Unsure && attempt < MOVE_TRIES - 1) { busy = true; again.push(id); } else out.set(id, results);
