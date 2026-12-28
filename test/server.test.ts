@@ -7,6 +7,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import * as mupdf from "mupdf";
 import sharp from "sharp";
+import type { Fault } from "../src/addon";
+import { hearAlerts } from "../src/alert";
 import { authRoutes } from "../src/apple/auth";
 import { sha256, supportCode } from "../src/crypto";
 import { handleMcp } from "../src/mcp";
@@ -253,6 +255,24 @@ test("a code Apple answers with 409 counts by Apple's verdict on it, on a device
       expect(trusted).toHaveLength(1);
     } finally { restore(); }
   }
+});
+
+test("reports of refused sign-ins tell people apart without their Apple ID (1.16)", async () => {
+  const heard: Fault[] = [];
+  // Apple refuses the password step, then can't be reached at all.
+  let away = false;
+  const restore = fakeApple((url) => { if (away) throw new Error("away"); return url.includes("/signin/complete") ? Response.json({}, { status: 503 }) : Response.json({}); });
+  hearAlerts((f) => heard.push(f));
+  try {
+    for (const who of ["twice@example.test", "Twice@example.test", "once@example.test"]) await signsIn(who, "right");
+    away = true;
+    await signsIn("once@example.test", "right");
+  } finally { hearAlerts(undefined); restore(); }
+  const [first, again, other, unreached] = heard.map((f) => f.code);
+  expect(heard).toHaveLength(4);
+  expect(first).toMatch(/^[0-9A-F]{8}$/);
+  expect([again === first, other === first, unreached === other]).toEqual([true, false, true]);
+  expect(JSON.stringify(heard)).not.toMatch(/twice|once|example/i);
 });
 
 test("per address the connect page takes 30 requests a minute, and a refusal says how long to wait (67.2)", async () => {

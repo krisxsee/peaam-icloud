@@ -21,7 +21,7 @@ export type Addon = {
 };
 /** What a user's AI sends: the user's own words and the account's last calls as logged, never note text. */
 export type Report = { kind: "feedback" | "idea" | "bug"; summary: string; code: string; calls: string[] };
-/** A fault with quoted text and addresses removed: where it happened, its message and first frames, and the user's support code when a call raised it. */
+/** A fault with quoted text and addresses removed: where it happened, its message and first frames, and who it reached: the user's support code, or a hash of the Apple ID when a sign-in was refused. */
 export type Fault = { where: string; message: string; stack: string; code?: string };
 export type AddonUser = { id: string; key: string; email: string };
 /** A row in settings that can pause AI access: `open` allows it, `bad` asks the user to act. `waiting` and `refusal` are what settings and the AI say. `leaving` is what the sign out all devices step adds. */

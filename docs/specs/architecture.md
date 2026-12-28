@@ -78,10 +78,10 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 - A call writing many notes saves 6 at a time.
 - Quick Notes and Recently Deleted are never renamed, moved, deleted or emptied.
 - Forms and sign-in steps accept this site's pages only.
-- Server log lines name an account by its support code of 8 characters.
+- Server log lines name an account by its support code of 8 characters, and a refused sign-in by a keyed hash of its Apple ID, just as long.
 - A local server started with `CALL_LOG` keeps every call's full input and answer in that file; production never does.
 ## When things fail
-- A fault in the service reaches the host as it happens: where, the error without quoted text or addresses, and the support code.
+- A fault in the service reaches the host as it happens: where, the error without quoted text or addresses, and the support code, or for a refused sign-in the hash its log line carries.
 - Dead Apple session: renew from the trust token. Only Apple's clear refusal sends the user to settings, and reaches the host as a fault; an outage keeps the session.
 - Apple answers no call of any account for 10 minutes: the host hears of it as a fault.
 - Apple busy: resend up to three times, after the wait it names. Past 10 seconds the AI is told to try later.

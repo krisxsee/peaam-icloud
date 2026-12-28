@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Fault } from "./addon";
 
-/** The support code of the account being worked for now, so every fault carries it. */
+/** The support code of the account being worked for now, or the hash of a sign-in, so every fault carries it. */
 export const calling = new AsyncLocalStorage<string>();
 
 let hear: ((fault: Fault) => void) | undefined;
