@@ -7,7 +7,7 @@ Turned off. Not read by any agent or skill. Put back into agents/journey.md abov
   - More reliable: the same message gives the same verdict every run. A check that passes one run and fails the next is rewritten until it doesn't.
   - Wider: each version tries at least one corner case no test has tried yet, also ones far from the user's journeys, until the own journey covers ground they never reached.
 - Build it from `docs/requirements.md`, the rows of the User test plan in `docs/test/testing.md` marked Chat or None, and the faults in past reports.
-- Each run: the user's journeys first, then your latest version. After the report, write the next version:
+- Each run: The user's journeys first, then your latest version. After the report, write the next version:
   - Keep every message that found a fault, until two loops in a row pass it.
   - Drop or merge messages that found nothing for two loops.
   - Add messages aimed at what nearly failed, at faults the debugger touched, and at rules and corner cases no test reaches yet.

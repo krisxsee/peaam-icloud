@@ -30,7 +30,9 @@ Tests are designed based on docs before implementation. A passing test must mean
 - Every user-visible change adds one line under Unreleased, in the same commit.
 - Group lines under Added, Changed, Deprecated, Removed, Fixed, Security, in that order.
 - One line per change, what a user notices, in README words. A change to something already under Unreleased updates its line. Small fixes and rare cases share one line: "Bug fixes and improvements." Leave out refactors, docs and internals.
-- Release: date the changelog, match the versions in `package.json` and `plugins/peaam/.claude-plugin/plugin.json`, commit, tag `vX.Y.Z`.
+- Release: date the changelog, match the versions in `package.json` and `plugins/peaam/.claude-plugin/plugin.json`, pass `bun run typecheck` and `bun test`, commit, tag `vX.Y.Z`. Never push unasked.
+- A release is a patch unless asked for minor or major.
+- A release has no commit of its own: its files join the commit of the work it releases, else amend into the last unpushed commit. When that one is pushed, ask.
 - When a README feature changes, its changelog line and README line say the same thing.
 ### Where docs live
 - [requirements.md](docs/requirements.md): what, the user's page.

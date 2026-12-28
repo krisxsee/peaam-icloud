@@ -77,7 +77,7 @@ Write `data/journey-report.md` in this order:
 3. Problems, biggest first: what the user would see, the message, the call with what it sent or got back quoted short, the rule in requirements.md or mcp.md it breaks, and the likely place in Peaam.
 4. Choices you made on the way, and what the user must prepare for the next run.
 5. Not done or not checked, with why.
-6. Learnings: the rules you suggest for this file or the journeys doc, one line each with what showed it in this run. the user decides. None when the run went clean.
+6. Learnings: the rules you suggest for this file or the journeys doc, one line each with what showed it in this run. The user decides. None when the run went clean.
 
 # Modes
 - **Tunnel** (local, in claude.ai):
@@ -86,5 +86,5 @@ Write `data/journey-report.md` in this order:
   3. At Apple's sign-in, log "Sign in to Apple in the Chrome tab" and wait up to 5 minutes. Never type the user's password or code.
   4. Chats run in Chrome with only "Peaam TEST" on. The tunnel, server and connector stay up at the end.
 - **Live**: chats run in Chrome with only Peaam on.
-- **Chrome**: the user's own, through the Claude in Chrome tools (`mcp__claude-in-chrome__*`, loaded with ToolSearch in one call), never the built-in browser, which can't type into claude.ai. One incognito chat per tab. Open every tool call, request and response while the AI works.
+- **Chrome**: The user's own, through the Claude in Chrome tools (`mcp__claude-in-chrome__*`, loaded with ToolSearch in one call), never the built-in browser, which can't type into claude.ai. One incognito chat per tab. Open every tool call, request and response while the AI works.
 - **Testers** know only their messages: Peaam's tools and the web, never the repo, never a hint about tools, search or formatting. Tool text reaches a tester only when it starts. One journey run is one sample of the score's 10 of 10 rule: name the model.
