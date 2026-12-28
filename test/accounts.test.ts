@@ -106,16 +106,20 @@ describe("time", () => {
     } finally { await swept.stop(); }
   }, 20_000);
 
-  test("a browser stays signed in 30 days from its last visit, and after 31 signs in again (1.11)", () => {
+  test("a browser stays signed in 30 days from its last visit, and after 31 signs in again (1.11)", async () => {
     const later = (ms: number) => setSystemTime(new Date(Date.now() + ms));
-    const cookie = webSessions.create(signIn("browser"));
-    later(29 * DAY);
-    expect(webSessions.account(cookie)).not.toBeNull();
-    webSessions.renew(cookie);
-    later(29 * DAY);
-    expect(webSessions.account(cookie)).not.toBeNull();
-    later(2 * DAY);
-    expect(webSessions.account(cookie)).toBeNull();
+    const id = signIn("browser"), cookie = webSessions.create(id);
+    accounts.markReconnect(id);
+    const visit = () => webRoutes.request("/settings", { headers: { Cookie: `${WEB_COOKIE}=${cookie}` } });
+    for (const days of [29, 29]) {
+      later(days * DAY);
+      const page = await visit();
+      expect(page.headers.get("set-cookie")).toContain(`Max-Age=${30 * DAY / 1000}`);
+      expect(await page.text()).toContain("browser@example.test");
+    }
+    later(31 * DAY);
+    const out = await visit();
+    expect([out.status, out.headers.get("location")]).toEqual([302, "/?next=%2Fsettings"]);
   });
 
   test("after 7 days an earlier version is said to be gone, and after 1 hour an app's token is refused (32.3)", async () => {

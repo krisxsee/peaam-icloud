@@ -23,7 +23,7 @@ import { away, type Block, downloads, FAULT, type FileJob, FILES_URL, notLoaded,
 import { alert } from "../alert";
 import { newId } from "./records";
 import { Conflict, type CreateInput, type Decoded, type EditInput, Gone, type Peer, type ReadNote, type Tell, type WriteResult, accountOwner, decode, decodeField, fill, isDeleted, lookupMap, parseViewSizeRecords, refName, remember, slotKey, slotsEqual, tableBytes, tableFields, updatedTable, visibleNote, withLock, zoneOwner } from "./note";
-import { OUTSIDE, REWRITE, type Stored, askKey, bySource, changedSince, handOut, handedOut, isoTime, keepVersion, keepWhole, linesLost, listed, nextVersion, plain, plainLinks, missedFiles, rememberMissed, rememberSources, seenWhole, solid, takenOut, versionBy, wholeKey } from "./versions";
+import { OUTSIDE, REWRITE, type Stored, askKey, bySource, changedBy, changedSince, handOut, handedOut, isoTime, keepVersion, keepWhole, linesLost, listed, nextVersion, plain, plainLinks, retitled, missedFiles, rememberMissed, rememberSources, seenWhole, solid, takenOut, versionBy, wholeAfter, wholeKey } from "./versions";
 import { type Plan, draftContext, embedsOf, listText, planWrite, revive, titleFirst, trashed } from "./plan";
 import { commit, commitNew, recheck, sizeOps } from "./send";
 
@@ -164,9 +164,11 @@ function rememberWrite(client: AppleClient, index: AccountIndex, noteId: string,
 }
 
 // A line's words alone, without markup or the names Notes gives files and links.
-const wordsOf = (line: string) => (/^\|[\s:|-]+\|$/.test(line.trim()) ? "" : line.replace(/!?\[(?:[^[\]\n]|\[[^[\]\n]*\])*\]\(([^\s)]+)[^)\n]*\)/g, "$1").replace(/\\?\|note:[\w-]+(?=\]\])/g, "").replace(/<\/?[a-z][^>]*>|[#*_~=`\\[\]\s]/g, ""));
+const wordsOf = (line: string) => (/^\|[\s:|-]+\|$/.test(line.trim()) ? "" : line.replace(/\[\[[^\]\n]*\]\]/g, (link) => link.replace(/\s*#[^\s|\]]+/g, "")).replace(/!?\[(?:[^[\]\n]|\[[^[\]\n]*\])*\]\(([^\s)]+)[^)\n]*\)/g, "$1").replace(/\\?\|note:[\w-]+(?=\]\])/g, "").replace(/<\/?[a-z][^>]*>|[#*_~=`\\[\]\s]/g, ""));
 const AS_SENT = " The note reads as sent.";
 export const differing = (after: string, sent: string, sources: [string, string][] = [], head = "Now reads differently from what was sent:") => {
+  // A note link's label is the note's title, whatever the AI wrote, and a tag in that title is the note's.
+  sent = retitled(sent, after);
   // Only a file line turns its address into the attachment; a plain link stays as sent.
   // A copied file's line stands as sent where the file itself stays.
   const own = new Set(sent.split("\n").flatMap((l) => [l, l.startsWith("![") ? sources.reduce((t, [url, id]) => t.replaceAll(url, url.startsWith("http") ? `attachment:${id}` : id), l) : l]).map(wordsOf));
@@ -253,7 +255,7 @@ export const takenBack = ({ was, is }: Pick<Intent, "was" | "is">, now: string):
   return solid(linesLost(from, to)).some((l) => news.includes(l)) || (added.length > 0 && !news.length && !added.some((l) => stand.has(l)));
 };
 // When Apple refuses a write because the note just changed, or doesn't say, the note is fetched again and the write runs once more; a second refusal stands. A write that had landed finds its change already there.
-type Sent = { after?: string; finish?: (title: string) => WriteResult; tell?: Tell };
+type Sent = { after?: string; finish?: (title: string) => WriteResult; tell?: Tell; fileIds?: Map<string, string[]> };
 const attempt = (client: AppleClient, index: AccountIndex, input: EditInput, allowed: Set<string>, tell?: Tell) => {
   const sent: Sent = { tell };
   return edit(client, index, input, sent, allowed).catch((e) => {
@@ -376,13 +378,13 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   ai = adopt(ai);
   const merged = merge(base.split("\n"), now.map((l) => l.text), ai.split("\n"), tableRuns(now));
   // An edit applies to the note now, so what the user changed since the note last went to the AI is told here.
-  const known = whole.length && base === d.markdown ? plain(copied[0] ?? alike(whole[0]!)) : null, read = plain(base);
+  const known = whole.length && base === d.markdown ? plain(retitled(copied[0] ?? alike(whole[0]!), base)) : null, read = plain(base);
   const clashes = keptNote(merged.kept), others = meanwhile(known === null ? merged.user : [{ removed: solid(linesLost(known, read)), added: solid(linesLost(read, known)) }]) + clashes + unmade;
   const settled = () => unchanged(`${clashes || unmade ? "" : "No change: the note already reads that way."}${others}`.trim());
   if (merged.markdown === d.layout.markdown) return settled();
 
   // The whole note is drafted: every unchanged paragraph goes back as Apple stored it.
-  const ctx = draftContext(client, index, allowed, d, { id: noteId, title: d.classified.titleLine });
+  const ctx = { ...draftContext(client, index, allowed, d, { id: noteId, title: d.classified.titleLine }), fileIds: sent.fileIds ??= new Map() };
   const target = merged.markdown && normalize(merged.markdown, new Set(now.map((l) => l.text)));
   const drafts = await draft(now, target ? target.split("\n") : [], ctx);
   if (!drafts.length) throw new EditRefused("The note would be empty. Keep at least its title, or delete the note instead.");
@@ -400,8 +402,9 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
       return styled.changed;
     },
     asking: asking(),
-    // What the agent knows gains its own change alone, so a rewrite from its old read keeps the lines the user typed since.
-    after: () => { if (whole.length) keepWhole(accountId, noteId, whole.map((w) => merge(d.markdown.split("\n"), plan.after.split("\n"), alike(w).split("\n"), tableRuns(now)).markdown)); },
+    // Each text an agent knows gains this change, so a rewrite from it keeps the lines the user typed since. Chats look the same,
+    // so the texts without it stay too: a rewrite from another chat's read then keeps this change.
+    after: () => { if (whole.length) wholeAfter(accountId, noteId, (w) => merge(d.markdown.split("\n"), plan.after.split("\n"), alike(w).split("\n"), tableRuns(now)).markdown); },
   });
 }
 
@@ -437,7 +440,7 @@ async function goBack(client: AppleClient, index: AccountIndex, seen: Seen & { f
   const runs = parseNoteDocument(new Uint8Array(decompressNoteDocument(Buffer.from(back.text, "base64")))).attributeRuns;
   return save(client, index, seen, d, plan, replica, sent, {
     made: `went back to ${isoTime(back.at)}`, whole: true, settled: () => unchanged("No change: the note already reads that way."),
-    summary: editSummary(d.markdown, plan.after, [`The note is as it was at ${isoTime(back.at)}.`], "", "", takenOut(was, will) + takenOut(will, was, "Back in the note:")),
+    summary: editSummary(d.markdown, plan.after, [`The note is as it was at ${isoTime(back.at)}.`], "", "", takenOut(was, will, undefined, changedBy(client.accountId, noteId, d.markdown).added) + takenOut(will, was, "Back in the note:")),
     style: (now) => putStyles(now, runs, replica),
     asking,
     // The version came back unseen.
@@ -542,12 +545,50 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
   // The record name is set before the call to Apple, so a retry after a crash finds the note. Past the retry window the same input is a new note.
   const key = pendingKey(input.requestId), sent = kept.get<string>(client.accountId, key);
   // A note that failed among others and comes back corrected takes the id their links point to.
-  const pending = sent ?? kept.get<string>(client.accountId, reservedKey(firstLine(input.markdown)));
+  const reserved = reservedKey(firstLine(input.markdown)), pending = sent ?? kept.get<string>(client.accountId, reserved);
   // A resend finds the live note it made; after a delete it makes a new one.
   const [existing] = pending && !input.peers?.some((p) => p.id === pending && p.fresh) ? await client.lookup([pending]) : [];
   if (sent && existing && !isDeleted(existing)) return { id: existing.recordName, changed: false, summary: "Already created.", title: titleOf(decodeField(existing.fields.TitleEncrypted?.value)) };
   const recordName = pending && !existing ? pending : newId();
   if (recordName !== sent) kept.put(client.accountId, key, recordName, RETRY_MS);
+  // A reserved id goes to one note, so another note with the same title made meanwhile gets its own. It is free again when this one fails.
+  const taken = kept.get<string>(client.accountId, reserved) === recordName;
+  if (taken) kept.delete(client.accountId, reserved);
+  const left = await takenOutSince(client, index, input.markdown, allowed, recordName);
+  return made(client, index, { ...input, markdown: left.markdown }, allowed, recordName, tell, left.said).catch((e) => {
+    if (taken) kept.put(client.accountId, reserved, recordName, RETRY_MS);
+    throw e;
+  });
+}
+
+// A line without the list, box or quote mark before it, so a ticked item is the same line.
+const lineKey = (line: string) => line.replace(/^\s*(?:(?:[-+*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|>\s*)/, "").trim();
+const HEADING = /^\s*#{1,6}\s/;
+/** Lines a new note copies word for word from the AI's last read of another note that the user has taken out of that note on a device since.
+ * They stay out, as in an edit, and the reply names them. Headings and links that followed a rename stay in. */
+async function takenOutSince(client: AppleClient, index: AccountIndex, markdown: string, allowed: Set<string>, self: string): Promise<{ markdown: string; said: string }> {
+  const lines = markdown.split("\n"), want = new Set(lines.filter((l) => !HEADING.test(l) && !/^\s*(\||!\[|<|```)/.test(l)).map(lineKey).filter((k) => wordsOf(k).length > 2));
+  const from = [...index.seen.keys()].flatMap((id) => {
+    const meta = index.notes.get(id), [copy] = id === self || !meta || !allowed.has(meta.folderId) ? [] : handedOut(client.accountId, id);
+    const shared = copy ? copy.split("\n").filter((l) => want.has(lineKey(l))) : [];
+    return shared.length ? [{ id, shared }] : [];
+  });
+  let said = "";
+  for (const { id, shared } of from) {
+    const now = await visibleNote(client, index, id).then((seen) => decode(client, index, seen.record, seen.related)).catch(() => null);
+    if (!now) continue;
+    // A link's label follows its note's rename, so the read's links take the titles they have now.
+    const stand = new Set(now.markdown.split("\n").map(lineKey)), renamed = new Map(shared.map((l) => [lineKey(l), lineKey(retitled(l, now.markdown))]));
+    const gone = new Set([...renamed].filter(([, k]) => !stand.has(k)).map(([k]) => k));
+    if (!gone.size) continue;
+    const out: string[] = [];
+    for (let i = lines.length - 1; i >= 0; i--) if (gone.has(lineKey(lines[i]!)) && !HEADING.test(lines[i]!)) out.unshift(...lines.splice(i, 1));
+    if (out.length) said += listed(`Left out, as the user took them out of "${titleOf(now.classified.titleLine)}" (note:${id}) after your read:`, out.map(toMarkdown));
+  }
+  return { markdown: lines.join("\n"), said };
+}
+
+async function made(client: AppleClient, index: AccountIndex, input: CreateInput, allowed: Set<string>, recordName: string, tell?: Tell, said = ""): Promise<WriteResult> {
 
   // A new note is an edit of an empty one: every line is new.
   const markdown = normalize(titleFirst("", fromMarkdown(input.markdown)));
@@ -566,7 +607,7 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
   const owner = plan.sizes.size ? await accountOwner(client, index) : undefined;
   const ops = [note, ...plan.ops, ...(owner ? sizeOps(owner, recordName, plan.sizes, new Map()) : [])];
   keepDrawings(client.accountId, plan);
-  const answer: WriteResult = { id: recordName, changed: true, summary: `Created in ${folderPath(index, input.folderId)}.${plan.warnings.map((w) => ` ${w}`).join("")}${readsBack(plan, markdown) || AS_SENT}`, title: titleOf(plan.text), unlinked: [...ctx.unlinked], pictures: plan.pictures };
+  const answer: WriteResult = { id: recordName, changed: true, summary: `Created in ${folderPath(index, input.folderId)}.${plan.warnings.map((w) => ` ${w}`).join("")}${readsBack(plan, markdown) || AS_SENT}${said}`, title: titleOf(plan.text), unlinked: [...ctx.unlinked], pictures: plan.pictures };
   tell?.(answer);
   const saved = await commitNew(client, recordName, ops);
   // An account's first note names the owner only once saved, and preview sizes are stored under it.

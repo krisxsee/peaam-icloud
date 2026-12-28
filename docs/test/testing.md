@@ -116,11 +116,13 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 7.9 |  | Over 50 MB of text | Old notes are found by title and open whole | Chat, Auto |
 | 7.10 |  | A word only in a table cell or in a file's name | The note is found, and the file is named | Chat, Auto |
 | 7.11 |  | More matches than one page | The next pages bring the rest, none twice or missed | Chat, Auto |
+| 7.12 |  | The best match is too long to come in full | It is named first, above the shorter ones that do | Chat, Auto |
 | 8.1 | **Search by folder, tag, date, file type** | Two folders with one name | AI asks or picks by full path | Chat, Auto |
 | 8.2 |  | #café and #cafe | One tag | Chat, Auto, Regression |
 | 8.3 |  | "Yesterday" | The user's day, when the AI knows their time zone | Chat, Auto |
 | 8.4 |  | Each file type in turn | Only notes holding that kind | Chat, Auto |
 | 8.5 |  | Nothing passed | Folders, tags in use and newest notes | Chat, Auto |
+| 8.6 |  | A whole folder skimmed | Each note in two lines, the folder's own path said once | Chat, Auto |
 | 9.1 | **Find words inside files** | A word only in a photo, scan or PDF | Found, and the file is named | Chat |
 | 9.2 |  | A file changed on the phone | New words are found | Chat, Regression |
 | 9.3 |  | Handwriting | Found when Apple read it, else AI looks at the page | Chat |
@@ -198,6 +200,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 22.4 |  | The AI edits a note holding answers a device worked out | They stay in place | Chat, Auto |
 | 22.5 |  | A wrong sum in a sentence | It stays plain text | Chat, Auto |
 | 22.6 |  | A budget asked in plain words | Written as live math, each answer in bold | Chat |
+| 22.7 |  | A device writes the answers in its own number format, as 48.400,00 for 48400 | No read says the user changed them | Chat, Auto |
 | 23.1 | **Dictation** | "Milk, no, wait, oat milk" | Only oat milk lands | Chat |
 | 23.2 |  | Fillers and mixed languages | Left out, meaning kept | Chat |
 | 23.3 |  | Two requests in one breath | Both done | Chat |
@@ -240,7 +243,8 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 29.5 |  | The note changes again while Peaam retries | Refused, the user's text stays, and the AI says so | Chat |
 | 30.1 | **Two chats in one note** | Two chats change one table row at the same moment: first two cells, then the same cell | The first lands, the other is named | Chat, Auto |
 | 30.2 |  | One chat rewrites a long part while the other ticks an item and adds a line in it | Tick and line are there, or the reply shows them and undo brings them back | Chat, Auto |
-| 30.3 |  | One chat rewrites the whole note after the other changed it | The rewrite stands, and the reply names what left | Chat, Auto |
+| 30.3 |  | One chat rewrites the whole note after the other changed it | The other chat's change stays and the reply names it apart, or the reply shows both | Chat, Auto |
+| 30.4 |  | One chat attaches a photo and links sibling notes while the other moves those notes to a new folder | The photo's id in the reply opens it, and every link opens | Chat, Auto |
 | 31.3 | **Undo and redo** | Files and sketches | Come back too | Chat, Auto, Regression |
 | 31.4 |  | Old changes brought back after newer ones | Both are in, nothing doubled | Chat |
 | 31.5 |  | Five changes, three undone, two redone, with files and the sketch among them | The note is exactly as after the fourth change | Chat |
@@ -317,7 +321,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 43.3 |  | Two with one name | The right one is used | Chat |
 | 43.4 |  | Delete one with a private folder inside | The private one stays | Chat, Auto |
 | 43.5 |  | Move the notes on one topic into their own folder | Only those move, and links to them still open | Chat |
-| 43.7 |  | Move a folder there and back, delete the empty ones | Its notes move along, only empty folders go | Chat, Regression |
+| 43.7 |  | Move a folder there and back, delete the empty ones | Its notes move along, only empty folders go, and stay gone | Chat, Auto, Regression |
 | 43.8 |  | Sort them by topic, at most three levels deep, while five of them fit two topics, then into fewer folders | 40 before, 40 after, each in one place, and every link and file opens | Chat |
 | 43.10 |  | Two folders swap names while one moves into the other | Every note is still in its own folder | Chat, Auto |
 | 43.13 |  | A note and its folder renamed in one message | Both have the new names, and links to them still open | Chat |

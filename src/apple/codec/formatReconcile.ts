@@ -14,6 +14,7 @@ import {
   type ParagraphStyle,
 } from "./gen/topotext_pb.js";
 import { applyFormattingOp, type NoteDocument } from "./noteDocument.js";
+import { DIVIDER_UTI } from "./uti.js";
 import {
   decodeNoteFormat,
   effectiveStart,
@@ -80,47 +81,57 @@ export function reconcileNoteFormat(doc: NoteDocument, desired: readonly FormatP
     }
   }
 
-  // Each touched line keeps one paragraph style and its own paragraph id. A device styles a line by its first character
-  // and treats lines sharing an id as one, so a mixed or shared line takes its neighbour's style.
+  // A device gives a run of plain lines, or of code lines, at one quote level and indent one paragraph id, and every other
+  // line its own; it styles a line by its first character. A line that differs is rewritten here, or a device rewrites it
+  // on open, and that rewrite can bring back text this edit took out while the device still held it.
   const anchors = layout.map((entry) => entry.anchor);
   const idOf = (run: AttributeRun | undefined) => (run?.paragraphStyle?.uuid?.length ? Buffer.from(run.paragraphStyle.uuid).toString("hex") : "");
-  const owners = new Map<string, number>();
-  anchors.forEach((run, i) => { const id = idOf(run); if (id && !touched.has(i) && !owners.has(id)) owners.set(id, i); });
+  const indentOf = (i: number) => (fresh.has(i) || current.paragraphs[i]!.kind !== desired[i]!.kind || !anchors[i]?.paragraphStyle ? desired[i]!.indent : anchors[i]!.paragraphStyle!.indent ?? 0);
+  const joins = (i: number) => {
+    const p = desired[i]!, above = desired[i - 1];
+    return !!above && (p.kind === "body" || p.kind === "monospaced") && p.kind === above.kind && p.blockQuoteLevel === above.blockQuoteLevel && indentOf(i) === indentOf(i - 1);
+  };
+  const ids: string[] = [], taken = new Set<string>();
+  for (let i = 0; i < desired.length; i += 1) {
+    if (joins(i)) { ids.push(ids[i - 1]!); continue; }
+    let id = fresh.has(i) ? "" : idOf(anchors[i]);
+    if (!id || taken.has(id)) id = Buffer.from(uuidBytes()).toString("hex");
+    taken.add(id);
+    ids.push(id);
+  }
+  const regrouped = (i: number) => layout[i]!.runs.some((r) => !isDivider(r) && idOf(r) !== ids[i]);
+  // A touched line holding the id of a line in another group took its style from that line, so it is written afresh.
+  const holders = new Map<string, number[]>();
+  anchors.forEach((run, i) => { const id = idOf(run); if (id) holders.set(id, [...(holders.get(id) ?? []), i]); });
+  const shared = new Set([...touched].filter((i) => (holders.get(idOf(anchors[i])) ?? []).some((j) => j !== i && ids[j] !== ids[i])));
   const unify = new Map<number, AttributeRun>();
-  const shared = new Set<number>();
-  for (const i of touched) {
+  for (let i = 0; i < desired.length; i += 1) {
     const anchor = anchors[i];
-    if (!anchor) continue;
-    const id = idOf(anchor);
-    if (id && owners.has(id) && owners.get(id) !== i) shared.add(i);
-    else if (id) owners.set(id, i);
-    if (layout[i]!.runs.some((r) => !stylesEqual(r.paragraphStyle, anchor.paragraphStyle))) unify.set(i, anchor);
+    if (anchor && (touched.has(i) || regrouped(i)) && layout[i]!.runs.some((r) => !isDivider(r) && !stylesEqual(r.paragraphStyle, anchor.paragraphStyle, true))) unify.set(i, anchor);
   }
 
   const changedIndexes: number[] = [];
+  // Lines rewritten only to join or leave a group of plain lines keep their style as it is.
+  const idOnly = new Set<number>();
   for (let i = 0; i < desired.length; i += 1) {
-    if (
+    const styled =
       fresh.has(i) ||
       shared.has(i) ||
       unify.has(i) ||
       needsFreshTodoUuid.has(i) ||
       needsStartRepair.has(i) ||
       lacksParagraphId(layout[i]!, covered) ||
-      !paragraphProjectionsEqual(current.paragraphs[i]!, desired[i]!, current.paragraphs[i - 1], desired[i - 1], true)
-    ) {
-      changedIndexes.push(i);
-    }
+      !paragraphProjectionsEqual(current.paragraphs[i]!, desired[i]!, current.paragraphs[i - 1], desired[i - 1], true);
+    if (styled || regrouped(i) || layout[i]!.runs.some((r) => zeroQuote(r.paragraphStyle))) changedIndexes.push(i);
+    if (!styled && !touched.has(i)) idOnly.add(i);
   }
   if (changedIndexes.length === 0) {
     return { ok: true, changed: false };
   }
 
   const plans = changedIndexes.map((index) => {
-    const freshId = fresh.has(index) || shared.has(index);
-    const plan = buildParagraphPlan(current.paragraphs[index]!, desired[index]!, index === desired.length - 1, needsFreshTodoUuid.has(index) || fresh.has(index), freshId);
-    // Runs without a paragraph id take the paragraph's, so it stays one.
-    const own = freshId ? undefined : layout[index]!.runs.find((r) => r.paragraphStyle?.uuid?.length)?.paragraphStyle?.uuid;
-    return { ...plan, ...(own ? { paragraphUuid: own } : {}), unify: unify.get(index)?.paragraphStyle };
+    const plan = buildParagraphPlan(current.paragraphs[index]!, desired[index]!, index === desired.length - 1, needsFreshTodoUuid.has(index) || fresh.has(index), fresh.has(index) || shared.has(index));
+    return { ...plan, paragraphUuid: new Uint8Array(Buffer.from(ids[index]!, "hex")), unify: unify.get(index)?.paragraphStyle, idOnly: idOnly.has(index) };
   });
   doc.attributeRuns = rewriteAttributeRuns(doc.attributeRuns, plans);
   applyFormattingOp(doc, plans.map((plan) => ({ start: plan.start, end: plan.end })), replicaId);
@@ -138,14 +149,16 @@ interface ParagraphPlan {
   currentSpans: SpanInterval[];
   desiredSpans: SpanInterval[];
   todoUuid: Uint8Array;
-  /** The paragraph's own id, shared by every run of the paragraph, the way a device stamps them. */
+  /** The paragraph's id, shared by every run of the line and of the plain lines around it, the way a device stamps them. */
   paragraphUuid: Uint8Array;
   /** The inherited todo uuid duplicates an earlier item's, so the runs take `todoUuid`. */
   forceFreshTodoUuid: boolean;
-  /** A line this edit created: its runs take `paragraphUuid` even when they inherited another line's. */
+  /** A line this edit created, or one holding another line's id: it takes no alignment or direction from the line it came from. */
   freshId: boolean;
   /** The paragraph style every run of a touched line takes, when its runs disagree. */
   unify?: ParagraphStyle | undefined;
+  /** Only its paragraph id changes. */
+  idOnly?: boolean;
 }
 
 interface SpanInterval {
@@ -214,8 +227,13 @@ function paragraphRuns(doc: NoteDocument, paragraphs: readonly FormatParagraph[]
   }
   return out;
 }
-const stylesEqual = (a: ParagraphStyle | undefined, b: ParagraphStyle | undefined) =>
-  a === b || (!!a && !!b && Buffer.from(toBinary(ParagraphStyleSchema, a)).equals(Buffer.from(toBinary(ParagraphStyleSchema, b))));
+const withoutId = (style: ParagraphStyle) => { const copy = clone(ParagraphStyleSchema, style); clearField(copy, ParagraphStyleSchema.field.uuid); return copy; };
+const stylesEqual = (a: ParagraphStyle | undefined, b: ParagraphStyle | undefined, anyId = false) =>
+  a === b || (!!a && !!b && Buffer.from(toBinary(ParagraphStyleSchema, anyId ? withoutId(a) : a)).equals(Buffer.from(toBinary(ParagraphStyleSchema, anyId ? withoutId(b) : b))));
+// A divider keeps a paragraph id of its own, as a device stores it.
+const isDivider = (run: AttributeRun) => run.attachmentInfo?.typeUTI === DIVIDER_UTI;
+// A device omits a quote level of 0.
+const zeroQuote = (ps: ParagraphStyle | undefined) => !!ps && isFieldSet(ps, ParagraphStyleSchema.field.blockQuoteLevel) && ps.blockQuoteLevel === 0;
 
 /** Normalized spans as absolute intervals; the trailing newline takes the last span's style, or plain when empty. */
 function spanIntervals(paragraph: FormatParagraph, paragraphEnd: number): SpanInterval[] {
@@ -301,7 +319,9 @@ function styleAt(intervals: readonly SpanInterval[], at: number): InlineStyle {
 function deviceShape(piece: AttributeRun, plan: ParagraphPlan): void {
   if (!piece.paragraphStyle) piece.paragraphStyle = create(ParagraphStyleSchema, {});
   const ps = piece.paragraphStyle;
-  if (!ps.uuid?.length || plan.freshId) ps.uuid = plan.paragraphUuid;
+  if (!isDivider(piece) || !ps.uuid?.length) ps.uuid = plan.paragraphUuid;
+  if (zeroQuote(ps)) clearField(ps, ParagraphStyleSchema.field.blockQuoteLevel);
+  if (plan.idOnly) return;
   if (!isFieldSet(ps, ParagraphStyleSchema.field.writingDirection) || ps.writingDirection === 0) ps.writingDirection = 1;
   if (!piece.timestamp) piece.timestamp = BigInt(Math.floor(Date.now() / 1000));
 }
@@ -309,7 +329,11 @@ function deviceShape(piece: AttributeRun, plan: ParagraphPlan): void {
 /** Same kind keeps the existing style and sets only differing fields; a kind change writes a fresh style. */
 function overlayParagraphStyle(piece: AttributeRun, plan: ParagraphPlan): void {
   const { current, desired } = plan;
-  if (plan.unify) piece.paragraphStyle = clone(ParagraphStyleSchema, plan.unify);
+  if (plan.unify) {
+    const own = isDivider(piece) ? piece.paragraphStyle?.uuid : undefined;
+    piece.paragraphStyle = clone(ParagraphStyleSchema, plan.unify);
+    if (own?.length) piece.paragraphStyle.uuid = own;
+  }
   if (current.kind !== desired.kind) {
     piece.paragraphStyle = freshParagraphStyle(desired, piece, plan);
     return;

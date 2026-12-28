@@ -4,7 +4,7 @@ import type { CloudKitFieldValue } from "./cloudkit.js";
 import type { NoteDocument } from "./noteDocument.js";
 import type { decodeNoteString } from "./noteText.js";
 import { AttachmentInfoSchema, AttributeRunSchema, ParagraphStyleSchema, type AttributeRun } from "./gen/topotext_pb.js";
-import { extOf, kindOf, TABLE_UTI } from "./uti.js";
+import { extOf, kindOf } from "./uti.js";
 
 /** One embedded attachment reference found in a note's body, in document order. */
 export interface AttachmentReference {
@@ -106,8 +106,7 @@ export function placeholderOffsets(text: string): number[] {
 }
 
 // Marks the U+FFFC at `offset` as an embed, as Apple's clients do: one attribute run of length 1 with attachmentInfo,
-// its own paragraph id and no link field, or the Mac editor rewrites the note on open. Files also carry the direction
-// flag; tables don't.
+// its line's paragraph style and no link field, or the Mac editor rewrites the note on open.
 export function attachEmbedRun(doc: NoteDocument, offset: number, ref: AttachmentReference): void {
   if (doc.text[offset] !== OBJECT_REPLACEMENT_CHARACTER) throw new Error(`No placeholder at offset ${offset}`);
   // The marker takes the style of the run it splits, or none when no run covers the placeholder.
@@ -118,8 +117,7 @@ export function attachEmbedRun(doc: NoteDocument, offset: number, ref: Attachmen
     clearField(run, AttributeRunSchema.field.link);
     run.paragraphStyle ??= create(ParagraphStyleSchema, {});
     if (!run.paragraphStyle.uuid?.length) run.paragraphStyle.uuid = new Uint8Array(randomBytes(16));
-    if (ref.typeUti === TABLE_UTI) clearField(run.paragraphStyle, ParagraphStyleSchema.field.writingDirection);
-    else run.paragraphStyle.writingDirection ||= 1;
+    run.paragraphStyle.writingDirection ||= 1;
     return run;
   };
   const out: AttributeRun[] = [];

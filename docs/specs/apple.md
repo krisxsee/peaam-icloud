@@ -35,7 +35,7 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - HTTP 421, 450 or 401 means a dead session: renew, keys, retry once.
 - Client identity: `clientBuildNumber` and `clientMasteringNumber` from `data-cw-private-build-number` on www.icloud.com, `ckjsBuildVersion` and `ckjsVersion` from `/applications/notes3/current/en-us/index.html`. Records carry device id "2".
 ## Notes and folders
-- Note: `TitleEncrypted` and `SnippetEncrypted` are base64 UTF-8. The title is the first line; a long one is cut at a word near 70 characters and ends with …. The snippet is the rest of that line, or else the next line, cut at 255 characters, and empty when nothing follows. Seen on Mac. `TextDataEncrypted` is gzip over `versioned_document.Document` wrapping `topotext.String`. `TextDataAsset` marks huge read-only notes.
+- Note: `TitleEncrypted` and `SnippetEncrypted` are base64 UTF-8. The title is the first line with text; a long one is cut at a word near 70 characters and ends with …. The snippet is the rest of that line, or else the next line, cut at 255 characters, and empty when nothing follows. Seen on Mac. `TextDataEncrypted` is gzip over `versioned_document.Document` wrapping `topotext.String`. `TextDataAsset` marks huge read-only notes.
 - Note text ends with a newline, or a Mac adds one and saves the note.
 - Recently Deleted: folder `TrashFolder-CloudKit`. Notes stay live and move out to restore.
 - Quick Notes: `Note_UserSpecific.IsSystemPaper` 1, shown as folder `SystemPaper-CloudKit` from its `Folder_UserSpecific` record. The note's `Folder` stays Notes, so read both. The mark can arrive long after the note. Only devices move notes in or out.
@@ -46,12 +46,14 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - A plain line is indented with tabs at its start.
 - Divider: an inline attachment `com.apple.notes.inlinetextattachment.dividerline` (iOS 27+), its `AltTextEncrypted` `---` and its token the type itself.
 - Bold and italic: `fontHints` alone, 1 bold, 2 italic, with no font name. Omit it to clear, since 0 renders a heading thin.
-- Devices style a line by its first character and treat a shared paragraph id as one line, so give each line one style and its own id.
+- Devices style a line by its first character, so give each line one style.
+- Devices give a run of plain lines, or of code lines, at one quote level and indent one paragraph id, its empty, file and table lines too, and every other line its own; a divider keeps an id apart from its line. A Mac regroups a note written otherwise on open, and that rewrite can bring back text a concurrent edit took out.
+- Devices store no quote level of 0, and give a table's character the same writing direction as a file's.
 - An embed is its placeholder character. Another record needs a new one.
 ## Attachments
 - Named by the note's `attachmentIdentifier`. `Deleted` 1 removes, 0 restores.
 - Tables carry `MergeableDataEncrypted`, and `SummaryEncrypted` lists the cells one per line, a note link as its title. Files point at a `Media` record holding the asset.
-- A device writes `MinimumSupportedNotesVersion` 14 on a note, a table and a file.
+- A device writes `MinimumSupportedNotesVersion` 14 on a note, a table and a file. A Mac lowers it in its own copy to what the note uses, on an iPad's notes as on any other.
 - A copied file reuses the stored asset through `assets/rereference`, with a `listIndex` per item of a list field. Apple deletes an asset once its last reference goes.
 - Image: `Width` and `Height` in pixels, else devices frame the wrong shape.
 - Card size: `Attachment_UserSpecific` when set, else large, which a device leaves unset.
@@ -67,6 +69,7 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - The replica table, in notes and table cells, sorts by UUID bytes, and runs name replicas by rank. A writer joins at its sorted place and shifts later ranks up. Appending hands text to another device and crashes a merging Mac on every launch.
 - A run whose only child is the next run, with continuing ids, same stamp and deletion state, must be joined.
 - Devices omit a zero replica clock: keep it optional so records re-encode byte for byte.
+- A Mac merging a burst of incoming note edits can quit: its section outline reads a note's text on another thread while the merge changes it. No record is at fault, and a later launch merges the same changes. Seen on macOS 15.
 ## Drawings
 - `MinimumSupportedNotesVersion` follows the newest ink in `MetadataData`: 9 enhanced canvas only, 10 `hasNewInksKey`, 13 `hasNewInks2023Key`, 14 `hasNewInksSpring2024Key`, 15 `hasMathKey`. Fountain, monoline, crayon and watercolor are the 2023 inks.
 - A text box names its font as `Helvetica`.

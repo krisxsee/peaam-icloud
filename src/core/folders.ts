@@ -4,7 +4,7 @@ import { buildFolderCreateFields, buildFolderMoveFields, buildFolderRenameFields
 import { grants, kept, noteIndex } from "../store";
 import { isGone } from "../apple/codec/decodeNoteRecord";
 import { EditRefused } from "./edit";
-import { QUICK_NOTES, built, descendants, fixedFolder, isTrash, titleOf, folderPath, refreshFolders, rememberFolder, rememberPlacement, stillReading, syncIndex, type AccountIndex } from "./index";
+import { QUICK_NOTES, built, descendants, folderDeletedKey, fixedFolder, isTrash, titleOf, folderPath, refreshFolders, rememberFolder, rememberPlacement, stillReading, syncIndex, type AccountIndex } from "./index";
 import { allowedFolders, defaultFolder } from "./scope";
 import { findFolder } from "./search";
 import { newId } from "./records";
@@ -175,6 +175,7 @@ export async function deleteFolders(client: AppleClient, index: AccountIndex, id
       await commit(client, batch.map((r) => ({ recordName: r.recordName, recordType: "Folder", recordChangeTag: r.recordChangeTag ?? "", delete: true as const })))
         .catch((e) => recheck(e, async () => { if ((await client.lookup(names)).length) throw e; }));
       names.forEach(drop);
+      for (const id of names) kept.put(client.accountId, folderDeletedKey(id), Date.now(), DAY);
     }
     going.forEach(drop);
   } catch (e) {

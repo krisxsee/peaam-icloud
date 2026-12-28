@@ -288,13 +288,15 @@ function weave(base: string[], now: string[], ai: string[], rows = false): { out
   const user: Report[] = [];
   // A line the AI moved and the user changed, moved or removed stays as the user has it.
   let mine = changes(base, ai);
-  const stay = new Set<number>(), had = new Set(base);
+  const stay = new Set<number>(), had = new Set(base), homes = new Map<string, number>();
+  // The base line each new line is a version of, worked out once per line.
+  const homeOf = (l: string) => homes.get(l) ?? homes.set(l, versionOf(l, base, 0)).get(l)!;
   /** What a side turned a line into, when that side took the line from its place, and whether it put it elsewhere. */
   const became = (side: Change[], i: number) => {
     const at = side.find((c) => c.start <= i && i < c.end);
     if (!at || at.to.includes(base[i]!)) return null;
     // Of the new lines closer to this one than to any other.
-    const fresh = side.flatMap((c) => c.to).filter((l) => !had.has(l) && !isTable(l) && versionOf(l, base, 0) === i), line = fresh[versionOf(base[i]!, fresh, 0)];
+    const fresh = side.flatMap((c) => c.to).filter((l) => !had.has(l) && !isTable(l) && homeOf(l) === i), line = fresh[versionOf(base[i]!, fresh, 0)];
     return { at, line, moved: line !== undefined && !at.to.includes(line) };
   };
   // A line both changed, and either moved, stands once as the user has it.
@@ -378,7 +380,34 @@ function weave(base: string[], now: string[], ai: string[], rows = false): { out
     at = c.end;
   }
   out.push(...base.slice(at));
-  return { out: rows ? squared(out) : out, kept, user };
+  if (!rows) return { out, kept, user };
+  const table = squared(aligned(out, base, now, ai)), names = (row = "") => row.split(/(?<!\\)\|/).slice(1, -1).map((c) => c.trim()), heads = names(table[0]);
+  // The AI's header, once all its columns are in, landed: the reply doesn't name it.
+  const joins = names(ai[0]).every((c) => heads.includes(c)), named = (k: Kept) => !joins || !k.ai.includes(ai[0]!);
+  return { out: table, kept: kept.filter((k) => named(k) || k.ai.some((l) => l !== ai[0])).map((k) => (named(k) ? k : { ...k, ai: k.ai.filter((l) => l !== ai[0]) })), user };
+}
+
+// A row only one side wrote moves each cell under its header in the merged table; a column of that side's the header lacks joins it.
+function aligned(rows: string[], base: string[], now: string[], ai: string[]): string[] {
+  const split = (row = "") => row.split(/(?<!\\)\|/).slice(1, -1), top = split(rows[0]), was = split(base[0]).length, out = [...rows];
+  for (const [side, other] of [[now, new Set(ai)], [ai, new Set(now)]] as const) {
+    const theirs = split(side[0]), own = new Set(side);
+    if (top.map((c) => c.trim()).join("|") === theirs.map((c) => c.trim()).join("|")) continue;
+    let to: number[] | undefined;
+    out.forEach((row, i) => {
+      if (i < 2 || !own.has(row) || other.has(row)) return;
+      // By the same header, else in its old place, else in a new column.
+      to ??= theirs.reduce<number[]>((taken, c, j) => {
+        const k = top.findIndex((t, k) => t.trim() === c.trim() && !taken.includes(k));
+        return [...taken, k >= 0 ? k : j < was && !taken.includes(j) ? j : top.push(c) - 1];
+      }, []);
+      const cells: string[] = [];
+      split(row).forEach((c, j) => { cells[to![j] ?? j] = c; });
+      out[i] = `|${Array.from(cells, (c) => c ?? "  ").join("|")}|`;
+    });
+  }
+  out[0] = `|${top.join("|")}|`;
+  return out;
 }
 
 // Which table of `side` each table of `base` became, by the rows they share, else by the same top row: the most alike first.
@@ -390,12 +419,12 @@ function tableVersions(base: string[], side: string[]): Map<number, number> {
   return out;
 }
 
-// Rows from both sides may differ in columns, and a cell past the header's would be dropped, so the header grows to the widest.
+// Rows from both sides may differ in columns, and a cell past the header's would be dropped, so the header grows to the widest and every row fills to it.
 function squared(rows: string[]): string[] {
   const split = (row: string) => row.split(/(?<!\\)\|/).slice(1, -1);
   const [head = "", , ...body] = rows, top = split(head), width = Math.max(top.length, ...body.map((r) => split(r).length));
   const row = (cells: string[], fill: string) => `|${[...cells, ...Array<string>(width - cells.length).fill(fill)].join("|")}|`;
-  return [row(top, "  "), row(Array<string>(width).fill(" - "), ""), ...body];
+  return [row(top, "  "), row(Array<string>(width).fill(" - "), ""), ...body.map((r) => row(split(r), "  "))];
 }
 
 type Merged = { markdown: string; user: Report[]; kept: Kept[] };

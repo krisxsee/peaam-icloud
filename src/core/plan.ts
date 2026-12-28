@@ -11,6 +11,8 @@ import { buildTableDocument } from "../apple/codec/tableSeed";
 import type { ViewSize } from "../apple/codec/attachmentViewSize";
 import { defaultSizeOf, DIVIDER, DIVIDER_UTI, HASHTAG_UTI, kindOf, LINK_UTI, PAPER_UTI, sizesOf, TABLE_UTI, URL_PREVIEW_UTI, utiOfName } from "../apple/codec/uti";
 import { kept } from "../store";
+import { allowedFolders } from "./scope";
+import { deletedKey } from "./versions";
 import { cardDisplay, drawingLine, EditRefused, Fault, fileDisplay, label, LIST_ITEM, ROW, svgId, withSize } from "./edit";
 import { asLink, standing, linkPin, linkTitle, type Draft, type DraftContext, type Use } from "./draft";
 import { INVISIBLE_RE, readLayout } from "./layout";
@@ -34,6 +36,13 @@ async function attachmentSource(client: AppleClient, visible: Promise<unknown>, 
   if (mediaId && !media) throw new EditRefused("The source file's data cannot be fetched. Use another file marker from read, or tell the user.");
   // No stored title: the copy reads under its new record id, so the snapshot must too.
   return { name, uti, source: { attachment, ...(media ? { media } : {}) }, unnamed: !attachment.fields.TitleEncrypted };
+}
+
+// A note this service put in Recently Deleted from a folder that is still shared, or gone since, lends its files as a shared note does.
+async function deletedHere(client: AppleClient, index: AccountIndex, noteId: string): Promise<boolean> {
+  const [r] = await client.lookup([noteId]).catch(() => []);
+  const from = r && refName(r.fields.Folder) === TRASH_FOLDER_RECORD_NAME && kept.get<string>(client.accountId, deletedKey(noteId, r.fields.FoldersModificationDate?.value));
+  return !!from && (allowedFolders(client.accountId, index).has(from) || !index.folders.has(from));
 }
 
 // The text a device's note list shows: tags and links as their text, files left out.
@@ -87,7 +96,13 @@ export function draftContext(client: AppleClient, index: AccountIndex, allowed: 
     const url = decodeField(d.attachmentRecords.get(s.ref.attachmentIdentifier)?.fields.URLStringEncrypted?.value);
     if (url) cardsByUrl.set(url, [...(cardsByUrl.get(url) ?? []), i]);
   });
-  const visible = (n: NoteMeta | undefined) => n && allowed.has(n.folderId) ? n : undefined;
+  // A folder made inside a shared one while this call ran, as another chat moves notes there, is shared too.
+  let now = { folders: -1, shared: allowed };
+  const shared = (folderId: string) => {
+    if (now.folders !== index.folders.size) now = { folders: index.folders.size, shared: allowedFolders(client.accountId, index) };
+    return now.shared.has(folderId);
+  };
+  const visible = (n: NoteMeta | undefined) => n && (allowed.has(n.folderId) || shared(n.folderId)) ? n : undefined;
   let byTitle: Map<string, NoteMeta[]> | undefined;
   let synced = false;
   return {
@@ -168,6 +183,8 @@ type Writing = Omit<Awaited<ReturnType<typeof gather>>, "warnings"> & Omit<Retur
     downloaded: [string, string][];
     /** Files the reply names as attached. */
     attached: string[];
+    /** The id for a file from the web: the one an earlier run of this write gave the same address, while the note doesn't hold it. */
+    fileId: (u: Use & { kind: "address" }) => string;
   };
 
 /** Which of the note's embeds each use takes over. */
@@ -204,14 +221,14 @@ async function gather(client: AppleClient, index: AccountIndex, noteId: string, 
   const fetched = new Map<Use & { kind: "address" }, Fetched<Upload>>();
   // Every address is fetched, even one the note already links, so a dead one stays a plain link and the reply says so.
   // One used twice downloads once.
-  const addresses = [...Map.groupBy(uses.filter((u): u is Use & { kind: "address" } => u.kind === "address"), (u) => `${u.url}\n${u.alt.trim()}\n${u.photo}`).values()];
+  const addresses = [...Map.groupBy(uses.filter((u): u is Use & { kind: "address" } => u.kind === "address"), (u) => `${u.url}\n${u.alt.trim()}\n${u.photo}\n${!!u.size}`).values()];
   const loading = gate(PARALLEL_FETCHES);
   const probes = Promise.all(addresses.map((same) => loading(async () => {
     // Each file goes to Apple as soon as it is here, once for each place it takes.
     const got = await fetchAddress<Upload[]>(same[0]!.url, same[0]!.alt.trim() || undefined, !!same[0]!.photo, (file) => {
       const words = file.uti === "com.adobe.pdf" ? pdfWords(file.bytes) : undefined;
       return Promise.all(same.map(async () => ({ ...await uploadFile(client, file), words: await words })));
-    }).catch((e): Fetched<Upload[]> => {
+    }, fileNamed(same[0]!.url) ? false : same[0]!.size ? "any" : "data").catch((e): Fetched<Upload[]> => {
       if (storageFull(e)) throw new StorageFull(same[0]!.alt.trim() || same[0]!.url);
       // One too slow stays a link, so the rest of the note lands.
       if (!(e instanceof Error && e.name === "TimeoutError")) throw e;
@@ -227,13 +244,13 @@ async function gather(client: AppleClient, index: AccountIndex, noteId: string, 
     const note = (att.fields.Note?.value as any)?.recordName as string | undefined;
     if (!note) continue;
     // This note's own file, brought back by a version or a marker, needs no second access check.
-    if (!sourceNotes.has(note)) sourceNotes.set(note, note === noteId ? Promise.resolve() : visibleNote(client, index, note));
+    if (!sourceNotes.has(note)) sourceNotes.set(note, note === noteId ? Promise.resolve() : visibleNote(client, index, note).catch(async (e) => { if (!(await deletedHere(client, index, note))) throw e; }));
     sources.set(id, attachmentSource(client, sourceNotes.get(note)!, id, att));
   }
   for (const p of sources.values()) p.catch(() => {});
   await probes;
-  // An address becomes what it serves: a page a card, a file an attachment. One that fails, or serves a page at a file's
-  // address, stays a plain link, and the reply gives the reason.
+  // An address becomes what it serves: a page a card, a file an attachment, and one without a file's name a card when a size
+  // asks for one. One that fails, or serves a page at a file's address, stays a plain link, and the reply gives the reason.
   const missed = [...fetched].flatMap(([u, got]) => (got.kind === "page" && (got.unreachable || fileNamed(u.url)) ? [[u, got.unreachable ?? got.note ?? "it serves a web page, not a file"] as const] : []));
   for (const d of drafts) for (const u of d.uses.toReversed()) if (missed.some(([m]) => m === u)) asLink(d, u as Use & { kind: "address" });
   const warnings: string[] = missed.length ? [`Kept as plain links, not attached: ${missed.map(([u, why]) => `${u.url} (${why})`).join("; ")}. Real addresses, looked up on the web, attach them; for a photo, a page showing it does too, as ![name](url "photo").`] : [];
@@ -419,8 +436,8 @@ async function placeDrawing(w: Writing, u: Use & { kind: "drawing" }): Promise<v
 function placeAddress(w: Writing, u: Use & { kind: "address" }) {
   const { client, noteId, now, versionMap, slots, displays, uploads, sizes, downloaded, attached, fetched, newFileSize } = w;
   const got = fetched.get(u) ?? { kind: "page" as const, title: "" };
-  // An address that gave no file becomes a card; the reply names it, so a missing file shows.
-  const id = newId();
+  // An address that gave no file becomes a card; the reply names it, so a missing file shows. A file takes the id an earlier run of this write gave it.
+  const id = got.kind === "file" ? w.fileId(u) : newId();
   if (got.kind === "page") {
     const title = u.alt.trim() || got.title || u.url;
     const size = fitSize(URL_PREVIEW_UTI, u.size)!;
@@ -444,7 +461,16 @@ export async function planWrite(client: AppleClient, index: AccountIndex, noteId
   const { foreignIds, ...taken } = claim(uses, oldSlots, old), { claimed } = taken, gathered = await gather(client, index, noteId, drafts, uses, foreignIds);
   const now = Date.now(), versionMap = (await learnMaps(client, index)).attachments;
   const ops: Plan["ops"] = [], sizes: Plan["sizes"] = new Map(), newTags: Plan["newTags"] = [], tags = tagging(index, noteId, ctx, now, ops, newTags);
-  const w: Writing = { client, noteId, replica, old, oldSlots, now, versionMap, ...taken, ...gathered, ...sizing(old, sizes), ...tags, slots: [], displays: [], ops, sizes, keep: [], uploads: [], pictures: [], revived: new Set(), downloaded: [], attached: [] };
+  const given = ctx.fileIds ?? new Map<string, string[]>(), using = new Map<string, number>();
+  const fileId = (u: Use & { kind: "address" }) => {
+    const key = `${u.url}\n${u.alt.trim()}`, n = using.get(key) ?? 0, ids = given.get(key) ?? [];
+    using.set(key, n + 1);
+    if (ids[n] && !old?.attachmentRecords.has(ids[n]!)) return ids[n]!;
+    ids[n] = newId();
+    given.set(key, ids);
+    return ids[n]!;
+  };
+  const w: Writing = { client, noteId, replica, old, oldSlots, now, versionMap, ...taken, ...gathered, ...sizing(old, sizes), ...tags, slots: [], displays: [], ops, sizes, keep: [], uploads: [], pictures: [], revived: new Set(), downloaded: [], attached: [], fileId };
   const { slots, displays, warnings, resize } = w, { newTag } = tags;
   const unknownLeft = oldSlots.map((s, i) => (s.kind === "unknown" && !claimed.has(i) ? i : -1)).filter((i) => i >= 0);
   const unknownType = (i: number) => { const s = oldSlots[i]; return s?.kind === "unknown" ? (s.typeUti ?? "unknown") : ""; };

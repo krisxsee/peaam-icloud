@@ -73,14 +73,17 @@ function icloud(name: string) {
   const put = (r: Stored) => { for (const f of Object.values(r.fields)) { if (f?.value?.receipt) f.type = "ASSETID"; if (f?.value?.zoneID) f.value = { ...f.value, zoneID: { ...f.value.zoneID, ownerRecordName: "_owner" } }; } const at = { timestamp: Date.now() }, now = { created: zone.get(r.recordName)?.created ?? at, ...r, modified: at, recordChangeTag: String(++seq), seq }; zone.set(r.recordName, now); return now; };
   const asset = (bytes: Uint8Array) => { const n = files.push(bytes) - 1; return { receipt: `r${n}`, downloadURL: `${APPLE}/${name}/file/${n}`, size: bytes.length, fileChecksum: `c${n}` }; };
   // Apple's saves wait for this, to stand for a slow one.
-  const gate = { saving: Promise.resolve() as Promise<unknown> };
+  const gate = { saving: Promise.resolve() as Promise<unknown>, refuse: 0, slow: null as { id: string; until: Promise<unknown> } | null };
   apples.set(name, async (path, body) => {
     if (path.startsWith("file/")) return new Response(files[Number(path.slice(5))] as Uint8Array<ArrayBuffer>);
     if (path === "upload") return Response.json({ singleFile: asset(new Uint8Array(await new Response(body).arrayBuffer())) });
     const sent = JSON.parse(String(body)), op = /private\/([^?]+)/.exec(path)![1];
+    if (op === "records/lookup" && gate.slow && sent.records.some((r: Stored) => r.recordName === gate.slow!.id)) await gate.slow.until;
     if (op === "records/lookup") return Response.json({ records: sent.records.map(({ recordName }: Stored) => zone.get(recordName) ?? { recordName, serverErrorCode: "NOT_FOUND" }) });
     if (op === "records/modify") await gate.saving;
-    if (op === "records/modify") return Response.json({ records: sent.operations.map(({ record }: { record: Stored }) => put({ ...record, fields: { ...zone.get(record.recordName)?.fields, ...record.fields } })) });
+    // Apple turns down a save when the note changed a moment before, as when another chat moves it.
+    if (op === "records/modify" && gate.refuse > 0 && gate.refuse--) return Response.json({ records: sent.operations.map(({ record }: { record: Stored }) => ({ recordName: record.recordName, serverErrorCode: "CONFLICT", reason: "record changed" })) });
+    if (op === "records/modify") return Response.json({ records: sent.operations.map(({ operationType, record }: { operationType: string; record: Stored }) => operationType === "forceDelete" ? put({ recordName: record.recordName, deleted: true, fields: {} } as unknown as Stored) : put({ ...record, fields: { ...zone.get(record.recordName)?.fields, ...record.fields } })) });
     if (op === "assets/upload") return Response.json({ tokens: [{ url: `${APPLE}/${name}/upload` }] });
     if (op === "assets/rereference") return Response.json({ assets: sent.assets.map((a: { recordName: string; fieldName: string }) => ({ ...zone.get(a.recordName)!.fields[a.fieldName].value })) });
     return Response.json({ zones: [{ records: [...zone.values()].filter((r) => r.seq > Number(sent.zones[0].syncToken ?? 0)), syncToken: String(seq), moreComing: false }] });
@@ -201,17 +204,22 @@ describe("notes", () => {
     } finally { site.mockRestore(); }
   });
   rule("the user and the AI change one note at once: the user's lines all stay, and the AI's are in or named (29.1, 29.2, 29.3)", 40, async (r, size) => {
-    const { call, make, raw, store, text } = fresh(), reference = await make(note(r, size)), id = reference.slice(5), base = await text(reference);
+    // One line between two that stay, which both writers change in every case.
+    const shared = "Line 0 both", { call, make, raw, store, text } = fresh(), reference = await make(`${note(r, size)}\n### Both\nAbove\n${shared}\nBelow`), id = reference.slice(5), base = await text(reference);
     const change = (by: string) => {
       const lines = base.split("\n"), wrote: string[] = [], gone: string[] = [], at = new Map<string, string>(), mine = new Set<string>();
       for (let i = 0; i < 1 + r.n(size); i++) {
         // A writer touches each line once.
-        const made = `${by} Line ${r.n(1e9)}`, places = lines.flatMap((l, k) => (l.includes("Line ") && !mine.has(l) ? [k] : [])), k = places.length ? r.pick(places) : 0, old = lines[k]!;
+        const made = `${by} Line ${r.n(1e9)}`, places = lines.flatMap((l, k) => (l.includes("Line ") && l !== shared && !mine.has(l) ? [k] : [])), k = places.length ? r.pick(places) : 0, old = lines[k]!;
         if (!k || !r.n(3)) { lines.splice(k + 1, 0, made); wrote.push(made); mine.add(made); }
         else if (/^- \[[ x]\] /.test(old) && r.n(2)) { lines[k] = old.replace(/\[([ x])\]/, (_, done) => (done === "x" ? "[ ]" : "[x]")); wrote.push(lines[k]!); mine.add(lines[k]!); }
         else if (r.n(2)) { lines[k] = `${made} ${words(r, 2)}`; wrote.push(lines[k]!); at.set(old, lines[k]!); mine.add(lines[k]!); }
         else { lines.splice(k, 1); gone.push(old); }
       }
+      const both = `${by} Line ${r.n(1e9)} both`;
+      lines[lines.indexOf(shared)] = both;
+      wrote.push(both);
+      at.set(shared, both);
       return { text: lines.join("\n"), wrote: wrote.filter((l) => lines.includes(l)), gone, at };
     };
     const user = change("User"), ai = change("AI");
@@ -222,6 +230,8 @@ describe("notes", () => {
     for (const l of user.wrote) expect([l, times_(l)]).toEqual([l, 1]);
     for (const l of user.gone) expect([l, got.includes(l)]).toEqual([l, false]);
     for (const l of ai.wrote) if (times_(l) !== 1) expect([l, "named", named(l)]).toEqual([l, "named", true]);
+    const theirsBoth = user.at.get(shared)!, mineBoth = ai.at.get(shared)!;
+    expect([times_(theirsBoth), times_(mineBoth), named(theirsBoth), named(mineBoth)]).toEqual([1, 0, true, true]);
     // Both changed one line, with the lines beside it left alone: the user's stands, and the reply shows both.
     const lines = base.split("\n"), alone = (text: string, old: string, now: string) => { const k = lines.indexOf(old); return `\n${text}\n`.includes(`\n${[lines[k - 1], now, lines[k + 1]].filter((l) => l !== undefined).join("\n")}\n`); };
     for (const [old, theirs] of user.at) { const mine = ai.at.get(old); if (mine && alone(user.text, old, theirs) && alone(ai.text, old, mine)) expect([theirs, times_(mine), named(theirs), mine, named(mine)]).toEqual([theirs, 0, true, mine, true]); }
@@ -229,10 +239,11 @@ describe("notes", () => {
   rule("broken markdown loses no word, and an edit beside it leaves it as it was", 150, async (r, size) => {
     const mess = r.times(size * 3, (i) => (r.n(4) ? r.pick(MESS) : `kept${i}x `)).join(r.pick(["", "", " "]));
     const { call, text } = fresh(), made = await call("create", { folder: "Ideas", markdown: `Title\nLine 1\n${mess}` });
-    // A refusal saves nothing, and says why.
-    if (made.failed) return expect(made.text.length).toBeGreaterThan(20);
+    expect([mess, made.failed && made.text]).toEqual([mess, false]);
     const reference = `note:${/note:([0-9A-F-]{36})/.exec(made.text)![1]}`, seen = await text(reference);
-    for (const [word] of mess.matchAll(/kept\d+x/g)) if (!seen.includes(word) && !made.text.includes(word)) throw new Error(`${word} is lost:\n${mess}\nreads\n${seen}`);
+    // A code fence's language is left out, as Notes code has none.
+    const sent = mess.replace(/^([ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(?:`{3,}(?=[^`\n]*$)|~{3,})[ \t]*)\S*(?=[ \t]*$|[ \t]+(?:\{|[\w-]+=))/gm, "$1");
+    for (const [word] of sent.matchAll(/kept\d+x/g)) if (!seen.includes(word) && !made.text.includes(word)) throw new Error(`${word} is lost:\n${mess}\nreads\n${seen}`);
     expect((await call("edit", { reference, edits: [{ old: "Line 1", new: "Line 1\nLine 2" }] })).failed).toBe(false);
     expect([mess, await text(reference)]).toEqual([mess, seen.replace("Line 1", "Line 1\nLine 2")]);
   });
@@ -243,16 +254,17 @@ describe("notes", () => {
     expect(unpack(bytes).attributeRuns.some((run) => run.font || run.emphasis || run.attachmentInfo)).toBe(false);
   });
   test("a reply says when inline code landed plain, in a line, an edit or a table, and only then", async () => {
-    const { call, make } = fresh(), said = async (tool: string, args: object) => { const { text } = await call(tool, args); return [/inline code/i.test(text), /reads as sent/i.test(text)]; };
+    const { call, make, records } = fresh(), said = async (tool: string, args: object) => { const { text } = await call(tool, args); return [/inline code/i.test(text), /reads as sent/i.test(text)]; };
     const made = async (markdown: string) => said("create", { folder: "Ideas", markdown });
     expect(await made("# Setup\nRun `npm test` first")).toEqual([true, false]);
     expect(await made("# Setup\n| Step | Run |\n|---|---|\n| One | `npm test` |")).toEqual([true, false]);
     expect(await made("# Setup\nRun npm test first\n```\nnpm test\n```")).toEqual([false, true]);
     const reference = await make("# Trip\nRun `one`\nTwo\nThree");
     expect(await made("# Setup\nSee\n| Tag |\n|---|\n| `#build` |")).toEqual([true, false]);
-    expect((await call("search", {})).text).not.toContain("#build ");
+    expect((await call("search", {})).text).not.toMatch(/Tags in use:.*#build/);
     expect(await said("edit", { reference, edits: [{ old: "Two", new: "Two `2`" }] })).toEqual([true, false]);
     expect(await said("edit", { reference, edits: [{ old: "Three", new: "Four" }] })).toEqual([false, true]);
+    expect(records("com.apple.notes.inlinetextattachment.hashtag")).toEqual([]);
   });
   test("three dashes on their own line are Apple's divider, also one a device made", async () => {
     const { call, make, device, raw, text, embed, records } = fresh(), written = "Trip\n---\nDay 1\n```\n---\n```", reference = await make(written);
@@ -280,10 +292,10 @@ describe("notes", () => {
 
 describe("math", () => {
   test("math the AI writes is stored as written, for Notes to work out (22.1, 22.3)", async () => {
-    const text = "price = 40\nprice * 2 = 80\ntotal = price + 10\n12 + 30 =\nLunch: 4 × 15 = 60 and a tip\n**7 + 8 = 15**";
-    const drafts = await draft([], text.split("\n"), context());
-    expect(drafts.flatMap((d) => d.uses)).toEqual([]);
-    expect(textOf(drafts.map((d) => d.para))).toBe(text.replace(/\*\*/g, ""));
+    const math = "price = 40\nprice * 2 = 80\ntotal = price + 10\n12 + 30 =\nLunch: 4 × 15 = 60 and a tip\n**7 + 8 = 15**", { make, raw, text } = fresh(), reference = await make(`# Budget\n${math}`);
+    const doc = unpack(raw(reference.slice(5)));
+    expect([doc.text.trimEnd(), doc.attributeRuns.filter((run) => run.attachmentInfo)]).toEqual([`Budget\n${math.replace(/\*\*/g, "")}`, []]);
+    expect(await text(reference)).toBe(`# Budget\n${math}`);
   });
 
   // A device's answer, as the Apple notes spec stores it.
@@ -443,6 +455,13 @@ test("the reply names a line that reads differently, and not a file whose name h
   } finally { site.mockRestore(); }
 });
 
+test("a link to a note whose title holds a tag is not reported as reading differently on create (34.5)", async () => {
+  const { call } = fresh(), made = await call("create", { folder: "Ideas", markdown: "# Balcony plan #outdoors\nTomatoes" }), id = /note:([0-9A-F-]{36})/.exec(made.text)![1];
+  const wiki = await call("create", { folder: "Ideas", markdown: `# Wiki\n- [[Balcony plan|note:${id}]]\n- [[Balcony plan]] again` });
+  const tagged = await call("create", { folder: "Ideas", markdown: `# Wiki two\n- [[Balcony plan #outdoors|note:${id}]]` });
+  expect([wiki.failed, wiki.text, tagged.text]).toEqual([false, expect.not.stringMatching(/differ/i), expect.not.stringMatching(/differ/i)]);
+});
+
 test("an edit finds a file that stayed a link after its download failed, by the way AI wrote it (34.1)", async () => {
   const dead = "https://ruter.no/map_(1).pdf", sent = `![Metro map](${dead} "large")`, site = served({});
   try {
@@ -565,21 +584,31 @@ rule("a random drawing reads back as drawn, a change redraws that shape alone, a
 test("an svg of over 1,000,000 points is refused with the fix, and one just under draws", async () => {
   const points = Array.from({ length: 1000 }, (_, i) => `${i % 700},${(i * 7) % 300}`).join(" ");
   const drawing = (copies: number) => `# Dots\n<svg viewBox="0 0 768 300"><defs><polyline id="l" points="${points}" fill="none" stroke="#222"/></defs>${'<use href="#l"/>'.repeat(copies)}</svg>`;
-  const { call } = fresh(), over = await call("create", { folder: "Ideas", markdown: drawing(1100) });
-  expect([over.failed, /fewer|simpl|smaller|less/i.test(over.text)]).toEqual([true, true]);
+  const { call, records, file, written } = fresh(), before = written(), over = await call("create", { folder: "Ideas", markdown: drawing(1100) });
+  expect([over.failed, /fewer|simpl|smaller|less/i.test(over.text), written()]).toEqual([true, true, before]);
   const under = await call("create", { folder: "Ideas", markdown: drawing(900) });
-  expect([under.failed, under.text.slice(0, 200)]).toEqual([false, under.text.slice(0, 200)]);
+  expect(under.failed).toBe(false);
+  const paper = records("com.apple.paper").find((r) => !r.fields.Deleted?.value)!;
+  expect(readPaper(file(paper.fields.PaperDatabase.value))!.items.length).toBe(900);
 }, 60_000);
 test("a long note translated whole lands, and another account is served meanwhile (51.4)", async () => {
   const lines = (from: string) => Array.from({ length: 400 }, (_, i) => Array.from({ length: 10 }, (_, k) => from.split(" ")[(i * 7 + k * k + (i >> 3)) % 8]).join(" ")).join("\n");
   const one = fresh(), two = fresh(), long = await one.make(`# Trip\n${lines("река город фонарь улица завтрак поезд билет письмо")}`), small = await two.make("# Shop\nMilk");
   await one.text(long);
   await two.text(small);
-  const want = `# Trip\n${lines("river city lantern street breakfast train ticket letter")}`, rewrite = one.call("edit", { reference: long, markdown: want });
-  await Bun.sleep(5);
-  const began = performance.now(), other = await two.text(small), took = performance.now() - began;
-  expect([other, (await rewrite).failed]).toEqual(["# Shop\nMilk", false]);
-  expect(took).toBeLessThan(1000);
+  const want = `# Trip\n${lines("river city lantern street breakfast train ticket letter")}`;
+  // The other account reads again and again until the rewrite is answered; a gap between two answers is time it was held up.
+  let last = performance.now(), slowest = 0, done = false;
+  const rewrite = one.call("edit", { reference: long, markdown: want }).finally(() => { done = true; });
+  do {
+    await Bun.sleep(1);
+    expect(await two.text(small)).toBe("# Shop\nMilk");
+    const now = performance.now();
+    slowest = Math.max(slowest, now - last);
+    last = now;
+  } while (!done);
+  expect((await rewrite).failed).toBe(false);
+  expect(slowest).toBeLessThan(1000);
   expect(await one.text(long)).toBe(want);
 }, 30_000);
 rule("a damaged note is refused with what to do, or reads and keeps its words", 100, async (r, size) => {
@@ -591,10 +620,23 @@ rule("a damaged note is refused with what to do, or reads and keeps its words", 
   const before = written(), got = await call("read", { reference }), edit = await call("edit", { reference, edits: [{ new: "Added" }] });
   // A refusal says why and what next, and saves nothing.
   if (edit.failed) expect([written(), /device|Notes|again|open|read|try/i.test(edit.text)]).toEqual([before, true]);
-  if (got.failed) return expect(got.text).toMatch(/device|Notes|again|open|try/i);
-  if (edit.failed) return;
-  const after = body((await call("read", { reference })).text);
-  for (const l of body(got.text).split("\n")) expect([l, after.includes(l)]).toEqual([l, true]);
+  if (got.failed) expect(got.text).toMatch(/device|Notes|again|open|try/i);
+  else if (!edit.failed) {
+    const after = body((await call("read", { reference })).text);
+    for (const l of body(got.text).split("\n")) expect([l, after.includes(l)]).toEqual([l, true]);
+  }
+  // Damage that changes letters alone leaves the note readable: it is never refused, and keeps every word.
+  const mild = device("x"), other = `note:${mild}`;
+  store(mild, await write(note(r, size)));
+  const doc = unpack(raw(mild)), whole = Buffer.from(encodeNoteDocument(doc)), from = whole.indexOf(doc.text), end = from + Buffer.byteLength(doc.text);
+  const letters = [...whole.keys()].filter((k) => k >= from && k < end && /[a-z]/i.test(String.fromCharCode(whole[k]!)));
+  for (let i = 0; i <= r.n(4); i++) whole[r.pick(letters)] = 97 + r.n(26);
+  const damaged = whole.subarray(from, end).toString();
+  store(mild, compressNoteDocument(whole));
+  const shown = await call("read", { reference: other }), added = await call("edit", { reference: other, edits: [{ new: "Added" }] });
+  expect([from >= 0, shown.failed && shown.text, added.failed && added.text]).toEqual([true, false, false]);
+  for (const [word] of damaged.matchAll(/\p{L}+/gu)) expect([word, shown.text.includes(word)]).toEqual([word, true]);
+  expect(unpack(raw(mild)).text.startsWith(damaged.trimEnd())).toBe(true);
 });
 
 describe("search", () => {
@@ -630,6 +672,8 @@ describe("search", () => {
     // The words around the query's own echo say the word is nowhere.
     expect(near.replaceAll('"hakona onsen"', "")).toContain("hakona");
     expect(near).toMatch(/close|spell|similar/i);
+    // A list of words with several found only by close spellings names them in one line.
+    expect((await search("hakona onsen gardan vew")).match(/No note holds/g)).toHaveLength(1);
     for (const query of ["hakone", "hak", "onsen garden"]) expect([query, /close spell|spelled|spelling|no note (holds|has|contains)/i.test(await search(query))]).toEqual([query, false]);
   });
   test("a note with an emoji in its title is found by the emoji and by its words (7.3)", async () => {
@@ -896,6 +940,14 @@ describe("writing", () => {
     expect((await app.call("read", { reference })).text).not.toMatch(/user changed/i);
   });
 
+  test("a link that followed a rename after the AI's read is not reported as the user's change on its next edit (25.1)", async () => {
+    const app = fresh(), target = await app.make("# Oslo\nFjord"), reference = await app.make("# Plan\nSee [[Oslo]] first\nDay one");
+    await app.text(reference);
+    expect((await app.call("move", { reference: target, name: "Bergen" })).failed).toBe(false);
+    const done = await app.call("edit", { reference, edits: [{ old: "Day one", new: "Day two" }] });
+    expect([done.failed, done.text]).toEqual([false, expect.not.stringMatching(/Changed since that read/)]);
+  });
+
   test("two notes with one title that differ by one number: search shows both, a read offers both, and a link opens the chosen one (25.3)", async () => {
     const app = fresh(), one = await app.make("# Rent\nRent is 900"), two = await app.make("# Rent\nRent is 950"), found = (await app.call("search", { query: "Rent" })).text;
     for (const part of [one, two, "900", "950"]) expect(found).toContain(part);
@@ -944,14 +996,34 @@ describe("changing", () => {
     } finally { site.mockRestore(); }
   });
 
-  test("a rewrite that removes lines names them in the reply (27.2, 30.3)", async () => {
+  test("a rewrite that removes lines names them in the reply (27.2)", async () => {
     const app = fresh(), reference = await app.make("# Trip\nTrain at nine\nLunch in Asakusa\nCall the bank");
     await app.text(reference);
-    // Another chat changes the note, then this one rewrites it whole.
-    expect((await app.call("edit", { reference, edits: [{ old: "Lunch in Asakusa", new: "Lunch in Ueno" }] })).failed).toBe(false);
     const done = await app.call("edit", { reference, markdown: "# Trip\nTrain at nine" });
     expect(await app.text(reference)).toBe("# Trip\nTrain at nine");
-    for (const line of ["Lunch in", "Call the bank"]) expect(done.text).toContain(line);
+    for (const line of ["Lunch in Asakusa", "Call the bank"]) expect(done.text).toContain(line);
+  });
+
+  test("a whole rewrite from a read made before another chat's change keeps that change and names it apart (30.3)", async () => {
+    const plan = "# Japan\n| Day | Plan |\n| - | - |\n| 7 | Osaka castle |\n| 8 | Kyoto temples |\n| 9 | Nara deer |\nHotel in Namba\nTrain passes", app = fresh(), reference = await app.make(plan);
+    const seen = await app.text(reference);
+    // Another chat adds to day 8, then this one rewrites the note whole from its older read.
+    expect((await app.call("edit", { reference, edits: [{ old: "| 8 | Kyoto temples |", new: "| 8 | Kyoto temples, aquarium |" }] })).failed).toBe(false);
+    const done = await app.call("edit", { reference, markdown: seen.replace("Hotel in Namba", "Hotel in Umeda").replace("Train passes\n", "").replace(/\nTrain passes$/, "") });
+    const got = lines(await app.text(reference));
+    expect([done.failed, got.includes("| 8 | Kyoto temples, aquarium |"), got.includes("Hotel in Umeda"), got.includes("Train passes")]).toEqual([false, true, true, false]);
+    expect(done.text).toMatch(/Changed since that read, and kept:[^]*aquarium/);
+    expect(done.text).not.toMatch(/Taken out:[^]*aquarium/);
+  });
+
+  test("a whole rewrite that takes out a photo added in an earlier message takes it out, with no word of anyone changing it (30.3)", async () => {
+    const app = fresh(), reference = await app.make("# Kanazawa\nKenroku-en\nOmicho Market");
+    await app.text(reference);
+    expect((await app.call("edit", { reference, edits: [{ old: "Kenroku-en", new: "Kenroku-en\nKanazawa Castle at dusk" }] })).failed).toBe(false);
+    // Next message: the AI reads the note again and rewrites it without the line its own chat added.
+    later += 15 * 60_000;
+    const seen = await app.text(reference), done = await app.call("edit", { reference, markdown: seen.replace("Kanazawa Castle at dusk\n", "").replace("Omicho Market", "Omicho Market at 9") });
+    expect([done.failed, await app.text(reference), done.text]).toEqual([false, "# Kanazawa\nKenroku-en\nOmicho Market at 9", expect.not.stringMatching(/Changed since that read/)]);
   });
 
   test("a sorted checklist moves its ticks and sub-items with their items (28.2)", async () => {
@@ -986,6 +1058,8 @@ describe("changing", () => {
     expect(other.failed).toBe(false);
     const done = await app.call("edit", { reference, markdown: seen.replace("Socks and shirts\nA warm coat", "Three shirts, socks\nOne coat, warm") });
     const got = await app.text(reference);
+    expect(done.failed).toBe(false);
+    for (const l of ["Three shirts, socks", "One coat, warm"]) expect(lines(got)).toContain(l);
     if (["- [x] Passport", "Charger"].every((l) => lines(got).includes(l))) return;
     for (const l of ["Passport", "Charger"]) expect(done.text).toContain(l);
     expect((await app.call("edit", { reference, restore: times(done.text)[1] })).failed).toBe(false);
@@ -1010,8 +1084,58 @@ describe("changing", () => {
     const mine = await app.text(reference), undone = await app.call("edit", { reference, restore: times(made.text)[1] });
     expect(await app.text(reference)).toBe("# Trip\n- [ ] Passport");
     for (const part of ["Call Anna", "- [x] Passport"]) expect(undone.text).toContain(part);
+    // The user's own lines are named apart from the AI's, so the AI tells the user they left.
+    const theirs = /Typed by the user[^\n]*\n((?:.+\n?)*?)(?=Taken out:|$)/.exec(undone.text)?.[1] ?? "";
+    expect([theirs.includes("Call Anna"), theirs.includes("Hotel booked"), undone.text.includes("Hotel booked")]).toEqual([true, false, true]);
     expect((await app.call("edit", { reference, restore: times(undone.text)[1] })).failed).toBe(false);
     expect(await app.text(reference)).toBe(mine);
+  });
+
+  test("one edit of many notes says once what its times are for (27.4)", async () => {
+    const app = fresh(), references = await Promise.all(["# One\nx", "# Two\nx", "# Three\nx"].map(app.make));
+    const done = await app.call("edit", { references, edits: [{ old: "x", new: "y" }] });
+    expect([done.failed, done.text.match(/This version/g)?.length, done.text.match(/for your calls/g)?.length]).toEqual([false, 3, 1]);
+  });
+
+  test("one read lists the notes of several folders, beside a note (9.6)", async () => {
+    const app = fresh(), trip = await app.make("# Trip\nHotel");
+    for (const [folder, title] of [["Ideas/Garden", "Roses"], ["Ideas/Books", "Dune"]]) expect((await app.call("create", { folder, markdown: `# ${title}\nText` })).failed).toBe(false);
+    const got = await app.call("read", { references: ["Ideas/Garden", "Ideas/Books", trip] });
+    expect([got.failed, ...["Roses", "Dune", "Hotel"].map((w) => got.text.includes(w))]).toEqual([false, true, true, true]);
+  });
+
+  test("a folder lists its notes without repeating its own path on each, and names a subfolder's (8.6)", async () => {
+    const app = fresh();
+    for (const [folder, title] of [["Ideas/Garden", "Roses"], ["Ideas/Garden", "Tulips"], ["Ideas/Garden/Seeds", "Peas"]]) expect((await app.call("create", { folder, markdown: `# ${title}\nText` })).failed).toBe(false);
+    const got = (await app.call("read", { reference: "Ideas/Garden" })).text, rows = got.split("\n").filter((l) => l.startsWith("- "));
+    expect([rows.length, rows.filter((l) => / · [^·]*Garden · /.test(l)).length, rows.filter((l) => l.includes("Garden/Seeds")).length]).toEqual([3, 0, 1]);
+  });
+
+  test("a file of a note the AI deleted comes into another note by its id (31.3)", async () => {
+    const site = served({ "https://peaam.com/list.txt": { name: "List.txt" } });
+    try {
+      const app = fresh(), trains = await app.make("# Trains\n![List.txt](https://peaam.com/list.txt)"), file = /attachment:([0-9A-F-]{36})/.exec(await app.text(trains))![1], plan = await app.make("# Plan\nDay one");
+      expect((await app.call("delete", { reference: trains })).failed).toBe(false);
+      const done = await app.call("edit", { reference: plan, edits: [{ new: `![List.txt](attachment:${file})` }] });
+      expect([done.failed, (await app.text(plan)).split("\n").length]).toEqual([false, 3]);
+    } finally { site.mockRestore(); }
+  });
+
+  test("a line the user took out while the AI worked stays out of a new note made from the AI's read, and the reply names it (29.4)", async () => {
+    const app = fresh(), reference = await app.make("# Trip\n## Pack\n- [ ] Coin purse\n- [x] Socks\nRoute"), id = reference.slice(5), was = await app.text(reference);
+    app.store(id, (await save(app.raw(id), open(app.raw(id)).markdown, open(app.raw(id)).markdown.replace("- [ ] Coin purse\n", "").replace("- [x] Socks", "- [ ] Socks"), OTHER)).bytes);
+    const made = await app.call("create", { folder: "Ideas", markdown: was.replace("# Trip\n## Pack", "# Packing").replace("\nRoute", "") });
+    expect([made.failed, await app.text(`note:${/Note "Packing" \(note:([0-9A-F-]{36})\)/.exec(made.text)![1]}`)]).toEqual([false, "# Packing\n- [x] Socks"]);
+    expect(made.text).toMatch(/took them out[^\n]*\n- \[ \] Coin purse/);
+  });
+
+  test("a new note keeps its title, though a link in a note the AI read had its words until the linked note was renamed (29.4)", async () => {
+    const app = fresh(), kyoto = await app.make("# Kyoto\nTemples"), wiki = await app.make(`# Wiki\n- [[Kyoto|${kyoto}]]\n- Fushimi Inari at dawn`);
+    await app.text(wiki);
+    expect((await app.call("move", { reference: kyoto, name: "Kanazawa and Kyoto" })).failed).toBe(false);
+    const made = await app.call("create", { folder: "Ideas", markdown: `# Kyoto\n[[Kanazawa and Kyoto|${kyoto}]]\nFushimi Inari at dawn` });
+    const id = /Note "([^"]*)" \(note:([0-9A-F-]{36})\)/.exec(made.text)!;
+    expect([made.failed, made.text, id[1], await app.text(`note:${id[2]}`)]).toEqual([false, expect.not.stringMatching(/Left out/), "Kyoto", `# Kyoto\n[[Kanazawa and Kyoto|${kyoto}]]\nFushimi Inari at dawn`]);
   });
 
   test("the change after 40 in a row is as fast as the first ones, and nothing came back or went missing (31.10)", async () => {
@@ -1071,6 +1195,49 @@ describe("changing", () => {
     expect(await app.text(reference)).toBe("# Trip\nHostel");
   });
 
+  test("a sum a device writes in its own number format is not reported as the user's change; a new value is (22.7)", async () => {
+    const app = fresh(), reference = await app.make("# Norway\n**subtotal = 48400 NOK**\nBuffer = 2000"), id = reference.slice(5);
+    const now = open(app.raw(id)).markdown;
+    app.store(id, (await save(app.raw(id), now, now.replace("48400", "48.400,00").replace("2000", "2.000,00"), OTHER)).bytes);
+    expect((await app.call("read", { reference })).text).not.toMatch(/user changed/i);
+    const then = open(app.raw(id)).markdown;
+    app.store(id, (await save(app.raw(id), then, then.replace("48.400,00", "50.000,00"), OTHER)).bytes);
+    expect((await app.call("read", { reference })).text).toMatch(/user changed[^]*50\.000,00/i);
+  });
+
+  test("what the user changed after the AI's write is listed until a read has shown it whole, and only what changes after that comes again (22.7)", async () => {
+    const app = fresh(), reference = await app.make("# Ideas\n- Paint the hallway"), id = reference.slice(5);
+    const now = open(app.raw(id)).markdown;
+    app.store(id, (await save(app.raw(id), now, `${now}\n- A podcast`, OTHER)).bytes);
+    expect((await app.call("read", { reference })).text).toMatch(/user changed[^]*A podcast/i);
+    expect((await app.call("read", { reference })).text).not.toMatch(/user changed/i);
+    const then = open(app.raw(id)).markdown;
+    app.store(id, (await save(app.raw(id), then, `${then}\n- Bake bread`, OTHER)).bytes);
+    expect((await app.call("read", { reference })).text).toMatch(/user changed[^]*Bake bread/i);
+  });
+
+  test("a note whose first line the user emptied reads with the title a device gives it, its first line with text (14.2)", async () => {
+    const app = fresh(), reference = await app.make("# Flights\nRow 12"), id = reference.slice(5);
+    const now = open(app.raw(id)).markdown;
+    app.store(id, (await save(app.raw(id), now, now.replace("# Flights", "\nAsk for window seatsFlights"), OTHER)).bytes);
+    expect((await app.call("read", { reference })).text).toMatch(/^title: Ask for window seatsFlights$/m);
+    expect((await app.call("edit", { reference, edits: [{ old: "Row 12", new: "Row 14" }] })).failed).toBe(false);
+    expect(Buffer.from(app.record(id).fields.TitleEncrypted.value, "base64").toString()).toBe("Ask for window seatsFlights");
+  });
+
+  test("two notes with one title made seconds apart in two calls are two notes, each with its own text and history (25.3)", async () => {
+    const app = fresh();
+    let saved = () => {};
+    app.gate.saving = new Promise<void>((done) => (saved = done));
+    const both = await app.call("create", { folder: "Ideas", notes: ["Ideas\n- A podcast", "Shopping\n- Bread"] });
+    const other = await app.call("create", { folder: "Ideas", markdown: "Ideas\n- Paint the hallway" });
+    saved();
+    const [first, second] = [both.text, other.text].map((t) => `note:${/Note "Ideas" \(note:([0-9A-F-]{36})\)/.exec(t)![1]}`);
+    expect(first).not.toBe(second);
+    expect([await app.text(first!), await app.text(second!)]).toEqual(["# Ideas\n- A podcast", "# Ideas\n- Paint the hallway"]);
+    expect((await app.call("read", { reference: first })).text).not.toMatch(/user changed/i);
+  });
+
   test("a note over 10 MB stays untouched and the reply names it (26.9)", async () => {
     const app = fresh(), id = app.device(`Huge\n${"word ".repeat(2_200_000)}`), reference = `note:${id}`, before = app.written();
     const got = await app.call("edit", { reference, edits: [{ new: "Added" }] });
@@ -1101,10 +1268,23 @@ describe("changing", () => {
   });
 
   test("each loose form of an input is accepted: one item or a list, a title or a path (50.4)", async () => {
-    const app = fresh(), reference = await app.make("# Trip\nHotel");
-    for (const [tool, args] of [["read", { references: reference }], ["read", { references: [reference] }], ["read", { reference: "Trip" }], ["search", { folder: "folder:Ideas" }], ["search", { folder: "Ideas" }], ["edit", { reference: "Trip", edits: { old: "Hotel", new: "Hostel", all: "true" } }], ["edit", { references: [reference], edits: [{ new: "One" }] }]] as const)
-      expect([args, (await app.call(tool, args)).failed]).toEqual([args, false]);
-    expect(await app.text(reference)).toBe("# Trip\nHostel\nOne");
+    const app = fresh();
+    app.folder("Work", "Work");
+    grants.replace(app.id, ["Ideas", "Work"].map((folder_id) => ({ folder_id, include_children: true })));
+    const reference = await app.make("# Trip\nHotel\nHotel");
+    expect((await app.call("create", { folder: "Work", markdown: "# Budget\nCoins" })).failed).toBe(false);
+    for (const args of [{ references: reference }, { references: [reference] }, { reference: "Trip" }]) {
+      const got = await app.call("read", args);
+      expect([args, got.failed, got.text.includes("# Trip\nHotel\nHotel"), got.text.includes("Coins")]).toEqual([args, false, true, false]);
+    }
+    for (const folder of ["folder:Ideas", "Ideas"]) {
+      const got = await app.call("search", { folder });
+      expect([folder, got.failed, got.text.includes("Trip"), got.text.includes("Budget")]).toEqual([folder, false, true, false]);
+    }
+    expect((await app.call("edit", { reference: "Trip", edits: { old: "Hotel", new: "Hostel", all: "true" } })).failed).toBe(false);
+    expect(await app.text(reference)).toBe("# Trip\nHostel\nHostel");
+    expect((await app.call("edit", { references: [reference], edits: [{ new: "One" }] })).failed).toBe(false);
+    expect(await app.text(reference)).toBe("# Trip\nHostel\nHostel\nOne");
   });
 });
 
@@ -1113,6 +1293,23 @@ describe("organizing", () => {
   const named = (app: ReturnType<typeof fresh>, id: string) => Buffer.from(app.record(id).fields.TitleEncrypted.value, "base64").toString();
   const inside = (app: ReturnType<typeof fresh>, id: string) => app.record(id).fields.ParentFolder?.value?.recordName as string | undefined;
   const noteIn = async (app: ReturnType<typeof fresh>, folder: string, title: string) => `note:${idOf((await app.call("create", { folder, markdown: `# ${title}\ntext of ${title}` })).text)}`;
+
+  test("a folder deleted just after a folder moved out of it stays deleted when a device saves it back empty; one saved back holding a note stays (43.7)", async () => {
+    const app = fresh(), sketch = await noteIn(app, "Ideas/Archive/Sketches", "Pen"), sketches = folderOf(app, sketch), archive = inside(app, sketches)!;
+    const old = await noteIn(app, "Ideas/Old", "Draft"), oldFolder = folderOf(app, old);
+    expect((await app.call("move", { reference: `folder:${sketches}`, folder: "Ideas" })).failed).toBe(false);
+    expect((await app.call("delete", { references: [`folder:${archive}`, `folder:${oldFolder}`] })).failed).toBe(false);
+    while (!app.record(archive).deleted || !app.record(oldFolder).deleted) await Bun.sleep(1);
+    // A device that still had both saves them back, and one of them with the note it held.
+    later += 5_000;
+    app.folder(archive, "Archive", "Ideas");
+    app.folder(oldFolder, "Old", "Ideas");
+    app.change(old.slice(5), { Folder: { value: { recordName: oldFolder, zoneID: { zoneName: "Notes" } } } });
+    later += 5_000;
+    await app.call("search", {});
+    const listed = (await app.call("search", {})).text;
+    expect([app.record(archive).deleted, /Archive/.test(listed), /Old/.test(listed), /Sketches/.test(listed)]).toEqual([true, false, true, true]);
+  });
 
   test("a folder is made, renamed and moved, and its notes stay inside (43.1)", async () => {
     const app = fresh(), reference = await noteIn(app, "Ideas/Trips", "Oslo"), trips = folderOf(app, reference);
@@ -1141,9 +1338,10 @@ describe("organizing", () => {
     const hidden = app.device("Passport number\n123");
     app.change(hidden, { Folder: { value: { recordName: "Secret", zoneID: { zoneName: "Notes" } } } });
     grants.replace(app.id, [{ folder_id: "Ideas", include_children: false }, { folder_id: "Trips", include_children: false }]);
-    const was = [app.record("Secret").recordChangeTag, app.record(hidden).recordChangeTag], got = await app.call("delete", { reference: "folder:Trips" });
-    expect([app.record("Secret").recordChangeTag, app.record(hidden).recordChangeTag]).toEqual(was);
-    expect([inside(app, "Secret"), inside(app, "Trips"), got.text.includes("Passport")]).toEqual(["Trips", "Ideas", false]);
+    await app.call("search", {});
+    const before = app.written(), got = await app.call("delete", { reference: "folder:Trips" });
+    expect([got.failed, /not shared/i.test(got.text), /Passport|Secret/.test(got.text), app.written()]).toEqual([true, true, false, before]);
+    expect([inside(app, "Secret"), inside(app, "Trips")]).toEqual(["Trips", "Ideas"]);
   });
 
   test("two folders swap names while one moves into the other, and each note stays in its own folder (43.10)", async () => {
@@ -1225,5 +1423,34 @@ describe("organizing", () => {
     setTimeout(saved, 100);
     expect((await app.call("search", { query: "night train" })).text).toContain("We take the night train");
     expect(await app.text(`note:${idOf(made.text)}`)).toBe("# Decision\nWe take the night train");
+  });
+});
+
+describe("retried writes", () => {
+  test("a link to a note that another chat moved into a new folder while the edit ran opens (30.4)", async () => {
+    const app = fresh(), week = await app.make("# Week 2\nHakone"), plan = await app.make("# Plan\nDay one");
+    // The user typed in the plan, so the edit fetches it from Apple, which is slow to answer.
+    app.store(plan.slice(5), app.raw(plan.slice(5)));
+    const held = Promise.withResolvers<void>();
+    app.gate.slow = { id: plan.slice(5), until: held.promise };
+    const linking = app.call("edit", { reference: plan, edits: [{ new: `Next: [[Week 2|${week}]]` }] });
+    await Bun.sleep(5);
+    // Meanwhile the other chat moves the linked note into a folder made for it.
+    expect((await app.call("move", { reference: week, folder: "Ideas/Japan" })).failed).toBe(false);
+    held.resolve();
+    const done = await linking;
+    expect([done.failed, done.text, await app.text(plan)]).toEqual([false, expect.not.stringMatching(/plain text/), `# Plan\nDay one\nNext: [[Week 2|${week}]]`]);
+  });
+
+  test("a photo an edit attaches keeps the id its reply gave, when Apple refuses the first save and the edit goes again (30.4)", async () => {
+    const site = served({ "https://peaam.com/glico.jpg": { name: "Glico sign.jpg", uti: "public.jpeg", bytes: await sharp({ create: { width: 20, height: 20, channels: 3, background: "red" } }).jpeg().toBuffer() } });
+    try {
+      const app = fresh(), reference = await app.make("# Osaka\nDotonbori");
+      app.gate.refuse = 1;
+      const done = await app.call("edit", { reference, edits: [{ new: "![Glico sign](https://peaam.com/glico.jpg)" }] }), given = /attachment:([0-9A-F-]{36})/.exec(done.text)?.[1];
+      let text = "";
+      for (let i = 0; i < 1000 && !text.includes("attachment:"); i++) { await Bun.sleep(1); text = await app.text(reference); }
+      expect([done.failed, app.gate.refuse, /attachment:([0-9A-F-]{36})/.exec(text)?.[1]]).toEqual([false, 0, given]);
+    } finally { site.mockRestore(); }
   });
 });

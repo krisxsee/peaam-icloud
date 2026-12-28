@@ -309,7 +309,8 @@ export async function sharedTags(index: AccountIndex, allowed: Set<string>): Pro
 }
 
 // One note in two lines: title, folder, date, tags and files, then how it starts.
-export function skimNote(n: NoteMeta, index: AccountIndex): string {
+/** A note in two lines; its folder is left out when it is the folder listed. */
+export function skimNote(n: NoteMeta, index: AccountIndex, listing?: string): string {
   // A note of files alone opens with the words in them.
   const { body: text, embeds } = textOf(n, index), body = text.trim() || embeds.filter(isFile).map((e) => e.text.split("\n").slice(1).join(" ")).join(" ").trim() || n.snippet;
   const tags = [...new Set(body.match(HASHTAG_RE) ?? [])].slice(0, 6);
@@ -318,7 +319,7 @@ export function skimNote(n: NoteMeta, index: AccountIndex): string {
   const files = [...kinds].map(([k, c]) => `${c} ${k === "link" ? "card" : k}${c > 1 ? "s" : ""}`);
   const title = n.title.trim();
   const opening = body.split("\n").map((l) => l.trim()).filter((l) => l && l !== title && l !== FFFC).slice(0, 2).join(" · ").replaceAll(FFFC, "").replace(/\s+/g, " ");
-  const head = [`- ${title || "Untitled"} (note:${n.id})`, folderPath(index, n.folderId), timeOf(n.modified), ...(tags.length ? [tags.join(" ")] : []), ...(files.length ? [files.join(", ")] : [])].join(" · ");
+  const head = [`- ${title || "Untitled"} (note:${n.id})`, ...(n.folderId === listing ? [] : [folderPath(index, n.folderId)]), timeOf(n.modified), ...(tags.length ? [tags.join(" ")] : []), ...(files.length ? [files.join(", ")] : [])].join(" · ");
   return opening ? `${head}\n  ${opening.length > 160 ? `${opening.slice(0, 159)}…` : opening}` : head;
 }
 

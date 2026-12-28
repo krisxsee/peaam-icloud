@@ -24,7 +24,9 @@ export function keep(accountId: string, call: Call): string {
   return CALL + last;
 }
 export const letGo = (accountId: string, key: string) => kept.delete(accountId, key);
-export const tellNext = (accountId: string, text: string) => kept.put(accountId, NEWS, [...(kept.get<string[]>(accountId, NEWS) ?? []), text], 7 * DAY);
+// News about one note's change waits for a call that names or shows that note, so another chat never hears of it.
+type News = string | { text: string; notes: string[] };
+export const tellNext = (accountId: string, text: string, notes?: string[]) => kept.put(accountId, NEWS, [...(kept.get<News[]>(accountId, NEWS) ?? []), notes?.length ? { text, notes } : text], 7 * DAY);
 
 /** Runs work past its answer, with the account kept in memory. */
 export function follow(accountId: string, what: string, notes: string[] | null, work: (job: Job) => Promise<void>): void {
@@ -56,11 +58,14 @@ export async function earlier(accountId: string, { named, others }: Needs, send:
   if (before.length) await Promise.all([within(NAMED_MS, sending(own)), within(WAIT_MS, sending(before))]);
   return before.filter((j) => jobs.get(accountId)?.has(j)).map((j) => `Apple is slow to take this earlier change, so it may not show yet. It goes in by itself: ${j.what}`);
 }
-/** What went wrong with earlier changes, told once. */
-export function news(accountId: string): string[] {
-  const failed = kept.get<string[]>(accountId, NEWS) ?? [];
-  if (failed.length) kept.delete(accountId, NEWS);
-  return failed;
+/** What went wrong with earlier changes, told once: all of it but news of notes this call doesn't touch. */
+export function news(accountId: string, touched: string): string[] {
+  const all = kept.get<News[]>(accountId, NEWS) ?? [], ours = (n: News) => typeof n === "string" || n.notes.some((id) => touched.toUpperCase().includes(id.toUpperCase()));
+  if (!all.some(ours)) return [];
+  const left = all.filter((n) => !ours(n));
+  if (left.length) kept.put(accountId, NEWS, left, 7 * DAY);
+  else kept.delete(accountId, NEWS);
+  return all.filter(ours).map((n) => (typeof n === "string" ? n : n.text));
 }
 /** Lets changes on their way reach Apple before the service stops. */
 export const drain = (ms: number) => within(ms, [...jobs.values()].flatMap(sending));

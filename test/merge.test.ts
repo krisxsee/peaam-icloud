@@ -72,20 +72,23 @@ describe("merge", () => {
     if (!same(merge(base, base, ai.out, []).markdown, ai.out)) fail("With no change by the user, the AI's note isn't what it wrote.");
     if (!same(merge(base, user.out, base, []).markdown, user.out)) fail("With no change by the AI, the user's note changed.");
   });
-  rule("a table whose cells, rows and columns both change keeps every word of the user's, and the AI's are in or named (21.3)", 5000, (r, size) => {
+  rule("a table whose cells, rows and columns both change keeps every word of the user's in its row and column, and the AI's are in or named (21.3)", 5000, (r, size) => {
     const base = [["h0x", "h1x"], ...r.times(1 + r.n(size), (i) => [`r${i}a0x`, `r${i}b0x`])];
+    // The row and the column, by its header, each word was written in.
+    const home = new Map<string, { row: string; col: string }>(base.flatMap((row, i) => row.map((w, j) => [w, { row: `base${i}`, col: base[0]![j]! }] as const)));
     const change = (by: string) => {
-      const grid = base.map((row) => [...row]), wrote = new Set<string>(), gone: string[] = [];
+      const grid = base.map((row) => [...row]), ids = new Map(grid.map((row, i) => [row, `base${i}`])), wrote = new Set<string>(), gone: string[] = [];
       let n = 0;
       const word = () => { const w = `${by}${n++}w${r.n(1e9)}x`; wrote.add(w); return w; };
       for (let i = r.n(size); i >= 0; i--) {
         const how = r.n(5), at = 1 + r.n(grid.length - 1);
-        if (how === 0) grid.splice(at + r.n(2), 0, grid[0]!.map(word));
+        if (how === 0) { const row = grid[0]!.map(word); ids.set(row, `${by}${n}`); grid.splice(at + r.n(2), 0, row); }
         else if (how === 1 && grid.length > 2) gone.push(...grid.splice(at, 1)[0]!);
         else if (how === 2 && grid[0]!.length < 4) grid.forEach((row) => row.push(word()));
         else if (how === 3) { const [moved] = grid.splice(at, 1); grid.splice(1 + r.n(grid.length), 0, moved!); }
         else grid[at]![r.n(grid[at]!.length)] = word();
       }
+      for (const row of grid) row.forEach((w, j) => { if (wrote.has(w)) home.set(w, { row: ids.get(row)!, col: grid[0]![j]! }); });
       return { grid, wrote: [...wrote].filter((w) => grid.flat().includes(w)), gone };
     };
     const md = (g: string[][]) => [g[0]!, g[0]!.map(() => "-"), ...g.slice(1)].map((row) => `| ${row.join(" | ")} |`);
@@ -94,6 +97,11 @@ describe("merge", () => {
     for (const w of user.wrote) if (count(w) !== 1) fail(`The user's ${w} is there ${count(w)} times.`);
     for (const w of ai.wrote) if (count(w) !== 1 && !kept.some((k) => k.ai.join("\n").includes(w))) fail(`The AI's ${w} left silently.`);
     for (const w of user.gone) if (count(w)) fail(`${w}, in a row the user deleted, is back.`);
+    const table = rows.map((l) => l.split("|").slice(1, -1).map((c) => c.trim()));
+    for (const row of table) {
+      row.forEach((w, j) => { if (home.has(w) && table[0]![j] !== home.get(w)!.col) fail(`${w} left the column of ${home.get(w)!.col}.`); });
+      if (new Set(row.flatMap((w) => home.get(w)?.row ?? [])).size > 1) fail(`The row "${row.join(" | ")}" mixes rows.`);
+    }
     // A short row reads as one with empty cells.
     const cells = rows.map((l) => l.split("|").length);
     if (cells.some((n) => n > cells[0]!) || rows.filter((l) => /^\|( - \|)+$/.test(l)).length !== 1) fail("It isn't one whole table.");
@@ -109,7 +117,7 @@ describe("merge", () => {
   test("a table the user changed while the AI changed and moved it stays one table with both changes", () => {
     const [milk, eggs, tea] = ["| Milk | 1 |", "| Eggs | 6 |", "| Tea | 3 |"] as const;
     const { markdown } = merge(["Trip", ...HEAD, milk, eggs, "", "Hotel", "Food"], ["Trip", ...HEAD, milk, eggs, tea, "", "Hotel", "Food"], ["Trip", "Hotel", "Food", ...HEAD, "| Milk | 2 |", eggs, ""], []);
-    expect(markdown.split("\n").filter(Boolean)).toEqual(["Trip", "Hotel", "Food", ...HEAD, "| Milk | 2 |", eggs, tea]);
+    expect(markdown.trimEnd().split("\n")).toEqual(["Trip", "Hotel", "Food", ...HEAD, "| Milk | 2 |", eggs, tea]);
   });
   test("a row the user edits while the AI moves it to another table stays as the user has it, and joined tables keep the edit (29.2)", () => {
     const [milk, mine, eggs, soap, rope] = ["| Milk | 1 |", "| Milk | 3 |", "| Eggs | 6 |", "| Soap | 2 |", "| Rope | 4 |"] as const;

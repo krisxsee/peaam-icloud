@@ -38,6 +38,8 @@ export type DraftContext = {
   unlinked: Set<string>;
   /** Whether the account's tag list is known, so #word can become a real tag: true a few minutes after sign-in. */
   tagsReady: boolean;
+  /** Ids given to files from the web by address, so a write that goes again after Apple refused it names them the same. */
+  fileIds?: Map<string, string[]>;
 };
 
 // [[Title|note:<id>]] picks one note among several with that title; the words before the bar are the title.

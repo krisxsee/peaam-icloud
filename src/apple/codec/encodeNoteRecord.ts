@@ -17,14 +17,19 @@ function titlePart(text: string): string {
   return wordBoundary > 0 ? firstLine.slice(0, wordBoundary) : firstLine.slice(0, TITLE_MAX_LENGTH);
 }
 
-// The title Apple stores: the first line, or its cut part ending with ….
-function deriveNoteTitle(text: string): string {
+// Empty lines above the first line with text, which devices skip for the title and snippet.
+const fromText = (text: string) => text.slice(/^(?:[^\S\n]*\n)*/.exec(text)![0].length);
+
+// The title Apple stores: the first line with text, or its cut part ending with ….
+function deriveNoteTitle(all: string): string {
+  const text = fromText(all);
   const part = titlePart(text), lineEnd = text.indexOf("\n");
   return part.length < (lineEnd === -1 ? text.length : lineEnd) ? `${part}…` : part;
 }
 
 // The rest of a cut first line, or else the next line; empty when nothing follows.
-function deriveNoteSnippet(text: string): string {
+function deriveNoteSnippet(all: string): string {
+  const text = fromText(all);
   const afterTitle = text.slice(titlePart(text).length).replace(/^\s+/, "");
   const lineEnd = afterTitle.indexOf("\n");
   return (lineEnd === -1 ? afterTitle : afterTitle.slice(0, lineEnd)).slice(0, SNIPPET_MAX_LENGTH);

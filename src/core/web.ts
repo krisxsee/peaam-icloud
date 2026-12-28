@@ -191,11 +191,14 @@ export type WebFile = { name: string; uti: string; bytes: Uint8Array; width?: nu
 /** A page, or a file as `save` left it. `unreachable` says why nothing usable is there, `note` what a card lacks, `summary` and `cover` what it shows. */
 export type Fetched<T> = { kind: "page"; title: string; unreachable?: string; note?: string; summary?: string; cover?: Cover } | { kind: "file"; name: string; uti: string; pixels?: string; saved: T };
 
-/** What an address serves, in one fetch. With `photo`, a page gives the picture it declares for link previews. A file stays in memory only until `save` is done. */
-export async function fetchAddress<T>(url: string, name: string | undefined, photo: boolean, save: (file: WebFile) => Promise<T>): Promise<Fetched<T>> {
+// What a site's interface answers, rather than a document someone keeps.
+const isData = (contentType: string) => /^application\/(?:[\w.-]+\+)?(?:json|xml)\b|^text\/(?:plain|xml)\b/i.test(contentType);
+/** What an address serves, in one fetch. With `photo`, a page gives the picture it declares for link previews. With `card` "any", a file is shown as a card too; with "data", only data like JSON is. A file stays in memory only until `save` is done. */
+export async function fetchAddress<T>(url: string, name: string | undefined, photo: boolean, save: (file: WebFile) => Promise<T>, card: "any" | "data" | false = false): Promise<Fetched<T>> {
   const page = (title: string, more: { unreachable?: string; note?: string; summary?: string; cover?: Cover } = {}) => ({ kind: "page" as const, title, ...more });
   try {
     const got = await answer(url);
+    if (!isHtml(got.contentType) && !photo && (card === "any" || (card === "data" && isData(got.contentType)))) { got.drop(); return page(""); }
     if (!isHtml(got.contentType)) return await holding(async () => take(got, name, save, false));
     const { title: read, declared } = readHead(new TextDecoder().decode(await got.read(PAGE_LIMIT, true)));
     // A title in an encoding this can't read says nothing about the page.

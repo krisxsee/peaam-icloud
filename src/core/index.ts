@@ -247,7 +247,7 @@ function trim(accountId: string, index: AccountIndex): number {
   return cut;
 }
 // A note's title as the user sees it: its whole first line without embeds. Apple stores a long one cut, ending with ….
-export const titleOf = (text: string): string => text.split("\n", 1)[0]!.replaceAll(OBJECT_REPLACEMENT_CHARACTER, "").trim();
+export const titleOf = (text: string): string => (text.split("\n").find((l) => l.trim()) ?? "").replaceAll(OBJECT_REPLACEMENT_CHARACTER, "").trim();
 
 // A stored format this service can't read, which may mean Apple changed it.
 function unreadable(what: string, name: string, e: any) {
@@ -307,8 +307,13 @@ function apply(accountId: string, index: AccountIndex, record: any) {
   } else if (record.recordType === "Folder") {
     if (typeof f.MergeableDataEncrypted?.value === "string" && !gone) index.order.set(record.recordName, folderOrder(f.MergeableDataEncrypted.value));
     else index.order.delete(record.recordName);
+    const folder = { id: record.recordName, title: text(f.TitleEncrypted) || "Untitled", parentId: ref(f.ParentFolder) ?? record.parent?.recordName ?? null };
+    const deletedAt = gone ? 0 : kept.get<number>(accountId, folderDeletedKey(record.recordName)) ?? 0;
     if (gone) forgetFolder(accountId, index, record.recordName);
-    else rememberFolder(accountId, index, { id: record.recordName, title: text(f.TitleEncrypted) || "Untitled", parentId: ref(f.ParentFolder) ?? record.parent?.recordName ?? null });
+    // A folder this service deleted stays out: a feed page older than the delete still shows it, and a device that still syncs it saves it back.
+    else if (deletedAt && (record.modified?.timestamp ?? 0) <= deletedAt) return;
+    else if (deletedAt) back(accountId).set(record.recordName, folder);
+    else rememberFolder(accountId, index, folder);
   } else if (record.recordType === "Folder_UserSpecific") {
     if (!gone && record.recordName.endsWith(`::${QUICK_NOTES}`)) rememberFolder(accountId, index, { id: QUICK_NOTES, title: text(f.TitleEncrypted) || "Quick Notes", parentId: null });
   } else if (record.recordType === "Note_UserSpecific") {
@@ -527,6 +532,21 @@ export function rememberOwner(index: AccountIndex, owner: string | undefined) {
   kept.put(index.accountId, "owner", owner);
 }
 
+// Folders this service deleted, kept a day by id with the time of the delete.
+export const folderDeletedKey = (folderId: string) => `folder-deleted:${folderId}`;
+const revived = new Map<string, Map<string, FolderMeta>>();
+const back = (accountId: string) => revived.get(accountId) ?? revived.set(accountId, new Map()).get(accountId)!;
+/** Folders a device saved back after this service deleted them: one with nothing in it goes again, one with notes or folders stays. */
+async function deleteAgain(client: AppleClient, index: AccountIndex) {
+  const folders = revived.get(client.accountId);
+  revived.delete(client.accountId);
+  if (!folders?.size) return;
+  const used = (id: string) => [...index.notes.values()].some((n) => n.folderId === id) || [...index.folders.values()].some((f) => f.parentId === id) || [...folders.values()].some((f) => f.parentId === id);
+  const empty = [...folders.values()].filter((f) => !used(f.id));
+  for (const f of folders.values()) if (!empty.includes(f)) { kept.delete(client.accountId, folderDeletedKey(f.id)); rememberFolder(client.accountId, index, f); }
+  if (empty.length) await client.modify(empty.map((f) => ({ recordName: f.id, recordType: "Folder", recordChangeTag: "", delete: true as const })));
+}
+
 // A folder Apple no longer holds, with everything under it, leaves the index and the database.
 function forgetFolder(accountId: string, index: AccountIndex, folderId: string) {
   for (const id of descendants(index, folderId)) { index.folders.delete(id); noteIndex.deleteFolder(accountId, id); }
@@ -644,6 +664,7 @@ function sync(client: AppleClient, index: AccountIndex): Promise<void> {
       changed(client.accountId);
       throw e;
     }
+    await deleteAgain(client, index).catch((e) => failed(client.accountId, "folder delete", e));
     index.syncedAt = Date.now();
     index.blocked = null;
     changed(client.accountId);

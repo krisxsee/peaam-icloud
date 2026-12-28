@@ -44,14 +44,27 @@ export function keepVersion(accountId: string, noteId: string, markdown: string,
 // The texts agents have seen whole, newest first, kept a day: only those may be replaced whole. A note read in parts counts
 // once every part of the same text was shown from the top.
 export const wholeKey = (noteId: string) => `whole:${noteId}`, partKey = (noteId: string) => `part:${noteId}`;
-export const seenWhole = (accountId: string, noteId: string) => kept.get<string[]>(accountId, wholeKey(noteId)) ?? [];
-export const keepWhole = (accountId: string, noteId: string, texts: string[]) => kept.put(accountId, wholeKey(noteId), [...new Set(texts)].slice(0, 4), DAY);
+// Each text with the time of the oldest edit it lacks. One that lacks an edit stands for another chat's read from before it,
+// which a rewrite follows within minutes; past that, a rewrite without the edit takes it out.
+type Whole = { text: string; lacks?: number };
+const LACKS_MS = 10 * 60_000;
+const wholes = (accountId: string, noteId: string): Whole[] => (kept.get<(string | Whole)[]>(accountId, wholeKey(noteId)) ?? []).map((w) => (typeof w === "string" ? { text: w } : w)).filter((w) => !w.lacks || Date.now() - w.lacks < LACKS_MS);
+export const seenWhole = (accountId: string, noteId: string) => wholes(accountId, noteId).map((w) => w.text);
+export const keepWhole = (accountId: string, noteId: string, texts: (string | Whole)[]) => {
+  const once = new Set<string>();
+  kept.put(accountId, wholeKey(noteId), texts.map((w) => (typeof w === "string" ? { text: w } : w)).filter((w) => !once.has(w.text) && once.add(w.text)).slice(0, 8), DAY);
+};
+/** After an edit, each text gains it, and stays without it too, marked from now. */
+export function wholeAfter(accountId: string, noteId: string, gain: (text: string) => string) {
+  const now = Date.now(), all = wholes(accountId, noteId);
+  keepWhole(accountId, noteId, [...all.map((w) => ({ text: gain(w.text), ...(w.lacks && { lacks: w.lacks }) })), ...all.map((w) => ({ text: w.text, lacks: w.lacks ?? now }))]);
+}
 export function noteShown(accountId: string, note: ReadNote, start: number, end: number) {
   const of = String(Bun.hash(note.markdown)), part = kept.get<{ of: string; to: number }>(accountId, partKey(note.id));
   const from = start ? (part?.of === of ? part.to : 0) : end;
   if (start > from) return;
   if (Math.max(from, end) >= note.markdown.length) {
-    keepWhole(accountId, note.id, [note.markdown, ...seenWhole(accountId, note.id)]);
+    keepWhole(accountId, note.id, [note.markdown, ...wholes(accountId, note.id)]);
     // A rewrite sent after a new read is a new change.
     for (const ask of kept.keys(accountId, askKey(note.id, REWRITE))) kept.delete(accountId, ask);
   }
@@ -65,22 +78,37 @@ const unjoined = (text: string) => text.replace(/[\u200c\u200d\u2000-\u200a\u202
 export const plain = (markdown: string) => unjoined(plainLinks(markdown)).replace(CARD_LINES, (line, _title, url: string, size = "") => (url.startsWith("http") ? `![](${url}${size})` : line));
 // A link's title, before the note's id. A link follows its note's rename, so it isn't a change.
 const LINK_TITLE = /\[\[[^\]|\\\n]*(?=\\?\|\s*note:([\w-]+)\s*\]\])/g;
-const retitled = (was: string, now: string) => {
+export const retitled = (was: string, now: string) => {
   const titles = new Map([...now.matchAll(LINK_TITLE)].map(([title, id]) => [id, title]));
   return was.replace(LINK_TITLE, (title, id: string) => titles.get(id) ?? title);
 };
-// What devices changed since this service's last write. A device types on an old copy until it syncs, which takes minutes
-// with Notes in the background, and Apple then joins both texts into one line.
+// What devices changed since this service's last write, until a read has shown the note whole as it is. A device types on
+// an old copy until it syncs, which takes minutes with Notes in the background, and Apple then joins both texts into one line.
 export function changedSince(accountId: string, noteId: string, markdown: string): string {
+  if (seenWhole(accountId, noteId).includes(markdown)) return "";
+  const { at, added, removed } = changedBy(accountId, noteId, markdown);
+  const lines = [...added.map((l) => `+ ${brief(l)}`), ...removed.map((l) => `- ${brief(l)}`)];
+  return lines.length ? `${listed(`The user changed these lines since your write at ${isoTime(at)}, and they stay:`, lines).trim()}\nIf two texts ran together in a line, fix that line here with edit.` : "";
+}
+/** Lines devices added and took out since this service's last write. */
+export function changedBy(accountId: string, noteId: string, markdown: string): { at: number; added: string[]; removed: string[] } {
   let last: Version | null = null;
   // A version kept before a write that Apple refused is the user's, not this service's.
   const at = versionTimes(accountId, noteId).findLast((t) => (last = versionAt(accountId, noteId, t)) && last.made !== OUTSIDE);
-  if (!at) return "";
+  if (!at) return { at: 0, added: [], removed: [] };
   const current = toMarkdown(markdown), was = plain(retitled(last!.note, current)), now = plain(current);
-  if (was === now) return "";
-  const lines = [...solid(linesLost(now, was)).map((l) => `+ ${brief(l)}`), ...solid(linesLost(was, now)).map((l) => `- ${brief(l)}`)];
-  return lines.length ? `${listed(`The user changed these lines since your write at ${isoTime(at)}, and they stay:`, lines).trim()}\nIf two texts ran together in a line, fix that line here with edit.` : "";
+  if (was === now) return { at, added: [], removed: [] };
+  // A device writes its math answers in its own number format, so a line whose numbers keep their values is unchanged.
+  const added = solid(linesLost(now, was)), removed = solid(linesLost(was, now)), left = removed.map(byValue);
+  const moved = added.filter((l) => { const i = left.indexOf(byValue(l)); if (i >= 0) left[i] = "\0"; return i < 0; });
+  return { at, added: moved, removed: removed.filter((_, i) => left[i] !== "\0") };
 }
+// A number written with any grouping and decimal mark, as its value: 48.400,00 and 48400 are one.
+const byValue = (line: string) => line.replace(/\d[\d.,'\u00a0\u202f\u2009]*\d|\d/g, (n) => {
+  const mark = Math.max(n.lastIndexOf("."), n.lastIndexOf(",")), tail = mark < 0 ? "" : n.slice(mark + 1);
+  const whole = mark < 0 || /^\d{3}$/.test(tail) ? n : n.slice(0, mark);
+  return String(Number(`${whole.replace(/\D/g, "")}.${whole === n ? "" : tail.replace(/\D/g, "")}`));
+});
 /** A version's time as the agent reads and passes it. */
 export const isoTime = (at: number) => new Date(at).toISOString().replace(".000", "");
 // The note as it was at a time: the newest version by then.
@@ -98,11 +126,14 @@ export const linesLost = (from: string, to: string) => {
 export const solid = (lines: string[]) => lines.filter((l) => l.trim() && !SEPARATOR.test(l));
 /** A line short enough to recognize. */
 export const brief = (line: string) => (line.length > 100 ? `${line.slice(0, 100)}…` : line);
-export const takenOut = (before: string, after: string, head = "Taken out:") => {
+export const takenOut = (before: string, after: string, head = "Taken out:", typed: string[] = []) => {
   // A line pushed deeper or shallower is still there.
   const bare = (text: string) => unnumbered(text).split("\n").map((l) => l.trim()).join("\n");
-  const gone = linesLost(bare(before), bare(after));
-  return listed(head, solid(before.split("\n").filter((l) => { const i = gone.indexOf(bare(l)); if (i >= 0) gone.splice(i, 1); return i >= 0; })).map(brief), 20);
+  const gone = linesLost(bare(before), bare(after)), mine = new Set(typed.map((l) => plain(bare(l))));
+  const out = solid(before.split("\n").filter((l) => { const i = gone.indexOf(bare(l)); if (i >= 0) gone.splice(i, 1); return i >= 0; }));
+  // Lines the user typed since the last write here are named apart, so the AI tells the user.
+  const theirs = out.filter((l) => mine.has(plain(bare(l))));
+  return listed("Typed by the user in Notes since the last write here, and taken out too:", theirs.map(brief), 20) + listed(head, out.filter((l) => !theirs.includes(l)).map(brief), 20);
 };
 /** A shared note's versions, newest first: when each came, how, and what it changed from the one before. */
 export async function noteVersions(client: AppleClient, index: AccountIndex, noteId: string) {

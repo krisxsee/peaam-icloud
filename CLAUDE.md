@@ -28,7 +28,7 @@ Tests are designed based on docs before implementation. A passing test must mean
 - CHANGELOG.md follows Keep a Changelog 2.0.0 and SemVer: newest first, `## x.y.z - YYYY-MM-DD`.
 - Every user-visible change adds one line under Unreleased, in the same commit.
 - Group lines under Added, Changed, Deprecated, Removed, Fixed, Security, in that order.
-- One line per change, what a user notices, in README words. Leave out refactors, docs and internals.
+- One line per change, what a user notices, in README words. A change to something already under Unreleased updates its line. Leave out refactors, docs and internals.
 - Release: date the changelog, match the versions in `package.json` and `plugins/peaam/.claude-plugin/plugin.json`, commit, tag `vX.Y.Z`. No version in commit messages.
 - When a README feature changes, its changelog line and README line say the same thing.
 ### Where docs live

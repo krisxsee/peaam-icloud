@@ -17,7 +17,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - Many items answer one by one. Edits to one note land as one write.
 - A write answers once it is about to go to Apple, and says it is on its way. A move with a rename, or a new folder, answers when done.
 - The next call waits for earlier changes, so it sees them: up to 40 seconds for a note it names by id, 10 for any other. Past that, the reply names the change still on its way.
-- A change that failed after its answer, or went in differently, is told once, in the reply to the next call.
+- A change that failed after its answer is told once, in the reply to the next call. One that went in differently is told once, in the reply to the next call that names or shows that note.
 - A refusal names the fix. Every other reply ends by telling the AI to answer from the notes given in full, and to call again when the user writes next.
 - While an account loads for the first time, a search, or a folder or title not known yet, waits up to 10 seconds for it. Past that, search shows what has come, and shared folders take notes at once. A folder Apple hasn't sent yet is never made anew: the reply says how far the loading is and names the folders open now.
 - Every tool sets a title, `readOnlyHint` and `destructiveHint`. `openWorldHint` is true for create and edit, which fetch web pages and files, and for report_problem. search and read only read. edit and delete are destructive.
@@ -34,7 +34,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 `{query?, folder?, after?, before?, type?, related?, cursor?}`
 - `query` takes up to 1,000 characters.
 - 25 notes per page, 100 when no words are given, best first, each with an excerpt and up to 3 files that match, by kind, name and the words found in them.
-- The first page brings the whole text of the best matches, about 10,000 characters and at most 12 notes together, as `read` with `attachments: false`. A best match whose title holds every word comes at any length, up to one part. One that can't be opened stays in the list with its excerpt.
+- The first page brings the whole text of the best matches, about 10,000 characters and at most 12 notes together, as `read` with `attachments: false`. A best match whose title holds every word comes at any length, up to one part. One that can't be opened stays in the list with its excerpt. A better match that doesn't come whole is named above those that do.
 - A match comes whole when it holds at least half as much of the query as the fullest match, rare words counting more, a telling word no better match holds, or a title made of the query's words. The others come as excerpts.
 - When `query` holds the whole title of one of the 12 best matches, only the notes it names so come with their text. The others on that page show title, folder and time. A one-word title counts when it is the whole query.
 - `query` finds a note with any of its words, so one search covers several topics.
@@ -52,10 +52,10 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - `attachments` with ids returns those files alone. With one id, `cursor` is the page to go on from. `false` leaves files out.
 - `svg` returns drawings as code.
 - `history: true` lists the note's versions, with time and change. `history` with a time reads that version as any note, with the files the note no longer has. Files still in the note are named, and load by id.
-- When a device changed a note since the AI's last write, the read lists those lines, so the AI keeps them and parts texts that ran together.
+- When a device changed a note since the AI's last write, the read lists those lines until a read has shown the note whole with them, so the AI keeps them and parts texts that ran together. A line whose numbers only changed format, as a device writes its math answers, is not listed.
 - A long note comes in parts of about 40,000 characters, each with the cursor for the next.
 - Several notes share one part with their files. Notes that don't fit whole with their files are named to read next.
-- A folder lists its notes, 100 per page, newest made first, so none is skipped while notes change. A note of files alone opens with the words Apple read in them.
+- A folder lists its notes, 100 per page, newest made first, so none is skipped while notes change. Its own path heads the list, and only notes in its subfolders name theirs. A note of files alone opens with the words Apple read in them.
 - `guide:drawing` returns the drawing guide, with no sign-in.
 ### create
 `{markdown? | notes?, folder?}`
@@ -64,6 +64,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - Default folder: Notes when shared, else the first shared.
 - A missing folder is made inside a shared one. `folder` alone makes only the folder.
 - `notes` creates several, linkable by `[[Title]]`, even when an older note has the same title. When two of them share a title, the link goes to the first, and the reply names both.
+- A line copied word for word from the AI's last read of another note, which the user has taken out of that note on a device since, stays out, and the reply names it. A heading, a link that followed its note's rename and a line this service's own write took out never count.
 ### edit
 `{reference | references, markdown? | edits? | restore?}`
 - `markdown` is the whole note. It is refused until every part of the note was shown.
@@ -71,9 +72,9 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - `edits` are `{old, new}` pairs, applied in order to the note as it is now. `all` changes every match, `new` alone appends. A file whose download failed is found by the way the AI wrote it, too. One that fits nowhere is named in the reply, and the rest land. When the rest hold half of a move, none land.
 - For 7 days, a new address in place of one whose download failed attaches the file, also when the AI writes it as a link or rewrites the whole note.
 - Every reply gives the edit's time and the time that undoes it.
-- `restore` with a time returns the whole note to how it was then, files included. The reply lists the lines taken out and the lines back, up to 20 of each, cut to 100 characters.
+- `restore` with a time returns the whole note to how it was then, files included. The reply lists the lines taken out and the lines back, up to 20 of each, cut to 100 characters. Lines the user typed since the service's last write are listed apart.
 - Going back makes a version too, so the one left can come back.
-- The reply counts the lines changed and lists files attached with their ids, lines others changed and lines that differ from those sent.
+- The reply counts the lines changed and lists files attached with their ids, lines others changed and lines that differ from those sent. A file keeps the id the reply gave it when Apple refuses the first save and the edit goes again.
 - After `markdown` it also lists the lines taken out, as `restore` does.
 ### move
 `{reference | references, folder?, name?}`
@@ -100,10 +101,10 @@ A note is one markdown document, and each line break is a paragraph. Beyond stan
 | `---` on its own line | Divider |
 | `==text==` | Orange highlight |
 | `<mark color="purple\|pink\|orange\|mint\|blue">` | Highlight in one of Notes' five colors; any other name is orange |
-| `![name](address)` | The file at its own address, any type, up to 25 MB |
+| `![name](address)` | The file at its own address, any type, up to 25 MB. An address without a file name that answers data, like JSON, XML or plain text, is a small card. |
 | `![name](url "photo")` | The photo the page shows in link previews, a size after it. A page without one becomes a card. |
 | `![name](url "small\|large")` | Preview card |
-| `![name](attachment:id "small\|medium\|large")` | Resize, copy or bring back a file. Another name copies it under that name. `medium` is for PDFs and scans. |
+| `![name](attachment:id "small\|medium\|large")` | Resize, copy or bring back a file, also one of a note the service deleted. Another name copies it under that name. `medium` is for PDFs and scans. |
 | `<svg>` on its own lines | Drawing |
 
 - Two spaces before a line, plain or in a list, stand it one level in.

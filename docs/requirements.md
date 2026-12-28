@@ -65,7 +65,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - When iCloud storage is full, nothing of the change is saved, and the AI hears it with the file that doesn't fit and how to free space.
 - When a note changed since the AI read it, both changes land.
 - When both changed the same line, the user's wins and the reply shows both.
-- When two chats edit one note, the same rules hold, the first change counting as the user's, but a rewrite of the whole note wins over the other chat's change.
+- When two chats edit one note, the same rules hold, the first change counting as the user's, also when the second rewrites the whole note.
 - AI can't open locked notes or their earlier versions.
 ## Undo
 - For 7 days, the user can bring back an earlier version of a note exactly as it was, files included. Past 50 MB in one account, the oldest go sooner.

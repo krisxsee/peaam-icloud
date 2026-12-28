@@ -112,6 +112,18 @@ const ids = (text: string) => [...text.matchAll(FILE_LINE)].map((m) => m[1]!);
 const times = (reply: string) => (reply.match(/\d{4}-\d\d-\d\dT[\d:]{8}Z/g) ?? []).slice(-2);
 
 describe("files from the web", () => {
+  test("a video or sound from the web in any common format is stored as that kind and found by its type (8.4)", async () => {
+    const clips: Record<string, [string, string]> = { "/train.webm": ["video/webm", "video"], "/walk.m4v": ["video/x-m4v", "video"], "/old.avi": ["video/x-msvideo", "video"], "/bird.aac": ["audio/aac", "audio"] };
+    const site = web(Object.fromEntries(Object.entries(clips).map(([path, [type]]) => [path, { type, body: "clip" }])));
+    try {
+      const it = account(), made: Record<string, string[]> = { video: [], audio: [] };
+      for (const [path, [, kind]] of Object.entries(clips)) made[kind]!.push((await it.make(`# ${path.slice(1)}\n![Clip](${WEB}${path})`)).reference.slice(5));
+      for (const kind of ["video", "audio"]) {
+        const found = (await it.call("search", { type: kind })).text;
+        expect([kind, made[kind]!.filter((id) => !found.includes(id))]).toEqual([kind, []]);
+      }
+    } finally { site.stop(); }
+  });
   test("a web page asked for as a photo lands its main photo, or a card without one, and the reply says which (34.2)", async () => {
     const photo = await png(640, 480);
     const site = web({ "/trip": html(`<title>Trip</title><meta property="og:image" content="${WEB}/cover.png">`), "/cover.png": { type: "image/png", body: photo }, "/plain": html("<title>Plain page</title>") });
@@ -247,6 +259,24 @@ describe("preview cards", () => {
     } finally { site.stop(); }
   });
 
+  test("an address asked for as a card is a card whatever it serves, and one named as a file attaches that file (37.4)", async () => {
+    const site = web({ "/venue": { type: "application/json", body: '{"name":"Venue"}' }, "/menu.pdf": pdf });
+    try {
+      const it = account(), { reference } = await it.make(`# Venue\n![Venue page](${WEB}/venue "small")\n![Menu](${WEB}/menu.pdf "large")`);
+      expect([it.attached().map((f) => f.uti), [...it.cards().keys()]]).toEqual([["com.adobe.pdf"], [`${WEB}/venue`]]);
+      expect(await it.text(reference)).toContain(`(${WEB}/venue "small")`);
+    } finally { site.stop(); }
+  });
+
+  test("a site's address that answers data, sent with no size, is a small card; a file named in its address attaches (37.4)", async () => {
+    const site = web({ "/delay/10": { type: "application/json", body: '{"origin":"1.2.3.4"}' }, "/guests.json": { type: "application/json", body: '{"guests":[]}' } });
+    try {
+      const it = account(), { reference } = await it.make(`# Wedding\n![Slow site](${WEB}/delay/10)\n![Guests](${WEB}/guests.json)`);
+      expect([it.attached().map((f) => f.uti), [...it.cards().keys()]]).toEqual([["public.json"], [`${WEB}/delay/10`]]);
+      expect(await it.text(reference)).toContain(`![Slow site](${WEB}/delay/10 "small")`);
+    } finally { site.stop(); }
+  });
+
   test("a link added with no size named is a small card, and a plain link stays a line of text (37.4)", async () => {
     const site = web({ "/a": html("<title>Page A</title>"), "/b": html("<title>Page B</title>") });
     try {
@@ -285,6 +315,19 @@ const lightness = ([r, g, b]: number[]) => (Math.max(r!, g!, b!) + Math.min(r!, 
 const draws = async (svg: string) => { const it = account(), made = await it.make(`# Sketch\n${svg}`); return { ...it, ...made, read: it.paper() }; };
 
 describe("new drawings", () => {
+  test("a drawing asked for as svg by an id the note no longer holds: the reply says no file has that id there", async () => {
+    const it = await draws(drawing('<circle cx="100" cy="100" r="40"/>')), gone = randomUUID().toUpperCase();
+    const got = (await it.call("read", { reference: it.reference, svg: true, attachments: [gone] })).text;
+    expect(got).toContain(`No file with id ${gone} on this note`);
+  });
+
+  test("two notes read as svg by the id of one's drawing: neither says a file is missing, and the drawing comes once", async () => {
+    const it = await draws(drawing('<circle cx="100" cy="100" r="40"/>')), bags = await it.make("# Bags\nOne each");
+    const id = /drawing:([0-9A-F-]{36})|attachment:([0-9A-F-]{36})/.exec(await it.text(it.reference))!.slice(1).find(Boolean)!;
+    const got = (await it.call("read", { references: [it.reference, bags.reference], svg: true, attachments: [id] })).text;
+    expect([got.match(/<svg/g)?.length, got]).toEqual([1, expect.not.stringContaining("No file with id")]);
+  });
+
   test("long labels are stored whole and inside the page (39.2)", async () => {
     const long = "Platform nine for the night train to Kyiv and Lviv", longer = Array.from({ length: 6 }, () => "довга назва зупинки біля річки").join(" ");
     const { read } = await draws(drawing(`<text x="600" y="60" font-size="28">${long}</text>\n<text x="384" y="140" font-size="24" text-anchor="middle">${longer}</text>\n<text x="40" y="220" font-size="24" text-anchor="end">${long}</text>`));
@@ -340,14 +383,20 @@ describe("new drawings", () => {
   });
 
   test("a filter, image, style block or masked text inside draws nothing, the rest draws, and the reply names them (39.11)", async () => {
-    for (const [part, named] of [
-      ['<filter id="f"><feGaussianBlur stdDeviation="4"/></filter><circle cx="600" cy="200" r="40" fill="none" stroke="#222222" filter="url(#f)"/>', /filter/i],
-      ['<image href="https://example.test/a.png" x="10" y="10" width="90" height="90"/>', /image/i],
-      ["<style>path { stroke: red }</style>", /style/i],
-      ['<mask id="m"><text x="10" y="20">no</text><rect x="0" y="0" width="768" height="400" fill="white"/></mask><circle cx="600" cy="200" r="40" fill="none" stroke="#222222" mask="url(#m)"/>', /mask/i],
+    const circle = (more: string) => `<circle cx="600" cy="200" r="40" fill="none" stroke="#222222" ${more}/>`;
+    // Each shape's box. The circle that wears a filter or a mask still draws, the image and the mask's text don't.
+    const box = [40, 240, 40, 140], round = [560, 640, 160, 240], line = [40, 700, 300, 300];
+    for (const [part, named, drawn] of [
+      [`<filter id="f"><feGaussianBlur stdDeviation="4"/></filter>${circle('filter="url(#f)"')}`, "filter", [box, round]],
+      ['<image href="https://example.test/a.png" x="10" y="10" width="90" height="90"/>', "image", [box]],
+      ['<style>path { stroke: red }</style><path d="M40 300 L700 300" fill="none" stroke="#222222"/>', "style", [box, line]],
+      [`<mask id="m"><text x="10" y="20">no</text><rect x="0" y="0" width="768" height="400" fill="white"/></mask>${circle('mask="url(#m)"')}`, "text in a mask", [box, round]],
     ] as const) {
       const { read, reply } = await draws(drawing(`<rect x="40" y="40" width="200" height="100" fill="none" stroke="#222222"/>\n${part}`));
-      expect([`${named}`, read.items.length >= 1, span(points(read))[0] < 50, named.test(reply)]).toEqual([`${named}`, true, true, true]);
+      const strokes = read.items.flatMap((i) => i.strokes), boxes = read.items.map((i) => span(i.strokes.flatMap((s) => s.points)).map(Math.round));
+      // Every stroke keeps its own dark color, so the style block painted nothing red.
+      expect([named, boxes, read.texts.length, strokes.every((s) => lightness(s.color) < 0.2)]).toEqual([named, [...drawn], 0, true]);
+      expect(reply).toContain(`leaves out what ink can't draw: ${named}.`);
     }
   });
 
@@ -364,7 +413,8 @@ describe("new drawings", () => {
   });
 
   test("a huge drawing of curves lands, coarser (39.12)", async () => {
-    expect(await many(300, (k) => `M10 ${20 + k} ${"q 23 -18 47 0 t 47 0 ".repeat(8)}`)).toBeLessThan(160_000);
+    // Drawn as finely as a small one, these take about 144,000 points.
+    expect(await many(300, (k) => `M10 ${20 + k} ${"q 23 -18 47 0 t 47 0 ".repeat(8)}`)).toBeLessThan(110_000);
   });
 
   test("an svg that repeats its shapes without end is refused, and another account is answered meanwhile (39.13)", async () => {

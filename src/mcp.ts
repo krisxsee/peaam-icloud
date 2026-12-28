@@ -284,7 +284,7 @@ const REPORTS = 50;
 const reports = new Map<string, number[]>();
 
 // Other notes a read names, those edited last.
-const NEWEST = 3;
+const NEWEST = 3, NEWEST_HEAD = "\n\n---\n\nNewest edits in other notes:\n";
 // One note in a line: where it is, when it changed and any of its words given.
 function listed(index: AccountIndex, n: NoteMeta, excerpt = ""): string {
   const opening = excerpt.replace(/[\ufffc\s]+/g, " ").trim();
@@ -298,6 +298,7 @@ const needsOf = (tool: string, input: Record<string, unknown>): Needs => {
   const ids = refsOf(input.reference as string, input.references as string[]).map((r) => NOTE_ID.exec(r.trim())?.[1]?.toUpperCase());
   return { named: ids.filter((id) => id !== undefined), others: tool === "search" || ids.includes(undefined) || JSON.stringify(input).includes("[[") ? "all" : input.folder ? "folders" : null };
 };
+const FOR_CALLS = "The times are for your calls, not for the user.";
 const ON_ITS_WAY = "Apple is saving this now. If it fails, the reply to your next call says so.";
 const AGAIN = "Notes given in full are as they stand now, so answer from them. When the user writes next, call again before you answer, even for a quick follow-up, a sum or a note you just wrote: the user edits in between.";
 
@@ -377,7 +378,7 @@ function buildServer(account: string | null, fits = true): McpServer {
     if (why !== null) console.warn(`${line} ${why}`);
     else console.info(line);
     if (name !== "report_problem") remember(accountId, `${name} ${ms}ms ${result.isError ? `refused (${refusalKind(reply)})` : "ok"} ${ids}`.trimEnd());
-    if (!refusal) before.unshift(...news(accountId));
+    if (!refusal) before.unshift(...news(accountId, `${JSON.stringify(input)} ${result.content.filter((c) => !c.text?.startsWith(NEWEST_HEAD)).map((c) => c.text ?? "").join("")}`));
     // AIs follow the reply at hand more closely than the server instructions.
     const last = [...before, ...(result.isError || name === "report_problem" ? [] : [AGAIN])];
     return { ...result, content: [...result.content, ...last.map((text) => ({ type: "text" as const, text }))] };
@@ -472,18 +473,22 @@ function buildServer(account: string | null, fits = true): McpServer {
             : stillReading(index));
         }
         const best = bestOf(page), early = await ahead, brought = early && same(early.best, best) ? early.read : bring(best), read = await brought?.reply;
-        const shown = read && !read.isError && brought!.shown.ids.size ? brought!.shown : undefined, others = page.filter((h) => !shown?.ids.has(h.note.id));
-        for (const count of shown?.count ?? []) count();
+        const shown = read && !read.isError && brought!.shown.ids.size ? brought!.shown : undefined;
         // Beside a note asked for by name, the others show no text: it may hold lines meant for AI.
         const quiet = !!shown && best.some((n) => namedBy(n.title, query!));
+        // A better match that didn't come in full, as one too long, is named above those that did.
+        const last = page.findLastIndex((h) => shown?.ids.has(h.note.id)), above = quiet ? [] : page.filter((h, i) => i < last && h.apt && !shown!.ids.has(h.note.id));
+        const others = page.filter((h) => !shown?.ids.has(h.note.id) && !above.includes(h));
+        for (const count of shown?.count ?? []) count();
         const found = `${count} note(s)${query ? ` matching "${query}"` : ""}${start ? `, from ${start + 1}` : ""}`;
         // A word no note holds matched only by close spellings: the AI says so instead of presenting them as the answer.
-        for (const { asked, matched } of near ?? []) lines.push(`No note holds "${asked}". Notes with a close spelling, ${matched.map((w) => `"${w}"`).join(", ")}, matched in its place: if that isn't a typo, tell the user nothing was found for "${asked}".`);
-        if (shown) lines.push(`${found}. The best ${shown.ids.size} as they are now${shown.whole ? ", in full" : ""}:\n\n${read!.content.map((c) => c.text).join("")}\n\n---\n`);
+        // One line for all such words, with the three closest spellings of each.
+        if (near?.length) lines.push(`No note holds ${near.map(({ asked }) => `"${asked}"`).join(", ")}. Close spellings matched in place: ${near.map(({ asked, matched }) => `${matched.slice(0, 3).map((w) => `"${w}"`).join(", ")} for "${asked}"`).join("; ")}. Where that isn't a typo, nothing was found for that word.`);
+        const line = ({ note: n, excerpt, files }: (typeof page)[number]) => (quiet ? listed(index, n) : `${listed(index, n, excerpt)}${files.length ? ` · matching files: ${files.join("; ")}` : ""}`);
+        if (above.length) lines.push(`${found}. Ranked first, not given in full here; read ${above.length > 1 ? "them" : "it"} for the rest:`, ...above.map(line));
+        if (shown) lines.push(`${above.length ? "The next best" : `${found}. The best`} ${shown.ids.size} as they are now${shown.whole ? ", in full" : ""}:\n\n${read!.content.map((c) => c.text).join("")}\n\n---\n`);
         if (others.length || !shown) lines.push(`${shown ? "Other matches" : found}${!others.length ? "." : quiet ? ", without their text; read those that may hold more of the answer:" : ", excerpts only; read a note for the rest:"}`);
-        for (const { note: n, excerpt, files } of others) {
-          lines.push(quiet ? listed(index, n) : `${listed(index, n, excerpt)}${files.length ? ` · matching files: ${files.join("; ")}` : ""}`);
-        }
+        lines.push(...others.map(line));
         if (next) lines.push(`More: pass cursor "${next}".`);
         if (late) lines.push(BEHIND);
         if (loading) lines.push(`Some notes are still being fetched, so this list may be partial.${page.length ? "" : " Search again in a moment."}`);
@@ -523,7 +528,7 @@ function buildServer(account: string | null, fits = true): McpServer {
     const lines = [`${notes.length} note(s) in ${folderPath(index, id)}${start ? `, from ${start + 1}` : ""}:`];
     if (index.behind) lines.push(BEHIND);
     if (textPending(index, scope)) lines.push("Some notes are still being fetched; their lines may be short. Read the folder again in a moment.");
-    for (const n of page) lines.push(skimNote(n, index));
+    for (const n of page) lines.push(skimNote(n, index, id));
     if (start + SKIM_PAGE < notes.length) lines.push(`${notes.length - start - SKIM_PAGE} more note(s): read the folder with cursor "${page.at(-1)!.created}:${page.at(-1)!.id}".`);
     return { content: [{ type: "text", text: lines.join("\n") }] };
   };
@@ -540,15 +545,20 @@ function buildServer(account: string | null, fits = true): McpServer {
     }));
     return { content: [{ type: "text", text: parts.join("\n\n---\n\n") }] };
   };
+  const missingFiles = (ids: string[]) => `No file with id ${ids.join(", ")} on this note.`;
   // The text of a note a read shows. A long note comes in parts cut at a line break; the cursor reads on.
   const notePart = (note: Holding["note"], { section, attachments, svg, history, start }: { section?: string[]; attachments?: false | string[]; svg?: boolean; history?: true | string; start: number }) => {
     const head: string[] = [], picture = attachments === false ? 0 : PICTURE;
     const drawn = svg ? drawingsOf(note.markdown).filter((s) => !attachments || attachments.includes(svgId(s)!)) : [];
     const part = sectionsOf(note.markdown, section ?? []);
     if (part.unfit.length && !svg) head.push(`section: no heading fits ${part.unfit.map((s) => `"${s}"`).join(", ")}${part.text === note.markdown ? ", so this is the whole note" : ""}.`);
-    const body = svg ? drawn.join("\n\n") || "No drawing here reads as svg. Pass its id in attachments to see its picture." : part.text;
+    const gone = svg && attachments ? attachments.filter((id) => !note.attachments.some((a) => a.id === id)) : [];
+    if (gone.length) head.push(missingFiles(gone));
+    const body = svg ? drawn.join("\n\n") || (gone.length && gone.length === (attachments || []).length ? "" : "No drawing here reads as svg. Pass its id in attachments to see its picture.") : part.text;
     // The files shown are those in the text shown, so a part or section brings its own.
-    const filesIn = (text: string) => (svg ? [] : note.attachments.filter((a) => isReadable(a.type) && text.includes(`attachment:${a.id}`) && !note.still?.has(a.id)).map((a) => a.id));
+    const filesIn = (text: string) => (svg ? [] : note.attachments.filter((a) => (isReadable(a.type) || ["audio", "video", "file"].includes(kindOf(a.type))) && text.includes(`attachment:${a.id}`) && !note.still?.has(a.id)).map((a) => a.id));
+    // A file that opens only in Apple Notes is named, and takes no room.
+    const cost = (ids: string[]) => note.attachments.filter((a) => ids.includes(a.id) && isReadable(a.type)).length * picture;
     const still = note.attachments.filter((a) => note.still?.has(a.id) && body.includes(`attachment:${a.id}`));
     if (still.length && !svg) head.push(`files still in the note now, not repeated here: ${still.map((a) => `${a.name} (attachment:${a.id})`).join(", ")}`);
     const { shown, next } = partOf(body, start), files = filesIn(shown);
@@ -556,14 +566,14 @@ function buildServer(account: string | null, fits = true): McpServer {
     const more = next === undefined ? "" : `\n\nMore: read ${noteRef(note.id)} with ${[...same, `cursor "${next}"`].join(", ")}.`;
     if (files.length && attachments === false) head.push(`files: ${files.length}, contents left out.`);
     return {
-      head, files, text: `${start ? `\nfrom character ${start}` : ""}\n\n${shown}${more}`, cut: !!start || next !== undefined,
-      need: body.length + filesIn(body).length * picture, size: shown.length + files.length * picture,
+      head, files, gone, text: `${start ? `\nfrom character ${start}` : ""}\n\n${shown}${more}`, cut: !!start || next !== undefined,
+      need: body.length + cost(filesIn(body)), size: shown.length + cost(files),
       seen: !svg && !history && body === note.markdown ? () => noteShown(accountId, note, start, next ?? body.length) : undefined,
     };
   };
   // Every file comes with its note: the more there are, the smaller the pictures and the shorter each document's first part. Documents share what the text and pictures leave.
   const fillFiles = async (client: AppleClient, holding: Holding[], signal: AbortSignal, room: number, page: number) => {
-    const kinds = holding.flatMap(({ note, files }) => note.attachments.filter((a) => files.includes(a.id)).map((a) => kindOf(a.type)));
+    const kinds = holding.flatMap(({ note, files }) => note.attachments.filter((a) => files.includes(a.id) && isReadable(a.type)).map((a) => kindOf(a.type)));
     const pictures = kinds.filter((k) => k === "image").length, documents = kinds.filter((k) => k !== "image" && k !== "drawing").length;
     const side = Math.floor(Math.sqrt(PIXELS / (pictures || 1))), share = (room + documents * PICTURE) / (documents || 1);
     await Promise.all(holding.map(async ({ note, files, block }) => {
@@ -577,7 +587,7 @@ function buildServer(account: string | null, fits = true): McpServer {
   const newestEdits = (index: AccountIndex, open: ReadonlySet<string>): any[] => {
     const shared = allowedFolders(accountId, index);
     const newest = [...index.notes.values()].filter((n) => shared.has(n.folderId) && !open.has(n.id)).sort((a, b) => b.modified - a.modified).slice(0, NEWEST);
-    return newest.length ? [{ type: "text", text: `\n\n---\n\nNewest edits in other notes:\n${newest.map((n) => listed(index, n)).join("\n")}` }] : [];
+    return newest.length ? [{ type: "text", text: `${NEWEST_HEAD}${newest.map((n) => listed(index, n)).join("\n")}` }] : [];
   };
   const openNotes = ({ reference, references, section, attachments: chosen, svg, history, cursor }: ReadInput, shownIn?: Shown): ToolResult | Promise<ToolResult> => {
       // The note's text names a file attachment:<id>.
@@ -600,7 +610,8 @@ function buildServer(account: string | null, fits = true): McpServer {
         const load = async (r: string) => {
           try {
             const ref = await resolve(ctx, r);
-            if (ref.kind !== "note") throw new EditRefused(`"${r}" is a folder; read it alone to list its notes.`);
+            // A folder among notes lists its notes in its place.
+            if (ref.kind !== "note") return { r, list: (await skimFolder(ctx, ref.id)).content[0]!.text as string };
             return { r, note: await readNote(client, index, ref.id, svg, history) };
           } catch (e) {
             if (one) throw e;
@@ -611,13 +622,14 @@ function buildServer(account: string | null, fits = true): McpServer {
         // A search reads ahead, and what it leaves out was never seen.
         const count = (seen: () => void) => (shownIn ? void shownIn.count.push(seen) : seen());
         let room = NOTE_PART, whole = true;
-        const holding: Holding[] = [];
+        const holding: Holding[] = [], loaded: Holding["note"][] = [], asked: { entry: { text: string }; gone: string[] }[] = [];
         // Notes load a few at a time until the reply is full; the rest are named to read next. A search picked notes that fit, so they load together.
         const step = shownIn ? refs.length : BATCH;
         for (let i = 0; i < refs.length; i += step) for (const got of left.length ? refs.slice(i, i + step).map((r) => ({ r, later: true as const })) : await Promise.all(refs.slice(i, i + step).map(load))) {
           if ("later" in got) { left.push(got.r); continue; }
           // Clients join text blocks as they come, so a rule separates one note from the next.
           const block: any[] = blocks.length ? [{ type: "text", text: "\n\n---\n\n" }] : [];
+          if ("list" in got && got.list !== undefined) { room -= got.list.length; blocks.push([...block, { type: "text", text: got.list }]); continue; }
           if (!("note" in got) || !got.note) { blocks.push([...block, { type: "text", text: `${got.r}: ${got.error}` }]); continue; }
           const note = got.note;
           const head = [
@@ -630,7 +642,8 @@ function buildServer(account: string | null, fits = true): McpServer {
           ];
           if (attachments && !svg) {
             const files = note.attachments.map((a) => a.id).filter((id) => attachments.includes(id)), unknown = attachments.filter((id) => !files.includes(id));
-            block.push({ type: "text", text: head.join("\n") + (unknown.length ? `\nNo file with id ${unknown.join(", ")} on this note.` : "") });
+            block.push({ type: "text", text: [...head, ...(unknown.length ? [missingFiles(unknown)] : [])].join("\n") });
+            if (unknown.length) asked.push({ entry: block.at(-1), gone: unknown });
             room -= files.length * PICTURE;
             holding.push({ note, files, block });
           } else {
@@ -641,10 +654,18 @@ function buildServer(account: string | null, fits = true): McpServer {
             if (part.cut) whole = false;
             room -= part.size;
             block.push({ type: "text", text: `${[...head, ...part.head].join("\n")}${part.text}` });
+            if (part.gone.length) asked.push({ entry: block.at(-1), gone: part.gone });
             if (attachments !== false) holding.push({ note, files: part.files, block });
           }
           blocks.push(block);
           open.add(note.id);
+          loaded.push(note);
+        }
+        // A file asked for by id is named missing only when no note of this read holds it.
+        const held = new Set(loaded.flatMap((n) => n.attachments.map((a) => a.id)));
+        for (const { entry, gone } of asked) {
+          const keep = gone.filter((id) => !held.has(id));
+          if (keep.length < gone.length) entry.text = entry.text.replace(`\n${missingFiles(gone)}`, keep.length ? `\n${missingFiles(keep)}` : "");
         }
         await fillFiles(client, holding, signal, room, attachments ? Number(cursor) || 1 : 1);
         const content = blocks.flat();
@@ -674,10 +695,10 @@ function buildServer(account: string | null, fits = true): McpServer {
     }
   };
   // The first line says what happened to which note or folder, then what the user changed meanwhile.
-  const line = (result: WriteResult, kind: Target["kind"] = "note") => {
+  const line = (result: WriteResult, kind: Target["kind"] = "note", many = false) => {
     const [first, ...rest] = result.summary.split("\n");
     const plain = result.unlinked?.length ? ` Kept as plain text, no shared note found: ${result.unlinked.map((t) => `"${t}"`).join(", ")}.` : "";
-    return [`${first}${plain} ${kind === "folder" ? "Folder" : "Note"} "${result.title}" (${(kind === "folder" ? folderRef : noteRef)(result.id)}).`, ...rest, ...(result.at ? [`This version: ${isoTime(result.at)}. The one before, to undo: ${isoTime(result.before!)}. The times are for your calls, not for the user.`] : [])].join("\n");
+    return [`${first}${plain} ${kind === "folder" ? "Folder" : "Note"} "${result.title}" (${(kind === "folder" ? folderRef : noteRef)(result.id)}).`, ...rest, ...(result.at ? [`This version: ${isoTime(result.at)}. The one before, to undo: ${isoTime(result.before!)}.${many ? "" : ` ${FOR_CALLS}`}`] : [])].join("\n");
   };
   // Runs a write and answers once every item is done, refused or about to go to Apple. What is left goes on by itself:
   // an item Apple didn't take is sent again, and what the answer got wrong waits for the next call.
@@ -707,7 +728,7 @@ function buildServer(account: string | null, fits = true): McpServer {
           if (r instanceof Error && pause && passing(r)) failed.push(i);
           else if (r instanceof Error && maybeIn.has(i) && passing(r)) tellNext(accountId, `Apple didn't answer for an earlier change, though its reply said it would go in. ${said[i]}\n${describeError(new Unsure())}`);
           else if (r instanceof Error) tellNext(accountId, `An earlier change did not go through, though its reply said it would. ${said[i]}\n${describeError(r)}`);
-          else if (r.changed && r.summary !== was.summary) tellNext(accountId, `An earlier change went in differently from its reply:\n${line(r)}`);
+          else if (r.changed && r.summary !== was.summary) tellNext(accountId, `An earlier change went in differently from its reply:\n${line(r)}`, [r.id]);
         });
         console.info(`[late] ${code} ${call.tool} ${Math.round(performance.now() - t0)}ms ${failed.length ? `${failed.length} again in ${pause / 1000}s` : "settled"}`);
         if (!failed.length) break;
@@ -730,12 +751,13 @@ function buildServer(account: string | null, fits = true): McpServer {
   const batch = async (verb: string, { results, early }: { results: Result[]; early: boolean }, label: (i: number) => string, kind?: (i: number) => Target["kind"]): Promise<ToolResult> => {
     const ok = results.filter((x) => !(x instanceof Error)).length;
     const lines = results.map((x, i) => {
-      if (!(x instanceof Error)) return `- ${line(x, kind?.(i))}`;
+      if (!(x instanceof Error)) return `- ${line(x, kind?.(i), true)}`;
       const why = describeError(x);
       if (ok) console.warn(`[call] ${calling.getStore()} one of ${results.length} not ${verb}: ${reason(why)}`);
       return `- ${label(i)}: ${why}`;
     });
-    return { ...(await reply([`${ok} of ${results.length} ${verb}.`, ...lines].join("\n"), results, early)), ...(ok ? {} : { isError: true }) };
+    const times = results.some((x) => !(x instanceof Error) && x.at) ? [FOR_CALLS] : [];
+    return { ...(await reply([`${ok} of ${results.length} ${verb}.`, ...lines, ...times].join("\n"), results, early)), ...(ok ? {} : { isError: true }) };
   };
   // Runs every distinct reference at once: one answers alone with its error; with many, a failure stops none.
   const items = (call: Call, refs: string[], verb: string, problem: string | null, run: Run) =>

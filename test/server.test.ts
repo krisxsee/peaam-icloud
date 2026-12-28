@@ -11,7 +11,7 @@ import { authRoutes } from "../src/apple/auth";
 import { lookupHash, sha256, supportCode } from "../src/crypto";
 import { handleMcp } from "../src/mcp";
 import { issueCode, oauthRoutes } from "../src/oauth";
-import { accounts, grants, kept, noteIndex, oauth, signinFails, webSessions } from "../src/store";
+import { accounts, grants, kept, noteIndex, oauth, webSessions } from "../src/store";
 import { packText } from "../src/core/text";
 import { webRoutes } from "../src/web/routes";
 
@@ -218,14 +218,24 @@ test("forms and sign-in steps from other sites are refused and change nothing (4
   expect((await visit(server, "/folders", here)).status).not.toBe(200);
 });
 
+/** A sign-in from the page up to the password Apple judges. Stops at the step that refused it. */
+async function signsIn(accountName: string, password: "right" | "wrong", cookie?: string) {
+  const send = async (path: string, body: object) => { const res = await authRoutes.request(path, { method: "POST", headers: { "Content-Type": "application/json", ...(cookie && { Cookie: `web_session=${cookie}` }) }, body: JSON.stringify(body) }); return { status: res.status, ...(await res.json() as { ok: boolean; sid?: string; error?: string }) }; };
+  const started = await send("/start", { accountName });
+  return started.ok ? send("/signin-complete", { sid: started.sid, m1: password }) : started;
+}
+const appleJudges = () => fakeApple((url, body) => url.includes("/signin/complete") && body.m1 === "wrong" ? Response.json({ serviceErrors: [{ code: "-20101" }] }, { status: 401 }) : Response.json({}));
+
 test("wrong passwords and too many starts pause only that Apple ID, never others on the same Wi-Fi (1.2, 67.1, 67.2)", async () => {
-  const start = async (accountName?: string) => { const res = await visit(server, "/auth/start", undefined, { method: "POST", body: JSON.stringify({ accountName }), headers: { Origin: server.url, "Content-Type": "application/json" } }); return { status: res.status, error: (await res.json().catch(() => ({})) as { error?: string }).error }; };
-  signinFails.put(lookupHash("id:paused@example.test"), { count: 0, strikes: 1, until: Date.now() + 15 * 60_000, last: Date.now() });
-  expect(await start("Paused@example.test")).toEqual({ status: 429, error: "Too many wrong attempts. Try again in 15 minutes." });
-  // From the same address, others still start, however many tried before.
-  for (let i = 0; i < 8; i++) expect((await start()).status).toBe(400);
-  // Fifty people on launch day, each with an Apple ID of their own.
-  for (let i = 0; i < 50; i++) expect([i, (await start(`person${i}@example.test`)).status === 429]).toEqual([i, false]);
+  const restore = appleJudges();
+  try {
+    for (let i = 1; i <= 3; i++) expect([i, (await signsIn("paused@example.test", "wrong")).status]).toEqual([i, 200]);
+    const paused = await signsIn("Paused@example.test", "right");
+    expect([paused.status, paused.error]).toEqual([429, "Too many wrong attempts. Try again in 15 minutes."]);
+    for (let i = 1; i <= 6; i++) expect([i, (await signsIn("restless@example.test", "right")).status]).toEqual([i, i > 5 ? 429 : 200]);
+    // Fifty people on launch day, from the same address, each with an Apple ID of their own.
+    for (let i = 0; i < 50; i++) expect([i, (await signsIn(`person${i}@example.test`, "right")).status]).toEqual([i, 200]);
+  } finally { restore(); }
 });
 
 test("per address the connect page takes 30 requests a minute, and a refusal says how long to wait (67.2)", async () => {
@@ -310,28 +320,27 @@ test("only the real address of a known AI skips the warning (4.4)", async () => 
 });
 
 test("many large accounts at once: no call gets stuck (51.3, 67.3)", async () => {
-  const data = join(dir, "many"), ACCOUNTS = 10, NOTES = 500, SIZE = 30_000;
+  // Peaam counts 1 KB a note against 250 MB, so three of these fit at once and the others wait their turn.
+  const data = join(dir, "many"), ACCOUNTS = 4, NOTES = 70_000, SHARED = 100;
   mkdirSync(data);
   // Filled by a process of its own, since the store opens one database per process.
   const fill = Bun.spawnSync(["bun", "-e", `
     const { accounts, oauth, grants, noteIndex, db } = await import("./src/store"), { packText } = await import("./src/core/text");
-    const words = "river lantern garden ticket market bridge вулиця храм квиток 温泉 神社 marché".split(" "), text = (n) => { let s = ""; while (s.length < n) s += words[Math.floor(Math.random() * words.length)] + Math.floor(Math.random() * 9999) + " "; return s; };
-    const bodies = Array.from({ length: 20 }, () => packText(text(${SIZE}), []));
+    const body = packText("lantern market", []);
     for (let a = 0; a < ${ACCOUNTS}; a++) {
-      const { id } = accounts.upsert({ apple_id: a + "@example.test", dsid: "1", vault: "v", state: { jar: {}, clientId: "", ckUrl: "", trustToken: null, sessionToken: null } }).account;
-      accounts.markReconnect(id); grants.replace(id, [{ folder_id: "F", include_children: true }]);
+      const { id } = accounts.upsert({ apple_id: a + "@example.test", dsid: "1", vault: "v", state: { jar: { "X-APPLE-WEBAUTH-TOKEN": "t" }, clientId: "c", ckUrl: "${NOWHERE}", trustToken: null, sessionToken: null } }).account;
+      grants.replace(id, [{ folder_id: "F", include_children: true }]);
       oauth.saveToken({ token: "t" + a, kind: "access", client_id: "c", account_id: id, scope: "notes", family: "f" + a, ttlMs: 3_600_000 });
-      db.transaction(() => { noteIndex.upsertFolder(id, { id: "F", title: "F", parentId: null }); for (let i = 0; i < ${NOTES}; i++) noteIndex.upsertNote(id, { id: "N" + i, title: "t" + i, snippet: "s", ...bodies[i % 20], folderId: "F", modified: i, created: i, tag: "1", textTag: "1" }); noteIndex.saveSyncToken(id, "s", true); })();
+      db.transaction(() => { for (const f of ["F", "P"]) noteIndex.upsertFolder(id, { id: f, title: f, parentId: null }); for (let i = 0; i < ${NOTES}; i++) noteIndex.upsertNote(id, { id: "N" + i, title: "t" + i, snippet: "s", text: body.text, data: i < ${SHARED} ? body.data : null, folderId: i < ${SHARED} ? "F" : "P", modified: i, created: i, tag: "1", textTag: "1" }); noteIndex.saveSyncToken(id, "s", true); })();
     }`], { cwd: root, env: { ...process.env, DATA_DIR: data, DATA_KEY: KEY } });
   expect(fill.stderr.toString()).toBe("");
   const many = await start("src/server.ts", data);
   try {
-    const answers = await Promise.all(Array.from({ length: ACCOUNTS * 4 }, (_, i) => callTool(many, `t${i % ACCOUNTS}`, "search", { query: `lantern ${i}` })));
-    // Each got past the wait for room, to the step that needs Apple.
-    expect(answers.filter((a) => !a.includes("/settings"))).toEqual([]);
+    const answers = await Promise.all(Array.from({ length: ACCOUNTS * 3 }, (_, i) => callTool(many, `t${i % ACCOUNTS}`, "search", { query: "lantern" })));
+    expect(answers.filter((a) => !a.includes("lantern market"))).toEqual([]);
     expect(many.child.exitCode).toBeNull();
   } finally { await many.stop(); }
-}, 60_000);
+}, 30_000);
 
 // The file server runs as Fly runs it: in production, with none of the main server's settings.
 test("damaged, locked and huge files get a clear answer, and the next file opens (16.1, 16.2, 16.3, 58.3)", async () => {
@@ -591,12 +600,18 @@ test("a sixth sign-in start within 10 minutes waits and says how long (1.14)", a
 });
 
 test("after six wrong the pause is 24 hours, and a browser already signed in skips it (1.8)", async () => {
-  const id = live("locked-out@example.test", {});
-  signinFails.put(lookupHash("id:locked-out@example.test"), { count: 0, strikes: 2, until: Date.now() + 24 * 3_600_000, last: Date.now() });
-  const out = await step(server, "locked-out@example.test");
-  expect(out.status).toBe(429);
-  expect(out.error).toMatch(/24 hours|1440 minutes/);
-  expect((await step(server, "locked-out@example.test", webSessions.create(id))).status).not.toBe(429);
+  const id = live("locked-out@example.test", {}), restore = appleJudges();
+  const three = async () => { for (let i = 1; i <= 3; i++) expect([i, (await signsIn("locked-out@example.test", "wrong")).status]).toEqual([i, 200]); };
+  try {
+    await three();
+    // The first pause is over.
+    setSystemTime(new Date(Date.now() + 16 * 60_000));
+    await three();
+    const out = await signsIn("locked-out@example.test", "right");
+    expect(out.status).toBe(429);
+    expect(out.error).toMatch(/24 hours|1440 minutes/);
+    expect((await signsIn("locked-out@example.test", "right", webSessions.create(id))).ok).toBe(true);
+  } finally { setSystemTime(); restore(); }
 });
 
 test("when Apple doesn't answer a sign-in, Peaam asks it once and never again by itself (1.9)", async () => {

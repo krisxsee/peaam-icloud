@@ -47,7 +47,7 @@ The note decodes into markdown, and each line maps to its place in the note.
 - With `FILES_URL` set, files open on servers running `src/files.ts`, sent only Apple's short-lived link. A drawing being read or changed goes there with its bytes, a picture from the web to be measured, and a new PDF to have its words read. Fly starts and stops them with demand, per `fly.files.toml`. Without it they open here. Either way in a worker, ended with the file after 20 seconds.
 ## Write
 One path for every change. Create edits an empty note. Moves and deletes fetch the notes and sync the folders first.
-1. Base: for whole markdown, the text it was made from, of the last 4 an AI saw whole, the note now for edits, else the newest copy that holds the old text.
+1. Base: for whole markdown, the text it was made from, of the last 8 an AI saw whole, each kept with each later edit, and for 10 minutes without it; the note now for edits, else the newest copy that holds the old text.
 2. Target: the AI's markdown, or the base with edits applied.
 3. Merge base, target and the note now. A table counts as one block, or merges by rows when both changed it, its header widening to its widest row. A line both changed stays the user's also when either side moved it. When the AI replaces several lines and the user edited one, none of that replacement lands.
 4. Parse the merged note whole. Unchanged blocks keep what Apple stored. A changed line keeps what stayed of the old line most like it, compared in steps of 20 ms, so a long rewrite doesn't hold up other accounts.
@@ -88,6 +88,7 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 - Peaam stops: open calls get 5 seconds and changes on their way 15. One cut off is sent again on the account's next call within 9 minutes. Past that the reply asks the AI to check, since a resend could make it twice.
 - Writes to one account go to Apple one request at a time, waiting ones together, up to 100 records. When Apple refuses a joined request, each goes alone.
 - The note changed meanwhile: refetch once, then refuse.
+- A device brings back a folder Peaam deleted in the last day: empty, it is deleted again; with notes or folders in it, it stays.
 - A file doesn't load or its server fails: the read names it, and the note still arrives. A failed server, or a file that fails or takes too long to open, also reaches the host as a fault.
 - Round-trip check fails: the write stops and nothing changes.
 ## Codec

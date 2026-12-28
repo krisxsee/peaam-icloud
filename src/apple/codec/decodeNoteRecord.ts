@@ -60,7 +60,8 @@ export function classifyNoteText(compressed: Buffer): NoteDecodeResult {
   const bodyText = str.string;
   const attributeRuns = str.attributeRun;
 
-  const titleLine = bodyText.split("\n")[0] ?? "";
+  // Devices title a note by its first line with text.
+  const titleLine = bodyText.split("\n").find((l) => l.trim()) ?? "";
   const embedSlots = decodeNoteEmbedSlots(str);
   if (embedSlots === undefined) {
     // Placeholders can't be trusted, so the note reads as plain text and is read-only.

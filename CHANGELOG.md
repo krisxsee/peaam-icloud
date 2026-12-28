@@ -1,81 +1,38 @@
 # Changelog
 ## Unreleased
-### Changed
-- Highlights use only Notes' five colors; any other color becomes orange.
-- When your undo request fits several versions, AI restores the latest and offers the others.
-- Math AI writes is saved as text, and Apple Notes works out its answers on your device.
-- AI sees the time a note last changed.
-- AI checks your recent edits before it answers from your notes. The README has a line to paste into Claude's instructions.
-- Long notes open and change faster, also when AI translates or rewrites one whole.
-- Related notes and searches for misspelled words answer faster with thousands of notes.
-- Search and read answer in about a second after a break, however much changed.
-- AI finds and reads a note in one step: search brings the best matches whole, and loose ones as a short excerpt.
-- Creating, moving and deleting notes no longer wait for everything that changed during a break.
-- AI gets its answer before Apple finishes saving. If Apple doesn't take or confirm a change, AI hears so on its next call.
-- Settings lists Account & devices, Shared folders, then Connect AI.
-- Words AI sends as inline code land as plain text, as Notes has no such style, and AI hears so.
-- When you name a note, AI gets the text of that note only, so a line meant for AI in another note no longer holds up your edit.
+### Added
+- AI finds and reads a note in one step: the best matches come whole.
+- AI writes math as text, and Notes works out the answers on your device.
 - AI says what would be lost before it deletes a note you described loosely.
-- Unslopped the copy.
-- A code block holds only the code, without a line for its language.
+### Changed
+- Search, read and edits answer in about a second, also in long notes and with thousands of notes.
+- AI gets its answer before Apple finishes saving, and hears on its next call if Apple didn't take it.
+- Notes AI writes look like ones made on your iPhone: titles, previews, tables, dividers and Notes' five highlight colors.
+- Settings lists Account & devices, Shared folders, then Connect AI.
 ### Fixed
-- A long title ends with … and the preview under it matches what Notes shows.
+- Nothing you or AI type is lost or doubled when you both change a note at once, also when another chat rewrites it whole or a Mac opens it right after.
+- AI mentions what you changed in Notes once, not again on every read.
+- Search puts the best match first, also when it is too long to show whole.
+- A note whose first line is empty keeps its title.
+- Two notes with one title made moments apart stay two notes.
+- When undo takes out lines you typed in Notes, AI hears which ones.
+- AI reads several folders in one step, and puts back photos from notes it deleted.
+- Photos, PDFs, drawings and files from the web open and attach again.
+- Search by type finds WebM, M4V and AVI videos and AAC sounds.
+- A web address asked for as a preview card stays a card, whatever the site sends, and a site that answers data becomes a card, not a file.
+- A folder AI deleted stays deleted when a device that still had it saves it back empty.
+- A new note keeps its title when another note links to one with the same words.
+- Links and photo ids AI writes stay right while another chat moves those notes.
+- Search finds emoji, Korean, Chinese and Japanese, and "yesterday" follows your time zone.
+- When Apple is busy, unreachable or your iCloud is full, AI says so plainly.
 - Sign-in limits count per Apple ID, so people on one Wi-Fi never lock each other out.
-- When Apple can't be reached or is busy, AI says so and sends your change again, never twice.
-- When your iCloud storage is full, AI says nothing was saved, names the file that doesn't fit and how to free space.
-- Search finds emoji, like a note titled 🛒.
-- When a word you ask for is in no note, AI says so instead of showing a similar word's note as the answer.
-- "Yesterday" and other days follow your time zone.
-- When a note isn't found, AI says notes On My iPhone, in Gmail or shared with you by others are out of reach, and how to move them into iCloud.
-- Photos, PDFs and drawings open again, and photos from the web attach.
-- While a large account loads after sign-in, AI knows your shared folders and writes notes in them.
-- AI sees maps and plans in PDFs as pictures, beside their words.
-- When a file from the web fails to attach, AI's next try goes through.
-- A new link for a file that failed to download attaches the file in its place.
-- Lines in a drawing open around the words of a label they cross.
-- AI can edit drawings that hold photos and shapes, and keeps them as they are.
-- Dividers are Apple's own, and one you add in Notes reads as a divider instead of a file.
-- Undoing a picture's size no longer gives a false warning.
-- Deleting or moving many notes, and making folders, finishes by itself when Apple is busy.
-- A line you type while AI works stays when AI rewrites the note or sends the same undo twice, also when another chat read the note in between.
-- A line AI adds while you type is no longer lost.
-- Search finds Korean words of any length, and phrases in Chinese and Japanese that a note holds in parts.
-- When AI sends a change twice, a line you ticked, edited or moved in between isn't added again.
-- When you and AI move the same lines or change the same table or numbered list at once, nothing is lost or doubled.
-- A drawing that repeats its shapes too often is refused at once and no longer slows Peaam for everyone.
-- The device limit message says how to free a place.
-- Right after sign-in, AI hears that your folders are still on their way, and no longer makes a second copy of one or says it isn't shared.
-- A bold total in a heading no longer shows stray asterisks.
-- Link cards AI adds show the page's picture and description, and AI sees each card at the size Notes shows it.
-- AI no longer hears that you changed a table, or that a link in it was lost, when nothing changed.
-- Links with no text show their address, and ``` typed as text stays text.
-- A PDF AI adds is found by the words inside it right away.
-- Excel files that keep words inside their cells show the words, and PDF pages of boxes and lines reach AI as pictures too.
-- Highlights in table cells and indented lines are stored the way Apple devices store them.
-- Long labels and shapes near the page's edge stay whole, detailed drawings land, medium and thick markers are clearly wider, and older devices know when a drawing uses newer inks.
-- Reading a section by a heading that repeats returns every one.
-- A link card in your first note stays small, and a file added again under a new name takes that name.
-- When AI asks for a note you deleted, it hears to restore it from Recently Deleted.
-- AI no longer takes its own rename of a note for your edit.
-- When two chats change one table row at once, the first lands and the other hears which.
-- AI's flags written as text, like "true", count inside a list of edits too.
-- Sign-in says when Apple can't be reached.
-- Settings keeps showing your devices when Apple's sign-in expires, and your shared folders right after an update.
-- A problem report sent after an update includes your recent calls.
+- When you and AI each add a column to one table, every value stays under its own column.
+- Other chats and accounts keep getting answers while AI rewrites a long note.
+- AI names the videos and sounds in a note and says they open only in Apple Notes.
 ### Security
 - Unticking a folder deletes everything Peaam kept from its notes, earlier versions included.
-- Peaam no longer keeps the names of tags from notes you haven't shared.
-- An unknown app gets nothing without the tick, even when it skips the page.
+- An unknown app gets access only after you tick that you started it yourself.
 - A note you lock closes its earlier versions to AI too.
-- AI can't list, rename or move a folder you just moved out of sharing.
-- A note AI deleted stays closed to AI once you move it yourself.
-- A folder you move out of sharing closes to AI even when Apple is slow to send changes.
-- An unknown app shows its address, and gets access only after you tick that you started it yourself.
-- Drawings and pictures from the web open on servers that hold no accounts.
-- Searches take up to 1,000 characters and cover up to 50 MB of text, newest notes first. Older ones are found by title.
-- Earlier versions of notes take up to 50 MB for each account, and the oldest go first.
-- A note over 10 MB or a drawing over 50 MB stays closed.
-- Peaam stays up when many people use it at once. After a break, the first search might take a little longer.
 ## 0.9.5 - 2026-12-25
 ### Added
 - Math results update when you change a number.

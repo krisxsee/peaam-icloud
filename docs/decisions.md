@@ -22,7 +22,7 @@ The choice, then why.
 - Markdown in and out: every AI knows it.
 - Write only what changed: markdown can't hold everything a note has, so saving the whole note would lose the rest.
 - When the user and the AI change one note, both changes are merged, and the user's wins on the same line: refusing would make the AI read and send again.
-- A full rewrite replaces the whole note, so a line another chat just added can disappear. Undo restores it.
+- A whole rewrite merges from the text it was written from, kept beside that text with each later edit: Peaam can't tell chats apart, and a rewrite that drops another chat's line in silence loses it unseen among the lines it took out. The text without an edit lasts 10 minutes, since another chat rewrites from its read within one turn, and past that an AI taking out its own earlier line would see it kept.
 - A change is answered before Apple saves it: Apple takes about a second, and the user feels every one. The next call waits for the save, so the AI never reads old text.
 - Search fills its reply by text length, not by a few notes: with 3 or 8 notes AIs read more or answered without the one that mattered, and all of them load together, so later searches take as long as with 3.
 - A match that shares only a word or two of a longer query comes as an excerpt: whole unrelated notes slow the AI and mix into its answer.

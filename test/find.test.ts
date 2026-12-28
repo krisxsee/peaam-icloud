@@ -147,6 +147,15 @@ describe("search", () => {
     expect(ids(got)[0]).toBe(want);
   });
 
+  test("the best match, too long to come in full, is named first, above shorter ones that come in full (7.12)", async () => {
+    const user = cloud(), days = Array.from({ length: 60 }, (_, i) => `Day ${i + 1}: Tokyo, Osaka, Hiroshima, Hakone or Kyoto by train, then dinner near the station with the kids.`);
+    const plan = await user.make(`# Japan: a month for four\n${days.join("\n")}\n${days.join("\n")}`), norway = await user.make("# Norway week\nBergen aquarium on Sunday, then the fish market.");
+    for (let i = 0; i < 5; i++) await user.make(`# Trip ${i}\nTokyo and Osaka by plane.`);
+    const got = (await user.call("search", { query: "Japan aquarium Tokyo Osaka Hiroshima Hakone Kyoto" })).text;
+    expect([ids(got)[0], got.includes("Bergen aquarium on Sunday")]).toEqual([plan, true]);
+    expect(ids(got).indexOf(norway)).toBeGreaterThan(0);
+  });
+
   test("a note renamed and moved a minute after it was made is found under its new name and place (7.8)", async () => {
     const user = cloud(), id = await user.make("# Draft\nSourdough starter schedule");
     await user.call("search", { query: "sourdough" });
@@ -389,7 +398,11 @@ describe("read", () => {
       { name: "clip.mp4", uti: "public.mpeg-4", bytes: bytes("SECRETVIDEO".repeat(100)) },
     ]);
     const got = await user.call("read", { reference: `note:${id}` });
-    for (const name of ["memo.mp3", "clip.mp4"]) expect(got.text).toMatch(new RegExp(`!\\[${name.replace(".", "\\.")}\\]\\(attachment:[0-9A-F-]{36}`));
+    // The details of each: its name, and that it opens only in Apple Notes (mcp.md).
+    for (const name of ["memo.mp3", "clip.mp4"]) {
+      expect(got.text).toMatch(new RegExp(`!\\[${name.replace(".", "\\.")}\\]\\(attachment:[0-9A-F-]{36}`));
+      expect(got.text).toMatch(new RegExp(`${name.replace(".", "\\.")} [^\\n]*only in Apple Notes`));
+    }
     expect(got.text).not.toMatch(/SECRET/);
     expect(got.blocks.filter((b) => b.type !== "text")).toHaveLength(0);
   });

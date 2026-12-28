@@ -93,12 +93,19 @@ describe.skipIf(!existsSync(FILE))("a note from a device", () => {
       const drawings = [...zone.values()].filter((r) => r.recordType === "Attachment" && kindOf(r.fields.UTI?.value) === "drawing");
       expect(drawings.length).toBeGreaterThan(0);
       for (const drawing of drawings) expect(said).toContain(drawing.recordName);
-      expect(read.content.filter((c) => c.type === "image").length).toBeGreaterThanOrEqual(drawings.length);
-      const before = zone.get(saved.record.recordName).fields.TextDataEncrypted.value;
+      // Each drawing's picture comes right after the line that names its file, and no other picture comes.
+      for (const drawing of drawings) expect(read.content[read.content.findIndex((c) => /^\s*File \d+ of/.test(c.text ?? "") && c.text!.includes(`(attachment:${drawing.recordName})`)) + 1]?.type).toBe("image");
+      expect(read.content.filter((c) => c.type === "image").length).toBe(drawings.length);
+      const lines = () => stored(open(Buffer.from(zone.get(saved.record.recordName).fields.TextDataEncrypted.value, "base64")), true), before = lines();
       const edit = await call("edit", { reference, edits: [{ new: "Added after reading" }] });
       expect(edit.isError).toBeFalsy();
-      await call("read", { reference });
-      expect(zone.get(saved.record.recordName).fields.TextDataEncrypted.value).not.toBe(before);
+      // The new line is added at the end as plain text, and every other line stays as it was.
+      const after = lines(), added = after.at(-2)!;
+      expect([added.text, look(added)]).toEqual(["Added after reading", ['{"paragraphStyle":{"writingDirection":1}}']]);
+      expect(after.toSpliced(-2, 1)).toEqual(before);
+      // Read again, the text is the first reading's with that line at its end.
+      const body = (reply: typeof read) => reply.content[0]!.text!.replace(/^modified: .*$/m, "").trimEnd();
+      expect(body(await call("read", { reference }))).toBe(`${body(read)}\nAdded after reading`);
     } finally { globalThis.fetch = real; }
   }, 30_000);
   test("written from scratch, it is stored as the device stored it", async () => {
@@ -118,6 +125,33 @@ describe.skipIf(!existsSync(FILE))("a note from a device", () => {
       const shown = (styles: string[]) => styles.map((v, k) => (text[k] === " " ? v.replace(/,?"fontHints":\d/, "").replace("{,", "{") : v));
       expect({ line: i, text: made[i]!.text, styles: shown(made[i]!.styles) }).toEqual({ line: i, text, styles: shown(line.styles.slice(0, text.length)) });
     });
+  });
+  test("lines share a paragraph id wherever the device's share one, written from scratch or edited, so a device has nothing to regroup", async () => {
+    const { note, context, bytes } = await load();
+    // The paragraph id of each line's line break.
+    const ids = (doc: NoteDocument) => {
+      let end = -1;
+      return doc.text.split("\n").slice(0, -1).map((line) => {
+        end += line.length + 1;
+        let pos = 0;
+        return Buffer.from(doc.attributeRuns.find((r) => (pos += r.length) > end)!.paragraphStyle?.uuid ?? []).toString("hex");
+      });
+    };
+    // The lines that share the id of the line above.
+    const joined = (doc: NoteDocument) => ids(doc).flatMap((id, i, all) => (i && id && id === all[i - 1] ? [i] : []));
+    const was = joined(open(bytes));
+    expect(was.length).toBeGreaterThan(10);
+    const drafts = await draft([], fromMarkdown(note.markdown).split("\n"), context());
+    expect(was.filter((i) => !joined(style(buildInitialNoteDocument(textOf(drafts), PEAAM), drafts)).includes(i))).toEqual([]);
+    // A heading between two plain lines made plain: the three become one plain run with one id.
+    const format = note.classified.format!, plain = (i: number) => format[i]?.kind === "body" && !format[i]!.blockQuoteLevel && !format[i]!.indent && !format[i]!.text.includes("\uFFFC");
+    const gap = format.findIndex((p, i) => p.kind === "heading" && plain(i - 1) && plain(i + 1));
+    expect(gap).toBeGreaterThan(0);
+    const { lines } = note.layout!, edited = await draft(lines, lines.map((l) => (l.para === gap ? "Between" : l.text)), context(note)), doc = open(bytes), old = doc.text;
+    applyTextEdit(doc, textOf(edited), { replicaId: PEAAM });
+    const now = ids(style(doc, edited, changedLines({ old, new: doc.text }, standing(edited))));
+    expect(doc.text.split("\n")[gap]).toBe("Between");
+    expect([now[gap], now[gap + 1]]).toEqual([now[gap - 1], now[gap - 1]]);
   });
   test("a changed line leaves every other line as the device stored it", async () => {
     const { note, context, bytes } = await load(), { lines } = note.layout!, was = stored(open(bytes), true);

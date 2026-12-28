@@ -1,5 +1,5 @@
 // Peaam's own pages in a real browser, clicked as a user does. The real routes answer, and Apple's storage is a store in memory. Run: bun test
-import { afterAll, beforeAll, beforeEach, expect, setSystemTime, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { join } from "node:path";
 import { BASE_URL, MCP_URL, WEB_COOKIE } from "../src/config";
 import { dropIndex } from "../src/core/index";
@@ -72,12 +72,15 @@ beforeAll(async () => {
     const { pathname, search } = new URL(req.url);
     if (pathname.startsWith("/static/")) return new Response(Bun.file(join(import.meta.dir, "../src/web", pathname)));
     if (pathname === "/events") return new Response(":\n\n", { headers: { "Content-Type": "text/event-stream" } });
-    if (pages[pathname]) return new Response(pages[pathname](), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    // The browser tells of no uncaught error by itself, so each page logs its own.
+    if (pathname === "/broke.js") return new Response(`addEventListener("error", (e) => console.error(location.pathname + " " + e.message)); addEventListener("unhandledrejection", (e) => console.error(location.pathname + " " + e.reason));`, { headers: { "Content-Type": "text/javascript" } });
+    const watched = (html: string) => new Response(html.replace("<head>", `<head><script src="/broke.js"></script>`), { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    if (pages[pathname]) return watched(pages[pathname]());
     const headers = new Headers(req.headers), body = req.method === "POST" ? await req.text() : undefined;
     headers.set("Origin", BASE_URL);
     headers.set("Cookie", `${WEB_COOKIE}=${cookie}`);
     const res = await webRoutes.request(pathname + search, { method: req.method, headers, body });
-    if (body === undefined) return res;
+    if (body === undefined) return res.headers.get("content-type")?.includes("text/html") ? new Response(watched(await res.text()).body, res) : res;
     // Where a form leads is noted, not followed: an app's address is outside this computer.
     const form = new URLSearchParams(body);
     sent = { path: pathname, form: Object.fromEntries([...new Set(form.keys())].map((k) => [k, form.getAll(k)])), status: res.status, to: res.headers.get("location") };
@@ -89,6 +92,8 @@ beforeAll(async () => {
 }, 30_000);
 afterAll(() => { view.close(); site.stop(true); globalThis.fetch = outside; });
 beforeEach(() => { sent = null; });
+// No page broke on the way.
+afterEach(() => expect(wrong.splice(0)).toEqual([]));
 
 const see = <T>(js: string) => view.evaluate<T>(js);
 const until = async (js: string) => { for (let i = 0; i < 100; i++) { if (await see<boolean>(js).catch(() => false)) return; await Bun.sleep(20); } throw new Error(`It never came: ${js}`); };
@@ -317,4 +322,3 @@ test("every page, signed in and out, leaves only the sign-in cookie and asks not
   expect([...cookies].filter((name) => name !== WEB_COOKIE)).toEqual([]);
   expect(outsiders).toEqual([]);
 }, 30_000);
-test("no page broke on the way", () => expect(wrong).toEqual([]));

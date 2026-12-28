@@ -8,6 +8,7 @@ import * as format from "../src/apple/codec/formatReconcile";
 import { buildInitialNoteDocument, encodeNoteDocument } from "../src/apple/codec/noteDocument";
 import { WEB_COOKIE } from "../src/config";
 import { handleMcp } from "../src/mcp";
+import { tellNext } from "../src/later";
 import { accounts, grants, webSessions } from "../src/store";
 import { webRoutes } from "../src/web/routes";
 
@@ -306,10 +307,21 @@ test("on a huge note, read, search, edit, move and delete each take under 1 seco
   const lines = Array.from({ length: 6000 }, (_, i) => `Line ${i} river lantern garden ticket market bridge`);
   const reference = noteIn(await call("create", { folder: "Ideas", markdown: `# Huge log\n${lines.join("\n")}` }));
   await pause(200);
-  for (const [tool, args] of [["read", { reference }], ["search", { query: "lantern" }], ["edit", { reference, edits: [{ old: "Line 3000 river", new: "Line 3000 canal" }] }], ["move", { reference, folder: "Projects" }], ["delete", { reference }]] as const) {
+  const timed = async (tool: string, args: object) => {
     const began = performance.now(), reply = await call(tool, args);
     expect([tool, reply.includes("isError"), performance.now() - began < 1000]).toEqual([tool, false, true]);
-  }
+    return reply;
+  };
+  const holds = async (query: string, folder: string) => (await call("search", { query, folder })).includes(reference);
+  expect(await timed("read", { reference })).toContain("Line 0 river");
+  expect(await timed("search", { query: "lantern" })).toContain(reference);
+  expect(await holds("canal", "Ideas")).toBe(false);
+  await timed("edit", { reference, edits: [{ old: "Line 3000 river", new: "Line 3000 canal" }] });
+  expect(await holds("canal", "Ideas")).toBe(true);
+  await timed("move", { reference, folder: "Projects" });
+  expect([await holds("canal", "Ideas"), await holds("canal", "Projects")]).toEqual([false, true]);
+  await timed("delete", { reference });
+  expect(await holds("canal", "Projects")).toBe(false);
 }, 20_000);
 
 test("one account's heavy drawing doesn't slow down another's read (51.4)", async () => {
@@ -392,4 +404,14 @@ test("a change that would not read back as meant saves nothing, and the AI is to
   await pause(100);
   expect(records()).toBe(before);
   expect(await call("read", { reference })).toContain("Board at nine");
+});
+
+test("news of how one note's change went in reaches a call on that note, never another chat's call on other notes (58.3)", async () => {
+  const { id, call } = account("news", ["Ideas"]);
+  const trip = noteIn(await call("create", { folder: "Ideas", markdown: "# Trip\nHotel" })), other = noteIn(await call("create", { folder: "Ideas", markdown: "# Shop\nBread" }));
+  await pause(100);
+  tellNext(id, "An earlier change went in differently from its reply: Trip", [trip.slice(5)]);
+  expect(await call("read", { reference: other })).not.toContain("went in differently");
+  expect(await call("read", { reference: trip })).toContain("went in differently");
+  expect(await call("read", { reference: trip })).not.toContain("went in differently");
 });
