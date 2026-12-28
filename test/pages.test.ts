@@ -98,16 +98,18 @@ afterEach(() => expect(wrong.splice(0)).toEqual([]));
 
 const see = <T>(js: string) => view.evaluate<T>(js);
 const until = async (js: string) => { for (let i = 0; i < 100; i++) { if (await see<boolean>(js).catch(() => false)) return; await Bun.sleep(20); } throw new Error(`It never came: ${js}`); };
+/** Chrome may report the page gone while it changes to the next one. What follows proves the next one came. */
+const leave = (step: Promise<unknown>) => step.catch((e) => { if (!/navigated or closed/.test(String(e))) throw e; });
 // Waits for the new page itself: the navigation can end while the last page still shows.
-const go = async (path: string) => { await view.navigate(site.url.origin + path); await until(`location.pathname + location.search === ${JSON.stringify(path)} && document.readyState === "complete"`); };
+const go = async (path: string) => { await leave(view.navigate(site.url.origin + path)); await until(`location.pathname + location.search === ${JSON.stringify(path)} && document.readyState === "complete"`); };
 /** Opens a page as the signed-in user of this browser. */
 const open = (path: string, session: string) => { cookie = session; return go(path); };
 const box = (folder: string) => `label:has([value="${folder}"])`;
 const ticked = () => see<string>(`[...document.querySelectorAll('[name="folder"]')].filter((b) => b.checked && !b.indeterminate).map((b) => b.value).sort().join(" ")`);
 // Waits for the page after the form too: opening the next one while it loads cancels that.
 const post = async () => { await until(`document.title === "Sent" && document.readyState === "complete"`); return sent!; };
-/** A click that sends a form. Chrome may report the page gone before the click returns, and `post` proves the form went. */
-const send = async (click: Promise<unknown>) => { await click.catch((e) => { if (!/navigated or closed/.test(String(e))) throw e; }); return post(); };
+/** A click that sends a form. */
+const send = async (click: Promise<unknown>) => { await leave(click); return post(); };
 
 test("ticking a folder ticks what is inside, any of it can be unticked, and after saving the AI reaches exactly the ticked folders (3.2, 3.5)", async () => {
   const user = await cloud("ticks");
