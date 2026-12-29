@@ -68,7 +68,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - A line copied word for word from the AI's last read of another note, which the user has taken out of that note on a device since, stays out, and the reply names it. A heading, a link that followed its note's rename and a line this service's own write took out never count.
 ### edit
 `{reference | references, markdown? | edits? | restore?}`
-- `markdown` is the whole note, and what changed since the read its reference names stays. A reference without a read's number stands for the one text the note was read whole as in the last day. It is refused when it names no read of the last day, when reads without a number differ, and until every part of the note was shown.
+- `markdown` is the whole note, and what changed since the read its reference names stays. It is refused when it names no read of the last day, and until every part of the note was shown.
 - `old`, `new` and `all` passed on their own count as one edit.
 - `edits` are `{old, new}` pairs, applied in order to the note as it is now. `all` changes every match, `new` alone appends. A file whose download failed is found by the way the AI wrote it, too. One that fits nowhere is named in the reply, and the rest land. When the rest hold half of a move, none land.
 - A file or card put in place of a link's address takes the place of the whole link when the link is alone on its line.

@@ -463,16 +463,6 @@ describe("changing", () => {
     }
   });
 
-  test("a whole rewrite that names no read goes in when the note was read as one text, and is refused when reads differ (27.9)", async () => {
-    const app = fresh(), reference = (await app.make(PACK)).split("@")[0]!;
-    await app.reads(reference);
-    expect((await app.call("edit", { reference, markdown: PACK_UK })).failed).toBe(false);
-    await typed(app, reference, (now) => `${now}\n- Ask Oleh about the van`);
-    await app.reads(reference);
-    const two = await app.call("edit", { reference, markdown: PACK });
-    expect([two.failed, (await app.text(reference)).includes("Ask Oleh about the van")]).toEqual([true, true]);
-  });
-
   test("one chat translates the whole note from its older read: a price another chat added stays, and the reply shows both texts (30.3)", async () => {
     const app = fresh(), reference = await app.make(PACK), chat = await app.reads(reference), other = await app.reads(reference);
     expect((await app.call("edit", { reference: other.reference, edits: [{ old: "- Buy tickets", new: "- Buy tickets, 240 euro" }] })).failed).toBe(false);
@@ -539,6 +529,7 @@ describe("changing", () => {
         const by = r.n(4) ? chat.reference : reference, old = known[Math.min(at, known.length - 1)]!;
         const done = await app.call("edit", { reference: by, ...(small ? { edits: [{ old, new: `${old}\n${fresh}` }] } : { markdown: sent.join("\n") }) }), after = lines(await app.text(reference));
         const fail = (why: string) => { throw new Error(`${why}\n${JSON.stringify({ known, now, sent: small ? { old, fresh } : sent, by, after, reply: done.text.slice(0, 900) }, null, 1)}`); };
+        if (!small && by === reference && !done.failed) fail("Landed without naming its read");
         if (done.failed) { if (after.join("\n") !== now.join("\n")) fail("Refused, and the note changed"); Object.assign(chat, await app.reads(reference)); continue; }
         for (const l of now) if ((small || !known.includes(l) || sent.includes(l)) && after.filter((x) => x === l).length !== 1) fail(`Lost or doubled: ${l}`);
         for (const l of small ? [fresh] : sent) if (!known.includes(l) && !after.includes(l) && !done.text.includes(l)) fail(`Not in the note and not named: ${l}`);

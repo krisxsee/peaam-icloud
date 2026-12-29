@@ -243,7 +243,6 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 27.6 |  | Translated whole into another language | Same lines, ticks, links, sums, files and sketch, in the new language | Chat, Auto |
 | 27.7 |  | The AI read one part or section and rewrites the whole note | Refused with what to read, and nothing is lost | Chat, Auto |
 | 27.8 |  | The note is sent back exactly as read | Nothing changes, styles and files included | Chat, Auto |
-| 27.9 |  | A whole rewrite sent without the read's number | It goes in when the note was read as one text, and is refused when reads differ | Auto |
 | 28.1 | **Tick, sort and move items** | Items with similar names | The right one is ticked | Chat |
 | 28.2 |  | Sort a checklist | Ticks and sub-items move along | Chat, Auto |
 | 29.1 | **Type while AI writes** | Different lines | Both land | Chat, Auto, Regression |
