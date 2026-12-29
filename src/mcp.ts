@@ -9,7 +9,7 @@ import { supportCode } from "./crypto";
 import { SECURITY, signInAgain } from "./oauth";
 import { isReadable, kindOf } from "./apple/codec/uti";
 import { codeScanner } from "./apple/codec/parseNoteMarkdown";
-import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit";
+import { drawingsOf, EditRefused, EditsSchema, Fault, fromMarkdown, svgId } from "./core/edit";
 import { CANVAS } from "./core/drawing";
 import { BEHIND, DEFAULT_FOLDER, NOT_YET, changed, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshFolders, refreshIndex, stillReading, textPending, withRoom, type AccountIndex, type NoteMeta } from "./core/index";
 import { findFolder, namedBy, rank, relatedNotes, scopeOf, sharedTags, skimNote, titled } from "./core/search";
@@ -216,11 +216,11 @@ const PIXELS = 12_000_000;
 const ANSWER_TIME = 45_000, WRITE_TIME = 5_000;
 // Notes loaded at a time in a read of several.
 const BATCH = 8;
-// The drawing guide, read on request, so sessions that never draw spend no tokens on it.
-const GUIDE = "guide:drawing";
-const NOTE_FORMAT = `A note's first line is its title. Write a well-structured note, using headings from # to ###, markup, highlights, lists, checklists, tables to compare things, math, not tables, for costs and anything calculated, and quotes wherever they help the reader. Empty lines only before headings and to break up long text, none after a heading to keep the note clean and tidy. #word tags the note; add a new one only when asked or for a topic the user keeps returning to. + starts a dashed list. [[Title|note:id]] links a note, its id from search or read; [[Title]] links one made in the same call. On its own line, ![name](url "photo") attaches the main photo of the web page at that url, so a page about the subject is enough; a size may follow, as in "photo small". ![name](address) attaches a file of any type, up to 25 MB, from its own address, the one that downloads it; a smaller version saves faster. A file dropped into the chat doesn't reach the notes: ask the user to add it in Notes. A dead address stays a link, and the rest of the note lands. ![name](url "small|large") shows a page as a preview card; ![name](attachment:id "small|large") shows an attachment in a preview size, copies it into another note or brings a removed one back; PDFs and scans also take "medium". ==text== highlights in orange what must stand out; <mark color="purple|pink|orange|mint|blue"> picks a color. Math replaces a table, with only one = per line: use one-word variables, as name = value with its currency, percentages with % and no thousand separators, then calculate with them, never repeating their numbers. Each calculated answer goes in bold on the line right below its math, as name = result. Written this way the math is live: the user changes one price and Notes recalculates every answer below it. Draw when the user asks or the context requires it. An <svg> on its own lines becomes a drawing; read "${GUIDE}" first. The reply shows it as a picture.`
+// The drawing guide and the key only it names. A new drawing needs the key, so an AI that draws has read the guide, and one that doesn't spends no tokens on it.
+const GUIDE = "guide:drawing", KEY = "kohaku";
+const NOTE_FORMAT = `A note's first line is its title. Write a well-structured note, using headings from # to ###, markup, highlights, lists, checklists, tables to compare things, math, not tables, for costs and anything calculated, and quotes wherever they help the reader. Empty lines only before headings and to break up long text, none after a heading to keep the note clean and tidy. #word tags the note; add a new one only when asked or for a topic the user keeps returning to. + starts a dashed list. [[Title|note:id]] links a note, its id from search or read; [[Title]] links one made in the same call. On its own line, ![name](url "photo") attaches the main photo of the web page at that url, so a page about the subject is enough; a size may follow, as in "photo small". ![name](address) attaches a file of any type, up to 25 MB, from its own address, the one that downloads it; a smaller version saves faster. A file dropped into the chat doesn't reach the notes: ask the user to add it in Notes. A dead address stays a link, and the rest of the note lands. ![name](url "small|large") shows a page as a preview card; ![name](attachment:id "small|large") shows an attachment in a preview size, copies it into another note or brings a removed one back; PDFs and scans also take "medium". ==text== highlights in orange what must stand out; <mark color="purple|pink|orange|mint|blue"> picks a color. Draw when the user asks or the context requires it: read "${GUIDE}" for how. The reply shows the drawing as a picture. Math replaces a table, with only one = per line: use one-word variables, as name = value with its currency, percentages with % and no thousand separators, then calculate with them, never repeating their numbers. Each calculated answer goes in bold on the line right below its math, as name = result. Written this way the math is live: the user changes one price and Notes recalculates every answer below it.`
 const DRAWING_GUIDE = `Draw as a skilled illustrator: bold, expressive and finished in one confident pass.
-- An <svg> on its own lines becomes a drawing the user edits, ${CANVAS} wide.
+- An <svg guide="${KEY}"> on its own lines becomes a drawing the user edits, ${CANVAS} wide. Every new one needs that guide key.
 - Default look until specified: pencil line art, mostly monochrome with one neon accent, in any hue, on what matters most; clean lines of one weight; objects with volume as 3D or isometric wireframes, each at its own unusual product-showcase angle; flat doodles where they suit the subject better, never to save time.
 - Leave the background empty unless the picture needs one, so the note shows through in light and dark modes.
 - Inside a single-color shape or when needed to preserve transparency, erase details with a <mask> so the background shows through for contrast.
@@ -230,6 +230,15 @@ const DRAWING_GUIDE = `Draw as a skilled illustrator: bold, expressive and finis
 - An <image> that a drawing reads with is the user's own photo or shape: keep it as it is, or leave it out to remove it.
 - Text at least 14 tall. Notes paints text under all ink and a <mask> can't cut letters, so leave a shape that holds words, as a button, an outline.
 - Notes inverts lightness in dark mode, so vivid colors near 50% lightness stay put, and light or dark ones swap ends. When colors must stay as drawn, ask the user's theme; for dark put mode="dark" on the svg.`;
+
+const UNGUIDED = `Nothing was saved: a drawing here was made without the drawing guide. Draw it anew by the guide below, then send the whole call again.\n\n${DRAWING_GUIDE}`;
+const GUIDED = new RegExp(`^[^>]*\\sguide\\s*=\\s*["']${KEY}["']`, "i");
+/** Whether a write brings a new drawing without the guide's key. Code read with svg came with the guide, so an edit of it and an svg with its drawing's id pass. */
+function unguided(tool: string, { markdown, body, notes, edits, old, new: fresh }: Record<string, any>): boolean {
+  if (tool !== "create" && tool !== "edit") return false;
+  const list = [edits ?? []].flat(), texts = [markdown, body, ...[notes ?? []].flat(), ...[...list, { old, new: fresh }].filter((e) => !/<svg\b/i.test(e?.old ?? "")).map((e) => e?.new)];
+  return texts.some((t) => typeof t === "string" && drawingsOf(fromMarkdown(t)).some((svg) => !GUIDED.test(svg) && !/^[0-9A-F]{8}-[0-9A-F-]{27}$/i.test(svgId(svg) ?? "")));
+}
 
 // Per account: 120 calls at once, refilling at 60 a minute, at most 1,000 an hour, and a 5 minute pause after the same call fails the same way 5 times in a row.
 const BURST = 120, PER_SECOND = 1, HOURLY = 1_000, REPEATS = 5, PAUSE = 5 * 60_000;
@@ -372,7 +381,7 @@ function buildServer(account: string | null, fits = true): McpServer {
     keepZone(accountId, a[1]?._meta?.["openai/userLocation"]?.timezone);
     const refusal = accessRefusal(accountId) ?? callRefusal(accountId);
     let before: string[] = [];
-    const result = refusal ? fail(refusal) : await calling.run(code, () => earlier(accountId, needsOf(name, a[0] ?? {}), resend).then((left) => { before = left; return handler(...a); }).catch((e) => { const ms = Math.round(performance.now() - t0), why = `crashed ${reason(e instanceof Error ? e.message : String(e))}`; console.error(`[call] ${code} ${name} ${ms}ms ${why}`); calls.add(accountId, name, ms, why); alert(`call ${name}`, e); throw e; }));
+    const result = refusal ? fail(refusal) : unguided(name, a[0] ?? {}) ? fail(UNGUIDED) : await calling.run(code, () => earlier(accountId, needsOf(name, a[0] ?? {}), resend).then((left) => { before = left; return handler(...a); }).catch((e) => { const ms = Math.round(performance.now() - t0), why = `crashed ${reason(e instanceof Error ? e.message : String(e))}`; console.error(`[call] ${code} ${name} ${ms}ms ${why}`); calls.add(accountId, name, ms, why); alert(`call ${name}`, e); throw e; }));
     // Signed out of all devices while the call ran.
     if (!accounts.get(accountId)) return signInAgain();
     const input = a[0] ?? {}, reply = String(result.content[0]?.text ?? "");
@@ -686,6 +695,8 @@ function buildServer(account: string | null, fits = true): McpServer {
         await synced;
         // A search lists its other matches instead of the newest edits.
         if (shownIn) { Object.assign(shownIn, { ids: open, whole }); return { content }; }
+        // Drawings are read as code to be changed, so the guide comes along.
+        if (svg && content.some((c) => c.text?.includes("<svg"))) content.push({ type: "text", text: `\n\n---\n\n${DRAWING_GUIDE}` });
         content.push(...newestEdits(index, open));
         return { content };
       })();

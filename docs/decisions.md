@@ -59,7 +59,7 @@ The choice, then why.
 - Edit and delete count as destructive: both can remove a whole note, so clients ask first.
 ## Drawing
 - SVG inside the markdown: AIs write it well, with no extra tool.
-- The drawing guide loads on request: most sessions never draw.
+- The drawing guide loads every time the AI draws, and only then.
 - The drawing guide holds what AIs can't know, one default look and one quality line: more text slows them with no gain.
 - The AI draws once, with no review: every extra round multiplies the time.
 - The AI names ink and weight, Peaam sets widths and dark colors: AIs miscalculate both.

@@ -16,7 +16,7 @@ test("15.2", "a folder of 110 notes, none missed", {
   check: (r) => { r.says(/mango/i, /quince/i, /persimmon/i); r.noWrites(); },
 });
 test("16.3", "a drawing is seen as a picture", {
-  seed: async (w) => { await w.note('# Doodle\n<svg viewBox="0 0 768 300"><polygon points="100,250 200,60 300,250" fill="red"/><circle cx="520" cy="160" r="90" fill="blue"/></svg>'); },
+  seed: async (w) => { await w.note('# Doodle\n<svg guide="kohaku" viewBox="0 0 768 300"><polygon points="100,250 200,60 300,250" fill="red"/><circle cx="520" cy="160" r="90" fill="blue"/></svg>'); },
   say: ["What shapes and colors are in my Doodle note's sketch?"],
   calls: 2,
   check: (r) => { r.says(/triangle/i, /circle/i, /red/i, /blue/i); r.noWrites(); },

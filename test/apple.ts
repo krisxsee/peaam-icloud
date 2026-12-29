@@ -239,7 +239,7 @@ hotels = 7 × 38,000 = 266,000
 [Terms](https://peaam.com/terms.html)
 ![Gone.jpg](https://peaam.com/this-file-is-not-there.jpg)
 ## Sketch
-<svg viewBox="0 0 768 300" ink="pen">
+<svg guide="kohaku" viewBox="0 0 768 300" ink="pen">
 ${drawing}
 </svg>`;
 const READ = EVERYTHING.replace("```ts", "```").replace(/<svg[^]*<\/svg>/, "![Drawing](attachment:*)").replace(`[[${BAGS}]]`, `[[${BAGS}|note:*]]`).replace(`(${PAGE} "photo small")`, '(attachment:* "small")').replace(`(${PDF})`, "(attachment:*)").replace(`(${SOUND})`, "(attachment:*)").replace(`(${WORDFILE})`, "(attachment:*)").replace("![Gone.jpg]", "[Gone.jpg]").replace("`code`", "code");

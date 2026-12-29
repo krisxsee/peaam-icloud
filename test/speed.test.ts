@@ -33,7 +33,7 @@ test("one account's heavy drawing doesn't slow down another's read (51.4)", asyn
   await heavy.call("search", {});
   const shapes = Array.from({ length: 700 }, (_, i) => `<rect x="${i % 700}" y="${(i * 7) % 1900}" width="60" height="60" fill="#c33"/>`).join("");
   let done = false;
-  const drawing = heavy.call("create", { folder: "Ideas", markdown: `# Blocks\n<svg viewBox="0 0 768 2000">${shapes}</svg>` }).finally(() => { done = true; });
+  const drawing = heavy.call("create", { folder: "Ideas", markdown: `# Blocks\n<svg guide="kohaku" viewBox="0 0 768 2000">${shapes}</svg>` }).finally(() => { done = true; });
   let reads = 0, slowest = 0;
   while (!done) {
     const began = performance.now();

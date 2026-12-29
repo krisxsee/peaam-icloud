@@ -53,13 +53,13 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - A read waits up to 45 seconds for files. A file that comes later is named, and the note still arrives.
 - After the notes come the 3 other shared notes edited last, each with its title, folder and time.
 - `attachments` with ids returns those files alone. With one id, `cursor` is the page to go on from. `false` leaves files out.
-- `svg` returns drawings as code.
+- `svg` returns drawings as code, with the drawing guide after them.
 - `history: true` lists the note's versions, with time and change. `history` with a time reads that version as any note, with the files the note no longer has. Files still in the note are named, and load by id.
 - When a device changed a note since the AI's last write, the read lists those lines until a read has shown the note whole with them, so the AI keeps them and parts texts that ran together. A line whose numbers only changed format, as a device writes its math answers, is not listed.
 - A long note comes in parts of about 40,000 characters, each with the cursor for the next.
 - Several notes share one part with their files. Notes that don't fit whole with their files are named to read next.
 - A folder lists its notes, 100 per page, newest made first, so none is skipped while notes change. Its own path heads the list, and only notes in its subfolders name theirs. Each note is one line: title, time, tags and how many files of each kind, with none of its text.
-- `guide:drawing` returns the drawing guide, with no sign-in.
+- `guide:drawing` returns the drawing guide and its key, with no sign-in. The tool text of create and edit sends the AI there to learn how to draw, and says nothing of svg or the key.
 ### create
 `{markdown? | notes?, folder?}`
 - The first line is the title.
@@ -125,6 +125,7 @@ A note is one markdown document, and each line break is a paragraph. Beyond stan
 - Where markdown would misread a style, it reads as `<b>`, `<i>` or `<s>`.
 ## Drawing
 The guide in `src/mcp.ts` teaches the AI to draw. This is the contract:
+- A new svg is saved only with the guide's key, `guide="…"` on the svg. Without it nothing in the call is saved, and the reply brings the guide. An svg that carries its drawing's id, an edit whose `old` holds the svg and svg code in a code block need no key.
 - An svg becomes a native drawing: one unit a point, 768 wide, as tall as written, growing down to fit. A wider svg shrinks to fit. A drawing with shapes past the page's edge moves and shrinks to fit, and the user's strokes stay.
 - A label stays inside the page and wraps when wider than it.
 - `ink`, `weight`, `stroke-width` and `sway` work on the svg or any element. A fill is colored in with the shape's ink.

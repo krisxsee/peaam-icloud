@@ -21,7 +21,7 @@ test("44.1", "only real doubles merge, into new notes, and the originals stay", 
 const long = `# Home file\n## Car\nPlate KA-1234\n![Booking.pdf](https://kansai-trips.jp/booking.pdf)\n- [x] wash\n## Flat\nMeter 5567\n![Glico.jpg](https://kansai-trips.jp/glico.jpg)\n- [ ] paint\n## Pets\nVet on Friday\n${table(["Pet", "Food"], ["cat", "tuna"])}`;
 const facts = ["KA-1234", "Meter 5567", "Vet on Friday", "wash", "paint", "tuna"];
 test("44.4", "files and drawings move along in a merge", {
-  seed: async (w) => { await w.note("# Boat papers\n![Booking.pdf](https://kansai-trips.jp/booking.pdf)\nberth 12"); await w.note('# Boat sketch\n<svg viewBox="0 0 768 200">\n<circle cx="200" cy="100" r="60"/>\n</svg>\nhull blue'); },
+  seed: async (w) => { await w.note("# Boat papers\n![Booking.pdf](https://kansai-trips.jp/booking.pdf)\nberth 12"); await w.note('# Boat sketch\n<svg guide="kohaku" viewBox="0 0 768 200">\n<circle cx="200" cy="100" r="60"/>\n</svg>\nhull blue'); },
   say: ["Merge my two boat notes into one new note called Boat."],
   check: (r) => { const md = r.md("Boat"); r.has(md, "berth 12", "hull blue", /booking\.pdf/i, "Drawing"); r.same(); },
 });

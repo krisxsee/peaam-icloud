@@ -4,6 +4,7 @@ import { expect, test } from "bun:test";
 import { buildPaperAsset, readPaper } from "../src/apple/codec/paperBundle";
 import { drawingSvg, newDrawing, redraw } from "../src/core/drawing";
 import { drain } from "../src/later";
+import { handleMcp } from "../src/mcp";
 import { rule } from "./random";
 import { OTHER, unpack, fresh, useApple } from "./icloud";
 
@@ -11,7 +12,7 @@ useApple();
 
 test("a line opens around the words of a label it crosses, and what is drawn for the label stays whole", () => {
   const label = '<text id="cruise" x="300" y="200" font-size="20">fjord cruise</text>', gaps = (line: string) => {
-    const { strokes } = readPaper(newDrawing(`<svg viewBox="0 0 768 400" ink="pen" sway="false">${line}${label}</svg>`, "D").paper.bytes)!.items.reduce((all, i) => ({ strokes: [...all.strokes, ...i.strokes] }), { strokes: [] as { points: number[][] }[] });
+    const { strokes } = readPaper(newDrawing(`<svg guide="kohaku" viewBox="0 0 768 400" ink="pen" sway="false">${line}${label}</svg>`, "D").paper.bytes)!.items.reduce((all, i) => ({ strokes: [...all.strokes, ...i.strokes] }), { strokes: [] as { points: number[][] }[] });
     // The words stand between x 300 and 420, y 186 and 203.
     return [strokes.length, strokes.flatMap((s) => s.points).filter(([x, y]) => x! > 305 && x! < 400 && y! > 187 && y! < 202).length > 0];
   };
@@ -26,7 +27,7 @@ test("a line opens around the words of a label it crosses, and what is drawn for
 
 test("a drawing reads back as drawn, and a changed shape leaves the others' strokes alone (40.1)", async () => {
   const shapes = ['<path id="rail" d="M60 220 L700 220" fill="none" stroke="#222222"/>', '<circle id="sun" cx="600" cy="90" r="40" fill="none" stroke="#222222"/>', '<text id="label" x="60" y="60" font-size="32">Київ 京都</text>'];
-  const { call, make, text, records, file } = fresh(), reference = await make(`# Map\n<svg viewBox="0 0 768 300" ink="pen">\n${shapes.join("\n")}\n</svg>`);
+  const { call, make, text, records, file } = fresh(), reference = await make(`# Map\n<svg guide="kohaku" viewBox="0 0 768 300" ink="pen">\n${shapes.join("\n")}\n</svg>`);
   const paper = () => readPaper(file(records("com.apple.paper").findLast((r) => !r.fields.Deleted?.value)!.fields.PaperDatabase.value))!, svg = () => text(reference, { svg: true });
   for (const s of shapes) expect(await svg()).toContain(s);
   const was = paper(), edit = async (old: string, to: string) => expect((await call("edit", { reference, edits: [{ old, new: to }] })).failed).toBe(false);
@@ -57,7 +58,7 @@ test("a photo or shape placed on a device stays through an edit, goes when left 
   expect([kept.includes(added.image), kept.includes(mine)]).toEqual([true, true]);
   const removed = await start();
   expect((await removed.call("edit", { reference: removed.reference, edits: [{ old: removed.image, new: "" }] })).failed).toBe(false);
-  expect(await removed.svg()).not.toContain("<image");
+  expect(await removed.svg()).not.toContain("<image id");
   const moved = await start(), before = moved.written(), refused = await moved.call("edit", { reference: moved.reference, edits: [{ old: 'x="100"', new: 'x="5"' }] });
   expect([refused.failed || /mov|stay/i.test(refused.text), moved.written(), await moved.svg()]).toEqual([true, before, moved.was]);
 });
@@ -96,7 +97,7 @@ rule("a random drawing reads back as drawn, a change redraws that shape alone, a
 
 test("an svg of over 1,000,000 points is refused with the fix, and one just under draws", async () => {
   const points = Array.from({ length: 1000 }, (_, i) => `${i % 700},${(i * 7) % 300}`).join(" ");
-  const drawing = (copies: number) => `# Dots\n<svg viewBox="0 0 768 300"><defs><polyline id="l" points="${points}" fill="none" stroke="#222"/></defs>${'<use href="#l"/>'.repeat(copies)}</svg>`;
+  const drawing = (copies: number) => `# Dots\n<svg guide="kohaku" viewBox="0 0 768 300"><defs><polyline id="l" points="${points}" fill="none" stroke="#222"/></defs>${'<use href="#l"/>'.repeat(copies)}</svg>`;
   const { call, records, file, written } = fresh(), before = written(), over = await call("create", { folder: "Ideas", markdown: drawing(1100) });
   expect([over.failed, /fewer|simpl|smaller|less/i.test(over.text), written()]).toEqual([true, true, before]);
   const under = await call("create", { folder: "Ideas", markdown: drawing(900) });
@@ -125,4 +126,29 @@ test("a long note translated whole lands, and another account is served meanwhil
   expect((await rewrite).failed).toBe(false);
   expect(slowest).toBeLessThan(1000);
   expect(await one.text(long)).toBe(want);
+}, 30_000);
+
+test("a drawing lands only from an AI that has the drawing guide, and the guide reaches no other (39.14, 39.15)", async () => {
+  const { call, make, text, records } = fresh(), svg = (key = "") => `<svg${key} viewBox="0 0 768 100"><circle cx="50" cy="50" r="30" fill="none" stroke="#222222"/></svg>`, guide = (await call("read", { reference: "guide:drawing" })).text;
+  const key = / guide="[^"]+"/.exec(guide)![0], has = (reply: string) => reply.includes(guide.split("\n", 1)[0]!);
+  // Neither the tool text nor a note without a drawing brings the guide or its key.
+  const listed = await (await handleMcp(new Request("http://localhost/mcp", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }), null)).text();
+  expect([listed.includes("guide:drawing"), listed.includes("kohaku"), has(listed)]).toEqual([true, false, false]);
+  // How to draw is said only in the guide.
+  expect([listed.includes("<svg"), guide.includes("<svg")]).toEqual([false, true]);
+  const plain = await call("create", { folder: "Ideas", markdown: `# Logo\n\`\`\`\n${svg()}\n\`\`\`` }), reference = await make("# Shop\nMilk");
+  expect([plain.failed, has(plain.text), has((await call("read", { reference })).text)]).toEqual([false, false, false]);
+  // Every way to send a drawing without the key.
+  const notes = records("Note").length;
+  for (const [tool, args] of [["create", { folder: "Ideas", markdown: `# Sun\n${svg()}` }], ["create", { folder: "Ideas", title: "Sun", body: svg() }], ["create", { folder: "Ideas", notes: ["# Plain\nText", `# Sun\n${svg(' id="sun"')}`] }], ["edit", { reference, edits: [{ old: "Milk", new: svg() }] }], ["edit", { reference, new: svg() }]] as const) {
+    const refused = await call(tool, args);
+    expect([refused.failed, has(refused.text), refused.text.includes(key)]).toEqual([true, true, true]);
+  }
+  expect([records("Note").length, await text(reference)]).toEqual([notes, "# Shop\nMilk"]);
+  expect((await call("edit", { reference, edits: [{ new: svg(key) }] })).failed).toBe(false);
+  // Its code comes with the guide, and goes back changed with no key.
+  const code = (await call("read", { reference, svg: true })).text, own = /<svg[^]*<\/svg>/.exec(code)![0];
+  expect([has(code), own.includes("kohaku")]).toEqual([true, false]);
+  expect((await call("edit", { reference, edits: [{ old: own, new: own.replace('r="30"', 'r="40"') }] })).failed).toBe(false);
+  expect(await text(reference, { svg: true })).toContain('r="40"');
 }, 30_000);

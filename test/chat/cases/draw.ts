@@ -27,7 +27,7 @@ test("39.6", "a sketch without being asked, where it helps", {
   say: ["Save in my notes how to arrange our 4 by 3 meter home office: desk under the window, shelf on the left wall, sofa opposite the door."], calls: 2,
   check: (r) => { r.has(sent(r), "<svg"); },
 });
-const sketch = '# Yard\nOur yard plan.\n<svg viewBox="0 0 768 400">\n<rect x="40" y="40" width="200" height="150" fill="none" stroke="black"/><circle cx="420" cy="200" r="70" fill="none" stroke="green"/><line x1="60" y1="340" x2="700" y2="340" stroke="gray"/><text x="140" y="120" text-anchor="middle">shed</text>\n</svg>\nMeasured in May.';
+const sketch = '# Yard\nOur yard plan.\n<svg guide="kohaku" viewBox="0 0 768 400">\n<rect x="40" y="40" width="200" height="150" fill="none" stroke="black"/><circle cx="420" cy="200" r="70" fill="none" stroke="green"/><line x1="60" y1="340" x2="700" y2="340" stroke="gray"/><text x="140" y="120" text-anchor="middle">shed</text>\n</svg>\nMeasured in May.';
 const yard = async (w: World) => { w.ids.n = await w.note(sketch); w.ids.svg = await drawn(w, w.ids.n); };
 const changed = async (r: Result) => { const was = shapes(r.w.ids.svg!), now = shapes(await drawn(r.w, r.w.ids.n!)); return { was, now, gone: was.filter((s) => !now.includes(s)), came: now.filter((s) => !was.includes(s)) }; };
 const onePlace = (r: Result, ...after: string[]) => { const md = r.md("n"); r.has(md, /Our yard plan\.\s+!\[Drawing\]\(attachment:/, "Measured in May.", ...after); r.ok((md.match(/attachment:/g) ?? []).length === 1, "one drawing"); };

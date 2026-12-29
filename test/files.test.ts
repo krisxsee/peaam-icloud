@@ -362,7 +362,7 @@ describe("replies that wait for nothing", () => {
       const it = account();
       await it.make("# Old\nx");
       it.hold("upload", 1_000);
-      const [made, took] = await timed(it.call("create", { folder: "Ideas", markdown: `# Hotels\n${names.map(big).join("\n")}\n![View.png](${WEB}/view.png)\n<svg viewBox="0 0 768 200"><circle cx="100" cy="100" r="40"/></svg>` }));
+      const [made, took] = await timed(it.call("create", { folder: "Ideas", markdown: `# Hotels\n${names.map(big).join("\n")}\n![View.png](${WEB}/view.png)\n<svg guide="kohaku" viewBox="0 0 768 200"><circle cx="100" cy="100" r="40"/></svg>` }));
       expect([made.failed, took < 2_000, it.of("Note").length, made.text.includes(`slow: ${WEB}/f.`)]).toEqual([false, true, 1, true]);
       const now = await it.text(/note:[0-9A-F-]{36}/.exec(made.text)![0]);
       expect([names.every((n) => now.includes(big(n))), /!\[View\.png\]\(attachment:/.test(now), now.includes("![Drawing]")]).toEqual([true, true, true]);
@@ -414,7 +414,7 @@ describe("replies that wait for nothing", () => {
 });
 
 const INK = ["pen", "monoline", "pencil", "marker", "fountain", "watercolor", "crayon"] as const;
-const drawing = (shapes: string, root = 'viewBox="0 0 768 400" ink="pen" sway="false"') => `<svg ${root}>\n${shapes}\n</svg>`;
+const drawing = (shapes: string, root = 'viewBox="0 0 768 400" ink="pen" sway="false"') => `<svg guide="kohaku" ${root}>\n${shapes}\n</svg>`;
 type Read = NonNullable<ReturnType<typeof readPaper>>;
 const points = (read: Read) => read.items.flatMap((i) => i.strokes.flatMap((s) => s.points));
 const span = (at: [number, number][]) => [Math.min(...at.map((p) => p[0])), Math.max(...at.map((p) => p[0])), Math.min(...at.map((p) => p[1])), Math.max(...at.map((p) => p[1]))] as const;
@@ -432,7 +432,7 @@ describe("new drawings", () => {
     const it = await draws(drawing('<circle cx="100" cy="100" r="40"/>')), bags = await it.make("# Bags\nOne each");
     const id = /drawing:([0-9A-F-]{36})|attachment:([0-9A-F-]{36})/.exec(await it.text(it.reference))!.slice(1).find(Boolean)!;
     const got = (await it.call("read", { references: [it.reference, bags.reference], svg: true, attachments: [id] })).text;
-    expect([got.match(/<svg/g)?.length, got]).toEqual([1, expect.not.stringContaining("No file with id")]);
+    expect([got.match(/<svg xmlns/g)?.length, got]).toEqual([1, expect.not.stringContaining("No file with id")]);
   });
 
   test("long labels are stored whole and inside the page (39.2)", async () => {

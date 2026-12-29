@@ -512,7 +512,7 @@ describe.skipIf(!existsSync(FILE))("written through the tools, as a device write
   const drawn = async (names: string[]) => {
     const dev = device(), it = account(dev.saved.owner), was = inks(sketch(dev).records);
     const lines = names.flatMap((ink, i) => ["thin", "medium", "thick"].map((weight, j) => ({ ink, color: [48 + i * 24, 64 + j * 64, 32].map((v) => v.toString(16).padStart(2, "0")).join(""), weight, x: 60 + j * 150, y: 40 + i * 30 })));
-    await it.make(`# Inks\n<svg viewBox="0 0 768 300">\n${lines.map((l) => `<path d="M${l.x} ${l.y} L${l.x + 120} ${l.y}" fill="none" stroke="#${l.color}" ink="${l.ink}" weight="${l.weight}"/>`).join("\n")}\n</svg>`);
+    await it.make(`# Inks\n<svg guide="kohaku" viewBox="0 0 768 300">\n${lines.map((l) => `<path d="M${l.x} ${l.y} L${l.x + 120} ${l.y}" fill="none" stroke="#${l.color}" ink="${l.ink}" weight="${l.weight}"/>`).join("\n")}\n</svg>`);
     const [made] = it.of("Attachment", "com.apple.paper"), mine = inks(records(it.file(made.fields.PaperDatabase.value)));
     const wrong = lines.flatMap((line) => {
       const own = mine.filter((s) => s.color === line.color), theirs = was.filter((s) => s.ink === INKS[line.ink]), label = `${line.ink} ${line.weight}`;
@@ -537,7 +537,7 @@ describe.skipIf(!existsSync(FILE))("written through the tools, as a device write
   test("a drawing with the 2023 inks names the Notes version that opens it, as the device's does (39.8)", async () => {
     const dev = device(), it = account(dev.saved.owner);
     const lines = ["fountain", "monoline", "crayon", "watercolor"].map((ink, i) => `<path d="M60 ${40 + i * 30} L300 ${40 + i * 30}" fill="none" stroke="#000000" ink="${ink}" weight="medium"/>`);
-    await it.make(`# Newer inks\n<svg viewBox="0 0 768 200">\n${lines.join("\n")}\n</svg>`);
+    await it.make(`# Newer inks\n<svg guide="kohaku" viewBox="0 0 768 200">\n${lines.join("\n")}\n</svg>`);
     const [made] = it.of("Attachment", "com.apple.paper"), newer = (r: any) => JSON.parse(Buffer.from(r.fields.MetadataData.value, "base64").toString()).hasNewInks2023Key;
     expect(newer(sketch(dev).theirs)).toBe(true);
     // 13 is the version apple.md gives for that key.
@@ -568,7 +568,7 @@ describe.skipIf(!existsSync(FILE))("written through the tools, as a device write
     // A record that names the font is a text box. Its words are the user's, so they are read from the note.
     const theirs = sketch(dev).records.filter((d) => Buffer.from(d).includes("Helvetica")).map((d) => paths(d));
     expect(theirs.length).toBe(3);
-    const note = await it.make(`# Text\n<svg viewBox="0 0 768 200">\n<text id="long" x="60" y="100" font-size="16">${LONG}</text>\n</svg>`);
+    const note = await it.make(`# Text\n<svg guide="kohaku" viewBox="0 0 768 200">\n<text id="long" x="60" y="100" font-size="16">${LONG}</text>\n</svg>`);
     const paper = () => it.of("Attachment", "com.apple.paper").findLast((r) => !r.fields.Deleted?.value);
     const check = (words: string) => {
       const mine = box(records(it.file(paper().fields.PaperDatabase.value)), words);

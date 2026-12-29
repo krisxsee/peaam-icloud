@@ -188,7 +188,7 @@ describe("private folders", () => {
     const maker = cloud("maker"), user = cloud("keeper");
     maker.folder("Away");
     await maker.tick("Away");
-    const made = /note:([0-9A-Fa-f-]{36})/.exec((await maker.call("create", { folder: "folder:Away", markdown: '# Zanzibar\nquokka under the stairs #wombat\n<svg viewBox="0 0 768 100"><rect x="10" y="10" width="50" height="50" fill="#c33"/></svg>' })).text)![1]!;
+    const made = /note:([0-9A-Fa-f-]{36})/.exec((await maker.call("create", { folder: "folder:Away", markdown: '# Zanzibar\nquokka under the stairs #wombat\n<svg guide="kohaku" viewBox="0 0 768 100"><rect x="10" y="10" width="50" height="50" fill="#c33"/></svg>' })).text)![1]!;
     await sleep(200);
     user.folder("Home");
     user.folder("Vault");
@@ -246,7 +246,7 @@ describe("private folders", () => {
   test("unticking a folder takes its text and earlier versions off Peaam's disk (56.3)", async () => {
     const user = await tree("unkept"), id = await secretIn(user);
     const read = async (args: object = {}) => (await user.call("read", { reference: `note:${id}`, ...args })).text;
-    const version = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/.exec((await user.call("edit", { reference: `note:${id}`, edits: [{ old: "stairs", new: 'porch\n<svg viewBox="0 0 768 100"><rect x="10" y="10" width="50" height="50" fill="#c33"/></svg>' }] })).text)![0];
+    const version = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/.exec((await user.call("edit", { reference: `note:${id}`, edits: [{ old: "stairs", new: 'porch\n<svg guide="kohaku" viewBox="0 0 768 100"><rect x="10" y="10" width="50" height="50" fill="#c33"/></svg>' }] })).text)![0];
     expect(await read({ history: true })).toContain(version);
     const keys = () => db.query<{ key: string }, [string, string]>("SELECT key FROM kept WHERE account_id = ? AND instr(key, ?)").all(user.id, id).map((r) => r.key);
     await read({ svg: true });

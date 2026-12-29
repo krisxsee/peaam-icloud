@@ -295,7 +295,7 @@ describe("search", () => {
       audio: await one("c.mp3", "public.mp3"),
       video: await one("d.mp4", "public.mpeg-4"),
       file: await one("e.zip", "public.zip-archive"),
-      drawing: await user.make('# Sketch\n<svg viewBox="0 0 768 100"><circle cx="50" cy="50" r="30" stroke="#222" fill="none"/></svg>'),
+      drawing: await user.make('# Sketch\n<svg guide="kohaku" viewBox="0 0 768 100"><circle cx="50" cy="50" r="30" stroke="#222" fill="none"/></svg>'),
     };
     await user.make("# Plain\nwords only, with a [link](https://peaam.com)");
     for (const [type, id] of Object.entries(want)) expect([type, ids((await user.call("search", { type })).text)]).toEqual([type, [id]]);
@@ -363,7 +363,7 @@ describe("read", () => {
   });
 
   test("a drawing in a note, and a PDF page of drawings, come as pictures (16.3)", async () => {
-    const user = cloud(), drawn = await user.make('# Sketch\n<svg viewBox="0 0 768 200"><rect x="40" y="40" width="200" height="100" fill="#d22" stroke="#222"/></svg>');
+    const user = cloud(), drawn = await user.make('# Sketch\n<svg guide="kohaku" viewBox="0 0 768 200"><rect x="40" y="40" width="200" height="100" fill="#d22" stroke="#222"/></svg>');
     const sketch = images((await user.call("read", { reference: `note:${drawn}` })).blocks);
     expect(sketch).toHaveLength(1);
     const { data, info } = await sharp(Buffer.from(sketch[0]!.data!, "base64")).flatten({ background: "#fff" }).raw().toBuffer({ resolveWithObject: true });
