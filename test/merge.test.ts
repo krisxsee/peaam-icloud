@@ -63,10 +63,12 @@ describe("merge", () => {
     const ids = base.flatMap((l) => token(l) ?? []);
     for (const id of ids) {
       const stayed = lines(user.out, id).length, wants = lines(ai.out, id).length, there = lines(got, id).length, mine = user.edited.get(id), theirs = ai.edited.get(id);
-      if (!stayed && there) fail(`${id}, which the user deleted, is back.`);
-      if (stayed && wants && there !== 1) fail(`${id}, which nobody removed, is there ${there} times.`);
+      // A reworded line out of its place is two lines, and both may stand. Which of two swapped lines moved is anyone's guess.
+      const two = (user.moves || ai.moves) && (mine !== undefined || theirs !== undefined);
+      if (!stayed && there && !two) fail(`${id}, which the user deleted, is back.`);
+      if (stayed && wants && there !== 1 && !(two && (there === 2 || lines(ai.out, id).some((l) => named("ai", l))))) fail(`${id}, which nobody removed, is there ${there} times.`);
       if (stayed && !wants && !user.moves && !user.touched.has(id) && there && !kept.some((k) => [...k.user, ...k.ai].some((l) => token(l) === id))) fail(`${id}, which the AI removed, stayed silently.`);
-      if (mine && theirs && user.out.includes(mine) && ai.out.includes(theirs) && !(named("user", mine) && named("ai", theirs))) fail(`Both changed ${id}, and the reply doesn't show both.`);
+      if (mine && theirs && !two && user.out.includes(mine) && ai.out.includes(theirs) && !(named("user", mine) && named("ai", theirs))) fail(`Both changed ${id}, and the reply doesn't show both.`);
     }
     // Which of two swapped lines moved is anyone's guess, so order counts where nobody moved any.
     const calm = ids.filter((id) => !user.touched.has(id) && !ai.touched.has(id));
@@ -116,6 +118,14 @@ describe("merge", () => {
       const { markdown, kept } = merge(base.split(" "), user.split(" "), ai.split(" "), []), got = markdown.split("\n").join(" ");
       expect([base, user, ai, got, kept.some((k) => k.ai.includes(moved))]).toEqual([base, user, ai, want, true]);
     }
+  });
+  test("the same line is the same place: one moved and reworded stands beside the user's, and a clash shows the user's line from that place (29.2)", () => {
+    const apart = merge(["Milk", "Bread", "Eggs"], ["Milk 2 l", "Bread", "Eggs"], ["Bread", "Eggs", "Milk 3 l"], []);
+    expect(apart.markdown.split("\n")).toEqual(["Milk 2 l", "Bread", "Eggs", "Milk 3 l"]);
+    // The user's new line further down reads more like the old one than what took its place.
+    const base = ["Call the bank", "Step", "Pay rent"], user = ["Dinner at 7", "Step", "Call the bank soon"], ai = ["Dinner at 8", "Step", "Pay rent"];
+    const { markdown, kept } = merge(base, user, ai, []);
+    expect([markdown.split("\n"), kept]).toEqual([user, [{ user: ["Dinner at 7"], ai: ["Dinner at 8"] }]]);
   });
   test("a table both changed, which the AI also moved, stands once as the user has it where the AI put it, and the reply shows the AI's", () => {
     const [milk, eggs, tea] = ["| Milk | 1 |", "| Eggs | 6 |", "| Tea | 3 |"] as const, ai = [...HEAD, "| Milk | 2 |", eggs];
@@ -208,9 +218,11 @@ describe("numbered lists", () => {
     const named = (side: "user" | "ai", t: string) => kept.some((k) => k[side].some((l) => plain(l) === t));
     for (const t of user.wrote) if (count(t) !== 1) fail(`The user's "${t}" isn't there once.`);
     for (const t of ai.wrote) if (count(t) !== 1 && !named("ai", t)) fail(`The AI's "${t}" left silently.`);
-    for (const t of user.gone) if (has(t)) fail(`${t}, which the user removed, is back.`);
+    // A reworded item out of its place is two items, and both may stand.
+    const two = (t: string) => (user.moves || ai.moves) && (user.edited.has(t) || ai.edited.has(t));
+    for (const t of user.gone) if (has(t) && !two(t)) fail(`${t}, which the user removed, is back.`);
     for (const t of ai.gone) if (!user.moves && !user.gone.includes(t) && !user.touched.has(t) && has(t) && !kept.some((k) => [...k.user, ...k.ai].some((l) => id(l) === t))) fail(`${t}, which the AI removed, stayed silently.`);
-    for (const [t, mine] of user.edited) { const theirs = ai.edited.get(t); if (theirs && user.out.includes(mine) && ai.out.includes(theirs) && !(named("user", mine) && named("ai", theirs))) fail(`Both changed ${t}, and the reply doesn't show both.`); }
+    for (const [t, mine] of user.edited) { const theirs = ai.edited.get(t); if (theirs && !two(t) && user.out.includes(mine) && ai.out.includes(theirs) && !(named("user", mine) && named("ai", theirs))) fail(`Both changed ${t}, and the reply doesn't show both.`); }
     const all = items.map((t) => id(t)!), calm = all.filter((t) => !user.touched.has(t) && !ai.touched.has(t));
     for (const t of calm) if (has(t) !== 1) fail(`${t}, which nobody touched, is there ${has(t)} times.`);
     if (!user.moves && !ai.moves && got.map(id).filter((t) => t && calm.includes(t)).join() !== calm.join()) fail("Untouched items changed place.");

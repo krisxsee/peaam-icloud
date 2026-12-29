@@ -25,6 +25,7 @@ The choice, then why.
 - Markdown in and out: every AI knows it.
 - Write only what changed: markdown can't hold everything a note has, so saving the whole note would lose the rest.
 - When the user and the AI change one note, both changes are merged, and the user's wins on the same line: refusing would make the AI read and send again.
+- The same line means the same place: a guess by similar words named the wrong line in replies, while a line that stands twice is seen and removed.
 - A whole rewrite merges from the text it was written from, which the number in the note's reference names: Peaam can't tell chats apart, and merged from another chat's read, a rewrite takes out lines its own chat never saw.
 - A rewrite that names no read is refused: sending it again costs time, a wrong guess costs the user's lines.
 - A change is answered before its pictures and files reach Apple and before Apple saves it: uploads take seconds, and the user feels every one. The next call waits for the save, so the AI never reads old text.

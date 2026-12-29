@@ -122,8 +122,6 @@ export function blocks(lines: readonly string[], tables: readonly Line[][]): str
   return out;
 }
 
-// Pairs of blocks past which a rewritten stretch counts as one change.
-const MOST_PAIRS = 1_000;
 /** A change to blocks as they were: [start, end) become `to`. */
 type Change = { start: number; end: number; to: string[] };
 /** Lines the user changed since the read. */
@@ -186,31 +184,16 @@ export function versionOf(text: string, from: readonly string[], start: number):
   return best;
 }
 
-// The old blocks and the new ones that are versions of them, in order: the most alike pair first, and no two pairs crossing. A block already in the note is itself, moved, never a version of another.
-function pairs(olds: string[], news: string[], had: ReadonlySet<string>): [number, number][] {
-  const alike = news.flatMap((text, k) => had.has(text) ? [] : olds.flatMap((old, at) => {
-    const like = isTable(text) || isTable(old) ? Number(isTable(text) && isTable(old)) : likenessTo(text)(old);
-    return like >= 0.3 ? [{ at, k, like }] : [];
-  }));
-  const out: [number, number][] = [];
-  for (const { at, k } of alike.sort((a, b) => b.like - a.like)) if (out.every(([i, j]) => (at - i) * (k - j) > 0)) out.push([at, k]);
-  return out.sort((a, b) => a[0] - b[0]);
-}
-
-// What `to` changes in `from`, block by block: in a stretch that grew or shrank, each new block meets the old one it is a version of.
+// What `to` changes in `from`, by place: lines rewritten in a row are one change, and the empty lines after them another.
 function changes(from: string[], to: string[]): Change[] {
-  const had = new Set(from);
-  return inPlace(from, diff(from, to).filter((p) => !p.same).flatMap(({ at: offset, olds, news }) => {
-    const out: Change[] = [];
-    let i = 0, j = 0;
-    const until = (oldEnd: number, newEnd: number) => {
-      if (oldEnd - i === newEnd - j) for (; i < oldEnd; i++, j++) { if (olds[i] !== news[j]) out.push({ start: offset + i, end: offset + i + 1, to: [news[j]!] }); }
-      else out.push({ start: offset + i, end: offset + oldEnd, to: news.slice(j, newEnd) });
-      [i, j] = [oldEnd, newEnd];
-    };
-    if (olds.length * news.length <= MOST_PAIRS) for (const [at, k] of pairs(olds, news, had)) { until(at, k); until(at + 1, k + 1); }
-    until(olds.length, news.length);
-    return out;
+  const empty = (b?: string) => b !== undefined && !b.trim();
+  return inPlace(from, diff(from, to).filter((p) => !p.same).flatMap(({ at, olds, news }) => {
+    let [end, last] = [olds.length, news.length];
+    while (empty(olds[end - 1])) end--;
+    while (empty(news[last - 1])) last--;
+    if (!end || !last) return [{ start: at, end: at + olds.length, to: news }];
+    const rest = { start: at + end, end: at + olds.length, to: news.slice(last) };
+    return [{ start: at, end: at + end, to: news.slice(0, last) }, ...(same(olds.slice(end), rest.to) ? [] : [rest])];
   }));
 }
 
@@ -261,30 +244,7 @@ function weave(base: string[], now: string[], ai: string[]): { out: string[]; ke
   const keptBy = new Map<Change, Kept>();
   const user: Report[] = [];
   // A line the AI moved and the user changed, moved or removed stays as the user has it.
-  let mine = changes(base, ai);
-  const stay = new Set<number>(), had = new Set(base), homes = new Map<string, number>();
-  // The base line each new line is a version of, worked out once per line.
-  const homeOf = (l: string) => homes.get(l) ?? homes.set(l, versionOf(l, base, 0)).get(l)!;
-  /** What a side turned a line into, when that side took the line from its place, and whether it put it elsewhere. */
-  const became = (side: Change[], i: number) => {
-    const at = side.find((c) => c.start <= i && i < c.end);
-    if (!at || at.to.includes(base[i]!)) return null;
-    // Of the new lines closer to this one than to any other.
-    const fresh = side.flatMap((c) => c.to).filter((l) => !had.has(l) && !isTable(l) && homeOf(l) === i), line = fresh[versionOf(base[i]!, fresh, 0)];
-    return { at, line, moved: line !== undefined && !at.to.includes(line) };
-  };
-  // A line both changed, and either moved, stands once as the user has it.
-  base.forEach((line, i) => {
-    if (!line.trim() || isTable(line)) return;
-    const theirs = became(users, i), own = theirs && became(mine, i);
-    // Both made it the same line, and the AI moved it: it stands once, where the user has it.
-    if (theirs && own?.moved && own.line === theirs.line) { mine = mine.map((m) => ({ ...m, to: m.to.filter((l) => l !== own.line) })); stay.add(i); return; }
-    if (!theirs || !own || own.line === undefined || own.line === theirs.line || !(own.moved || theirs.moved)) return;
-    mine = mine.map((m) => ({ ...m, to: m.to.filter((l) => l !== own.line) }));
-    stay.add(i);
-    clashed.add(theirs.at);
-    kept.push({ user: flat(theirs.line === undefined ? [] : [theirs.line]), ai: flat([own.line]) });
-  });
+  const mine = changes(base, ai), stay = new Set<number>();
   const added = new Set(mine.flatMap((m) => m.to));
   for (const m of mine) for (let i = m.start; i < m.end; i++) {
     const line = base[i]!, u = line.trim() && added.has(line) && users.find((c) => c.start <= i && i < c.end);
@@ -319,26 +279,11 @@ function weave(base: string[], now: string[], ai: string[]): { out: string[]; ke
   }
   // A line the AI moved to a place that gave way stays where it was.
   const homeless = new Set(dropped.flatMap((m) => m.to).filter((line) => line.trim() && !landed.some((m) => m.to.includes(line))));
-  // Also one it rewrote on the way: it stays as it was, shown with what didn't land.
-  base.forEach((line, i) => {
-    const b = became(mine, i);
-    if (!b?.moved || !dropped.some((m) => m.to.includes(b.line!)) || became(users, i)) return;
-    homeless.add(line);
-    kept.find((k) => k.ai.includes(b.line!))?.user.push(...flat([line]));
-  });
   const home = new Set(landed.flatMap((m) => Array.from({ length: m.end - m.start }, (_, k) => m.start + k)).filter((i) => homeless.has(base[i]!)));
   if (home.size) landed = without(landed, home, base);
   // One it moved elsewhere leaves its old place, also when the rest of the change there gave way.
   const twice = landed.flatMap((m) => m.to);
   for (const m of dropped) landed.push(...alone(m).filter(({ start }) => base[start]!.trim() && twice.includes(base[start]!)));
-  // One it moved and rewrote doesn't land beside itself when its old place gave way.
-  base.forEach((line, i) => {
-    const b = became(mine, i), takes = (c: Change) => c.start <= i && i < c.end && !c.to.includes(line);
-    const into = b?.moved && landed.find((c) => c.to.includes(b.line!));
-    if (!into || users.some(takes) || landed.some(takes)) return;
-    into.to = into.to.filter((l) => l !== b!.line);
-    kept.push({ user: flat([line]), ai: flat([b!.line!]) });
-  });
   // A line both added stands once, where the AI put it.
   for (const u of users) {
     if (clashed.has(u)) continue;
