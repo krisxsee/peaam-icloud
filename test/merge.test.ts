@@ -249,7 +249,7 @@ async function chat(name: string, markdown: string) {
   };
   const made = await call("create", { folder: "Ideas", markdown }), reference = `note:${/note:([0-9A-F-]{36})/.exec(made)![1]}`;
   /** The note as the AI reads it, without what the reply puts around it, under the reference that reply gives. */
-  const shown = async () => { const text = await call("read", { reference }); return { reference: /^reference: (\S+)$/m.exec(text)![1]!, text: text.slice(text.search(/^# /m)).split(/\n+An earlier change|\n+Notes given in full/)[0]!.trimEnd() }; };
+  const shown = async () => { const text = await call("read", { reference }); return { reference: /^reference: (\S+)$/m.exec(text)![1]!, text: text.slice(text.search(/^# /m)).split(/\n+An earlier change/)[0]!.trimEnd() }; };
   const read = async () => (await shown()).text;
   /** The user changes the note's words on a phone, and Peaam sees it on its next look, a second later. */
   async function phone(change: (lines: string[]) => string[]) {

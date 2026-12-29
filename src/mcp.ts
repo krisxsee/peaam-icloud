@@ -311,7 +311,6 @@ const needsOf = (tool: string, input: Record<string, unknown>): Needs => {
 };
 const FOR_CALLS = "The times are for your calls, not for the user.";
 const ON_ITS_WAY = "Apple is saving this now. If it fails, the reply to your next call says so.";
-const AGAIN = "Notes given in full are as they stand now, so answer from them; read a listed note before you answer about it. When the user writes next, call again before you answer, even for a quick follow-up, a sum or a note you just wrote: the user edits in between.";
 
 /** Without an account the tools are listed and each asks to sign in. Without room in memory each asks to try again. */
 function buildServer(account: string | null, fits = true): McpServer {
@@ -391,9 +390,8 @@ function buildServer(account: string | null, fits = true): McpServer {
     else console.info(line);
     if (name !== "report_problem") remember(accountId, `${name} ${ms}ms ${result.isError ? `refused (${refusalKind(reply)})` : "ok"} ${ids}`.trimEnd());
     if (!refusal) before.unshift(...news(accountId, `${JSON.stringify(input)} ${result.content.map((c) => c.text ?? "").join("")}`));
-    // AIs follow the reply at hand more closely than the server instructions.
     // Another chat may get news of an earlier change, so that names no read.
-    const last = [...before.map(unread), ...(result.isError || name === "report_problem" ? [] : [AGAIN])];
+    const last = before.map(unread);
     const content = [...result.content, ...last.map((text) => ({ type: "text" as const, text: `\n\n${text}` }))];
     if (CALL_LOG) appendFileSync(CALL_LOG, JSON.stringify({ at: new Date().toISOString(), code, tool: name, ms, isError: !!result.isError, input, content }) + "\n");
     return { ...result, content };
@@ -813,7 +811,7 @@ function buildServer(account: string | null, fits = true): McpServer {
     "edit",
     {
       title: "Edit notes",
-      description: `Change notes. markdown is the whole note as it should read. edits change parts of it.\n\n${NOTE_FORMAT}`,
+      description: "Change notes. markdown is the whole note as it should read. edits change parts of it. Both take the markdown create takes.",
       inputSchema: {
         reference: z.string().optional().describe("note:<id> or the note's title."),
         references,

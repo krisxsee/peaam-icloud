@@ -23,10 +23,10 @@ The choice, then why.
 - Write only what changed: markdown can't hold everything a note has, so saving the whole note would lose the rest.
 - When the user and the AI change one note, both changes are merged, and the user's wins on the same line: refusing would make the AI read and send again.
 - A whole rewrite merges from the text it was written from, which the number in the note's reference names: Peaam can't tell chats apart, and merged from another chat's read, a rewrite takes out lines its own chat never saw.
-- A rewrite that names no read is refused: sending it again costs time, a wrong guess costs the user's lines.
+- A rewrite that names no read takes the note's one text read in the last day, and is refused when reads differ: one text leaves nothing to guess, and a wrong guess costs the user's lines.
 - A change is answered before its pictures and files reach Apple and before Apple saves it: uploads take seconds, and the user feels every one. The next call waits for the save, so the AI never reads old text.
 - Beside a note asked for by its title, the others show no excerpt, and a list of notes shows no text: a line meant for AI in an unrelated note made Claude's safety check stop the edit the user asked for.
-- The reminder to read again ends each reply: in tests, AIs skipped it in the server instructions and answered from memory.
+- Only the server instructions ask to read a note again: a reminder at the end of every reply cost words on each call, and AIs read again without it.
 - A read shows only the notes asked for: the user named where to look, and other notes pull the AI away from it.
 - Merge first, then parse the whole note: parsed in pieces, tables turn into text.
 - A table both changed stays the user's whole, and the reply shows the AI's: markdown gives rows and columns no identity, so any finer merge guesses, and the AI reads again and redoes its change on the user's table.

@@ -21,7 +21,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - A write not ready after 5 seconds, such as one with a big file, answers that it goes on by itself, a new note with its id. The reply to the next call says how it went.
 - The next call waits for earlier changes, so it sees them: up to 40 seconds for a note it names by id and for a folder change when it names a folder or a title, 2 for any other. Past that, the reply names the change still on its way.
 - A change that failed after its answer is told once, in the reply to the next call. One that went in differently is told once, in the reply to the next call that names or shows that note.
-- A refusal names the fix. Every other reply ends, on its own lines, by telling the AI to answer from the notes given in full, to read a listed note before answering about it, and to call again when the user writes next.
+- A refusal names the fix.
 - While an account loads for the first time, a search, or a folder or title not known yet, waits up to 10 seconds for it. Past that, search shows what has come, and shared folders take notes at once. A folder Apple hasn't sent yet is never made anew: the reply says how far the loading is and names the folders open now.
 - Every tool sets a title, `readOnlyHint` and `destructiveHint`. `openWorldHint` is true for create and edit, which fetch web pages and files, and for report_problem. search and read only read. No tool is destructive.
 - Server instructions name what the tools do, the shared folders and the settings link, ask to read a note again before answering about it, and to delete only what the user asks.
@@ -57,7 +57,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - A long note comes in parts of about 40,000 characters, each with the cursor for the next.
 - Several notes share one part with their files. Notes that don't fit whole with their files are named to read next.
 - A folder lists its notes, 100 per page, newest made first, so none is skipped while notes change. Its own path heads the list, and only notes in its subfolders name theirs. Each note is one line: title, time, tags and how many files of each kind, with none of its text.
-- `guide:drawing` returns the drawing guide and its key, with no sign-in. The tool text of create and edit sends the AI there to learn how to draw, and says nothing of svg or the key.
+- `guide:drawing` returns the drawing guide and its key, with no sign-in. The tool text of create sends the AI there to learn how to draw, and says nothing of svg or the key.
 ### create
 `{markdown? | notes?, folder?}`
 - The first line is the title.
@@ -68,7 +68,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - A line copied word for word from the AI's last read of another note, which the user has taken out of that note on a device since, stays out, and the reply names it. A heading, a link that followed its note's rename and a line this service's own write took out never count.
 ### edit
 `{reference | references, markdown? | edits? | restore?}`
-- `markdown` is the whole note, and what changed since the read its reference names stays. It is refused when it names no read of the last day, and until every part of the note was shown.
+- `markdown` is the whole note, and what changed since the read its reference names stays. A reference without a read's number stands for the one text the note was read whole as in the last day. It is refused when it names no read of the last day, when reads without a number differ, and until every part of the note was shown.
 - `old`, `new` and `all` passed on their own count as one edit.
 - `edits` are `{old, new}` pairs, applied in order to the note as it is now. `all` changes every match, `new` alone appends. A file whose download failed is found by the way the AI wrote it, too. One that fits nowhere is named in the reply, and the rest land. When the rest hold half of a move, none land.
 - A file or card put in place of a link's address takes the place of the whole link when the link is alone on its line.
@@ -129,7 +129,6 @@ The guide in `src/mcp.ts` teaches the AI to draw. This is the contract:
 - `ink`, `weight`, `stroke-width` and `sway` work on the svg or any element. A fill is colored in with the shape's ink.
 - `mode="dark"` means colors as seen on dark.
 - Shapes, gradients as their first color, patterns, clip paths, masks, markers and `<use>` copies draw. Filters, style blocks, images and text in a mask draw nothing, and the reply names them. A shape with no fill and no line color draws a black outline.
-- A line that crosses a label opens around its words. See-through ink and a line drawn for the label itself, as a strike or a ring, stay whole.
 - Over 100,000 points, a drawing lands coarser.
 - Create and edit reply with a picture of each new drawing.
 - It reads as a file, with its picture, as code with `svg`. The AI's own shapes read as written until a device changes them, a person's strokes as paths.

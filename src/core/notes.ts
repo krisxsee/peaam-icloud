@@ -306,8 +306,8 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
   const d = await decode(client, index, record, related, drawn);
   const copies = handedOut(accountId, noteId), alike = (c: string) => (drawn ? withDrawings(c, [...copies, d.markdown]) : toMarkdown(c)), copied = copies.map(alike);
   const whole = wholeReads(accountId, noteId), asks = asksOf(input);
-  // The text this chat read whole. Chats look the same, so only the number in the reference tells.
-  const from = input.read ? wholeReads(accountId, noteId, input.read)[0] : undefined;
+  // The text this chat read whole. Chats look the same, so the number in the reference tells, or there being one text read.
+  const from = input.read ? wholeReads(accountId, noteId, input.read)[0] : whole.length === 1 ? whole[0] : undefined;
   const unchanged = async (summary: string): Promise<WriteResult> => { handOut(accountId, noteId, d.markdown); return { id: noteId, changed: false, summary, title: d.classified.titleLine }; };
   if (d.readOnly || !d.layout) throw new EditRefused(`This note is read-only here: ${d.readOnly ?? "its content has no markdown form"}. Edit it in Apple Notes.`);
   if (sent.after === d.markdown) return sent.finish!(d.classified.titleLine);

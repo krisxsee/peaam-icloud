@@ -717,19 +717,6 @@ function boxOf({ text, at: [x, y], size, anchor }: Label) {
   return { lines, width, x: clamp(x - anchorShift(anchor, width), 0, CANVAS - width), y: Math.max(0, y - size * 0.95) };
 }
 
-// The room a label's words take, where a line that crosses them opens. A line drawn for the label itself, as a strike or a ring, lies all around its words and stays whole.
-function wordsUnder(line: Point[], labels: Label[]): Eraser[] {
-  const at = boundsOf([line]);
-  return labels.flatMap((label) => {
-    const { size, anchor } = label, box = boxOf(label), x = box.x + anchorShift(anchor, box.width);
-    return box.lines.flatMap((text, i): Eraser[] => {
-      const y = box.y + size * (0.95 + i * 1.2), long = text.trimEnd().length * size * 0.55, left = x - anchorShift(anchor, long), middle = y - size * 0.27, reach = size * 0.55, inset = Math.min(reach / 2, long / 2);
-      if (at.minX >= left - size && at.maxX <= left + long + size && at.minY >= y - size * 2 && at.maxY <= y + size) return [];
-      return [{ points: [[left + inset, middle], [left + long - inset, middle]], reach }];
-    });
-  });
-}
-
 /**
  * Shapes as Apple Notes strokes, one unit a canvas point: outlines and fills become strokes. `coarse` spaces samples and
  * widens fill rows for a drawing too heavy at full detail.
@@ -755,8 +742,7 @@ function inked({ marks, labels, ...rest }: Read, capped = true, coarse = 1): Dra
       // A line along the paper's edge moves in by half its width, so it shows whole.
       const onPaper = m.points.every(([x, y]) => x >= 0 && x <= CANVAS && y >= 0);
       const points = onPaper ? m.points.map(([x, y]): Point => [Math.min(Math.max(x, half), CANVAS - half), Math.max(y, half)]) : m.points;
-      const cut = SEE_THROUGH.has(m.ink) ? m.cut : [...m.cut, ...wordsUnder(points, labels)];
-      for (const run of dashed(points, dash, width, spend)) drawn.push({ ...line, cut, points: sampled(run), width });
+      for (const run of dashed(points, dash, width, spend)) drawn.push({ ...line, points: sampled(run), width });
       continue;
     }
     const { shapes, odd } = m;

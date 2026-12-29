@@ -10,21 +10,6 @@ import { OTHER, unpack, fresh, useApple } from "./icloud";
 
 useApple();
 
-test("a line opens around the words of a label it crosses, and what is drawn for the label stays whole", () => {
-  const label = '<text id="cruise" x="300" y="200" font-size="20">fjord cruise</text>', gaps = (line: string) => {
-    const { strokes } = readPaper(newDrawing(`<svg guide="kohaku" viewBox="0 0 768 400" ink="pen" sway="false">${line}${label}</svg>`, "D").paper.bytes)!.items.reduce((all, i) => ({ strokes: [...all.strokes, ...i.strokes] }), { strokes: [] as { points: number[][] }[] });
-    // The words stand between x 300 and 420, y 186 and 203.
-    return [strokes.length, strokes.flatMap((s) => s.points).filter(([x, y]) => x! > 305 && x! < 400 && y! > 187 && y! < 202).length > 0];
-  };
-  // A route from side to side, and a road down through the words.
-  expect(gaps('<path d="M40 196 L700 196" fill="none" stroke="#222"/>')).toEqual([2, false]);
-  expect(gaps('<path d="M350 40 L350 360" fill="none" stroke="#222"/>')).toEqual([2, false]);
-  // A line past the words, one that strikes them out, and a highlight.
-  expect(gaps('<path d="M40 240 L700 240" fill="none" stroke="#222"/>')).toEqual([1, false]);
-  expect(gaps('<path d="M296 194 L424 194" fill="none" stroke="#222"/>')).toEqual([1, true]);
-  expect(gaps('<path d="M40 194 L700 194" fill="none" stroke="#fd0" ink="marker"/>')).toEqual([1, true]);
-});
-
 test("a drawing reads back as drawn, and a changed shape leaves the others' strokes alone (40.1)", async () => {
   const shapes = ['<path id="rail" d="M60 220 L700 220" fill="none" stroke="#222222"/>', '<circle id="sun" cx="600" cy="90" r="40" fill="none" stroke="#222222"/>', '<text id="label" x="60" y="60" font-size="32">Київ 京都</text>'];
   const { call, make, text, records, file } = fresh(), reference = await make(`# Map\n<svg guide="kohaku" viewBox="0 0 768 300" ink="pen">\n${shapes.join("\n")}\n</svg>`);

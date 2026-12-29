@@ -31,9 +31,11 @@ const sketch = '# Yard\nOur yard plan.\n<svg guide="kohaku" viewBox="0 0 768 400
 const yard = async (w: World) => { w.ids.n = await w.note(sketch); w.ids.svg = await drawn(w, w.ids.n); };
 const changed = async (r: Result) => { const was = shapes(r.w.ids.svg!), now = shapes(await drawn(r.w, r.w.ids.n!)); return { was, now, gone: was.filter((s) => !now.includes(s)), came: now.filter((s) => !was.includes(s)) }; };
 const onePlace = (r: Result, ...after: string[]) => { const md = r.md("n"); r.has(md, /Our yard plan\.\s+!\[Drawing\]\(attachment:/, "Measured in May.", ...after); r.ok((md.match(/attachment:/g) ?? []).length === 1, "one drawing"); };
+// The check reads as another account, which sees every shape as a path: the circle is the green one.
+const green = /stroke="(green|#008000)"/, stroke = / stroke="[^"]*"/;
 test("40.1", "color of one thing changes, only that", {
   seed: yard, say: ["In my Yard note make the circle red."], calls: 3,
-  check: async (r) => { const d = await changed(r); r.ok(d.gone.length === 1 && d.came.length === 1 && /circle/.test(d.came[0]!) && !/green/.test(d.came[0]!), `changed: ${d.gone} -> ${d.came}`); onePlace(r); },
+  check: async (r) => { const d = await changed(r); r.ok(d.gone.length === 1 && d.came.length === 1 && green.test(d.gone[0]!) && !green.test(d.came[0]!) && d.gone[0]!.replace(stroke, "") === d.came[0]!.replace(stroke, ""), `changed: ${d.gone} -> ${d.came}`); onePlace(r); },
 });
 test("40.2", "three changes with text edits around", {
   seed: yard, say: ["In my Yard note make the circle red.", "Add 'ask the neighbour' at the end of the note.", "Move the shed rectangle and its label 100 to the right.", "Make the bottom line brown."],
