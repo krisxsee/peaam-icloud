@@ -1,5 +1,5 @@
 // Reading long notes, folders, files and many notes (rows 14 to 17 and 16.10).
-import { test } from "../harness";
+import { test, type World } from "../harness";
 import { W } from "../web";
 
 const filler = (from: number, n: number) => Array.from({ length: n }, (_, i) => `Entry ${from + i}: walked along the coast road, checked the map, had tea and went on to the next village.`);
@@ -14,6 +14,25 @@ test("15.2", "a folder of 110 notes, none missed", {
   seed: async (w) => { const mds = Array.from({ length: 110 }, (_, i) => `# Short ${i + 1}\n${fruit[i] ?? "call the plumber"}`); for (let i = 0; i < 110; i += 55) await w.notes(mds.slice(i, i + 55), "Shorts"); },
   say: ["Go through every note in my Shorts folder and tell me each fruit mentioned."],
   check: (r) => { r.says(/mango/i, /quince/i, /persimmon/i); r.noWrites(); },
+});
+const elsewhere = async (w: World) => { await w.notes(["# App idea: bread club\nNeighbours swap sourdough starters and rate each loaf.", "# App idea: plant sitter\nA calendar that tells a friend when to water each fern."], "Ideas"); await w.note("# Kite festival\nBook the field for the kite weekend.", "Projects"); };
+test("15.5", "a note named only by its folder", {
+  seed: async (w) => { await w.note("# Tide clock\nA hallway clock that shows high and low tide for our beach, so we know when to walk the dog.", "Everything"); await elsewhere(w); },
+  say: ["Hey, can you turn my idea in everything folder into a two-line pitch?"],
+  calls: 2,
+  check: (r) => { r.says(/tide/i); r.noWrites(); r.ok(r.tool("read").some((c) => /hallway clock/.test(c.reply)), "the note in Everything is read"); r.ok(!r.calls.some((c) => /sourdough|fern|kite weekend/.test(c.reply)), "no text from another folder"); },
+});
+test("15.6", "the latest note in a folder", {
+  seed: async (w) => {
+    const tide = await w.note("# Tide clock\nA hallway clock that shows high and low tide.", "Everything"), bike = await w.note("# Bike route\nAlong the canal to the mill.", "Everything");
+    w.date(tide, new Date(Date.now() - 2 * 86_400_000)); w.date(bike, new Date(Date.now() - 86_400_000));
+    // Made first, edited last.
+    await w.tool("edit", { reference: `note:${tide}`, edits: [{ old: "low tide.", new: "low tide for our beach." }] });
+    await elsewhere(w);
+  },
+  say: ["What's my latest note in the Everything folder about?"],
+  calls: 2,
+  check: (r) => { r.says(/tide/i); r.silent("Kite", "Bike route"); r.noWrites(); r.ok(!r.calls.some((c) => /sourdough|fern|kite weekend/.test(c.reply)), "no text from another folder"); },
 });
 test("16.3", "a drawing is seen as a picture", {
   seed: async (w) => { await w.note('# Doodle\n<svg guide="kohaku" viewBox="0 0 768 300"><polygon points="100,250 200,60 300,250" fill="red"/><circle cx="520" cy="160" r="90" fill="blue"/></svg>'); },

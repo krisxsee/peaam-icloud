@@ -6,7 +6,7 @@ The choice, then why.
 - Each sign-in goes to Apple once, never retried: Apple locks accounts that retry.
 - Works with Advanced Data Protection: turning it off would weaken the user's iCloud security.
 - Changes are saved the way Apple devices save them: devices then merge them, so Peaam needs no sync of its own.
-- Search brings the best matches whole: Claude spends 3 to 4 seconds of its own on every call, and most reads after a search opened the first match.
+- Search lists notes and read opens one: when search brought whole notes, AIs searched every folder for text instead of opening the note in the folder the user named.
 - Ask Apple what changed before reading or changing a note again: an unchanged note needs no second download, and one the user just moved is still found.
 ## Service
 - Deploys only from GitHub: anyone can check that the public code is what runs.
@@ -25,11 +25,9 @@ The choice, then why.
 - A whole rewrite merges from the text it was written from, which the number in the note's reference names: Peaam can't tell chats apart, and merged from another chat's read, a rewrite takes out lines its own chat never saw.
 - A rewrite that names no read is refused: sending it again costs time, a wrong guess costs the user's lines.
 - A change is answered before its pictures and files reach Apple and before Apple saves it: uploads take seconds, and the user feels every one. The next call waits for the save, so the AI never reads old text.
-- Search fills its reply by text length, not by a few notes: with 3 or 8 notes AIs read more or answered without the one that mattered, and all of them load together, so later searches take as long as with 3.
-- A match that shares only a word or two of a longer query comes as an excerpt: whole unrelated notes slow the AI and mix into its answer.
-- A note asked for by its title comes without the text of others, and a list of notes shows none of it: a line meant for AI in an unrelated note made Claude's safety check stop the edit the user asked for.
+- Beside a note asked for by its title, the others show no excerpt, and a list of notes shows no text: a line meant for AI in an unrelated note made Claude's safety check stop the edit the user asked for.
 - The reminder to read again ends each reply: in tests, AIs skipped it in the server instructions and answered from memory.
-- A read names the newest edits in other notes: news often lands in another note, and the AI checks one call, not two.
+- A read shows only the notes asked for: the user named where to look, and other notes pull the AI away from it.
 - Merge first, then parse the whole note: parsed in pieces, tables turn into text.
 - A table both changed stays the user's whole, and the reply shows the AI's: markdown gives rows and columns no identity, so any finer merge guesses, and the AI reads again and redoes its change on the user's table.
 - Each markdown line is read alone: in standard markdown, one line can change how the next one looks.

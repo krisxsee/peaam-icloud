@@ -21,10 +21,10 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - A write not ready after 5 seconds, such as one with a big file, answers that it goes on by itself, a new note with its id. The reply to the next call says how it went.
 - The next call waits for earlier changes, so it sees them: up to 40 seconds for a note it names by id and for a folder change when it names a folder or a title, 2 for any other. Past that, the reply names the change still on its way.
 - A change that failed after its answer is told once, in the reply to the next call. One that went in differently is told once, in the reply to the next call that names or shows that note.
-- A refusal names the fix. Every other reply ends by telling the AI to answer from the notes given in full, and to call again when the user writes next.
+- A refusal names the fix. Every other reply ends, on its own lines, by telling the AI to answer from the notes given in full, to read a listed note before answering about it, and to call again when the user writes next.
 - While an account loads for the first time, a search, or a folder or title not known yet, waits up to 10 seconds for it. Past that, search shows what has come, and shared folders take notes at once. A folder Apple hasn't sent yet is never made anew: the reply says how far the loading is and names the folders open now.
 - Every tool sets a title, `readOnlyHint` and `destructiveHint`. `openWorldHint` is true for create and edit, which fetch web pages and files, and for report_problem. search and read only read. No tool is destructive.
-- Server instructions name what the tools do, the shared folders and the settings link, ask to check the notes for updates before answering, to read a note again before answering about it, and to delete only what the user asks.
+- Server instructions name what the tools do, the shared folders and the settings link, ask to read a note again before answering about it, and to delete only what the user asks.
 ## Limits
 Per account:
 - 120 calls at once, refilling at 60 a minute, at most 1,000 an hour.
@@ -36,10 +36,9 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 ### search
 `{query?, folder?, after?, before?, type?, related?, cursor?}`
 - `query` takes up to 1,000 characters.
-- 25 notes per page, best first, each with an excerpt and up to 3 files that match, by kind, name and the words found in them. Without words, 100 per page, newest first, with title, folder and time and none of their text.
-- The first page brings the whole text of the best matches, about 10,000 characters and at most 12 notes together, as `read` with `attachments: false`. A best match whose title holds every word comes at any length, up to one part. One that can't be opened stays in the list with its excerpt. A better match that doesn't come whole is named above those that do.
-- A match comes whole when it holds at least half as much of the query as the fullest match, rare words counting more, a telling word no better match holds, or a title made of the query's words. The others come as excerpts.
-- When `query` holds the whole title of one of the 12 best matches, only the notes it names so come with their text. The others on that page show title, folder and time. A one-word title counts when it is the whole query.
+- 25 notes per page, best first, each with an excerpt and up to 3 files that match, by kind, name and the words found in them. Without words, 100 per page, last edited first, with title, folder and time and none of their text.
+- A search brings no note whole: `read` opens the one the AI picks.
+- When `query` holds the whole title of one of the 12 best matches, the others on that page show title, folder and time, with no excerpt. A one-word title counts when it is the whole query.
 - `query` finds a note with any of its words, so one search covers several topics.
 - `type`: image, drawing, scan, pdf, audio, video, link, file.
 - `related` lists notes that share words and tags with one note.
@@ -51,7 +50,6 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - The note's files follow its text, each with its number, name and id: drawings and pictures as pictures. PDFs, Word, Excel, PowerPoint, EPUB and text files come as text, a page of few words, such as a scan, as a picture, and a page with more drawn shapes than words, such as a map, as both. Video, audio and other kinds show their name and that they open only in Apple Notes. A part or section brings its own files.
 - One read brings every file. The more there are, the smaller the photos; drawings keep full quality. Text, pictures and documents share about 40,000 characters, a picture counting as 6,000. Documents take what is left, each at least its first page, and name the page to read on from.
 - A read waits up to 45 seconds for files. A file that comes later is named, and the note still arrives.
-- After the notes come the 3 other shared notes edited last, each with its title, folder and time.
 - `attachments` with ids returns those files alone. With one id, `cursor` is the page to go on from. `false` leaves files out.
 - `svg` returns drawings as code, with the drawing guide after them.
 - `history: true` lists the note's versions, with time and change. `history` with a time reads that version as any note, with the files the note no longer has. Files still in the note are named, and load by id.

@@ -70,7 +70,7 @@ function account(name = randomUUID().slice(0, 13), folder = "Ideas") {
   /** The note as the AI reads it, without the reply's header and tail. */
   const text = async (reference: string, more = {}) => {
     const reply = (await call("read", { reference, attachments: false, ...more })).text;
-    return reply.slice(reply.indexOf("\n\n") + 2).replace(/(\n*---\n\nNewest edits[\s\S]*?)?Notes given in full[\s\S]*$/, "").trimEnd();
+    return reply.slice(reply.indexOf("\n\n") + 2).replace(/Notes given in full[\s\S]*$/, "").trimEnd();
   };
   const of = (type: string) => [...zone.values()].filter((r) => r.recordType === type);
   const file = (value: { downloadURL: string }) => files[Number(value.downloadURL.split("/").pop())]!;

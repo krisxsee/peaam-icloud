@@ -65,7 +65,7 @@ export function noteShown(accountId: string, { id, markdown: text }: ReadNote, s
   if (to >= text.length) for (const ask of kept.keys(accountId, askKey(id, REWRITE))) kept.delete(accountId, ask);
 }
 // A link shows its note's id only while that note is there and shared, so texts are compared without it.
-export const plainLinks = (markdown: string) => markdown.replace(/\|note:[^\]|\s]+\]\]/g, "]]");
+export const plainLinks = (markdown: string) => markdown.replace(/\\?\|note:[^\]|\s]+\]\]/g, "]]");
 // Versions kept by 0.9.3 and before lack joiners and narrow spaces, so texts are compared without them.
 const unjoined = (text: string) => text.replace(/[\u200c\u200d\u2000-\u200a\u202f]/g, "");
 // Devices retitle a card from its page, so cards are compared by address and size.

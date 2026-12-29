@@ -151,15 +151,6 @@ describe("search", () => {
     expect(ids(got)[0]).toBe(want);
   });
 
-  test("the best match, too long to come in full, is named first, above shorter ones that come in full (7.12)", async () => {
-    const user = cloud(), days = Array.from({ length: 60 }, (_, i) => `Day ${i + 1}: Tokyo, Osaka, Hiroshima, Hakone or Kyoto by train, then dinner near the station with the kids.`);
-    const plan = await user.make(`# Japan: a month for four\n${days.join("\n")}\n${days.join("\n")}`), norway = await user.make("# Norway week\nBergen aquarium on Sunday, then the fish market.");
-    for (let i = 0; i < 5; i++) await user.make(`# Trip ${i}\nTokyo and Osaka by plane.`);
-    const got = (await user.call("search", { query: "Japan aquarium Tokyo Osaka Hiroshima Hakone Kyoto" })).text;
-    expect([ids(got)[0], got.includes("Bergen aquarium on Sunday")]).toEqual([plan, true]);
-    expect(ids(got).indexOf(norway)).toBeGreaterThan(0);
-  });
-
   test("a note renamed and moved a minute after it was made is found under its new name and place (7.8)", async () => {
     const user = cloud(), id = await user.make("# Draft\nSourdough starter schedule");
     await user.call("search", { query: "sourdough" });
@@ -215,8 +206,7 @@ describe("search", () => {
     const user = cloud(), notes = Array.from({ length: 110 }, (_, i) => `# Receipt ${i}\nquince jam ${i}`);
     const made = ids((await user.call("create", { folder: "Ideas/Receipts", notes })).text).sort();
     expect(made).toHaveLength(110);
-    // What a reply lists, without the newest edits that close a read.
-    const listed = (reply: string) => ids(reply.split("Newest edits")[0]!);
+    const listed = ids;
     const found = await pages(user, "search", { query: "quince" });
     expect(found.length).toBeGreaterThan(1);
     expect(found.flatMap(listed).sort()).toEqual(made);
@@ -235,7 +225,7 @@ describe("search", () => {
     const night = await user.make("# Night\nwalnut"), r = user.zone.get(night)!;
     user.put({ ...r, fields: { ...r.fields, ModificationDate: { value: Date.parse(`${day}T02:00:00+09:00`) } } });
     later(1100);
-    const on = async (args: object) => { const { text } = await user.call("search", args); return [ids(text.split("Newest edits")[0]!).includes(night), text] as const; };
+    const on = async (args: object) => { const { text } = await user.call("search", args); return [ids(text).includes(night), text] as const; };
     const [unknown, plain] = await on({ after: day });
     expect([unknown, plain.includes("days are in UTC")]).toEqual([false, true]);
     expect((await on({ after: `${day}+09:00` }))[0]).toBe(true);
@@ -342,7 +332,7 @@ describe("read", () => {
     let ask = notes.map((n) => `note:${n.id}`), seen = "";
     for (let turn = 0; ask.length; turn++) {
       expect(turn).toBeLessThan(4);
-      const got = (await user.call("read", { references: ask })).text.split("Newest edits")[0]!;
+      const got = (await user.call("read", { references: ask })).text;
       const left = ask.filter((reference) => !got.includes(notes.find((n) => `note:${n.id}` === reference)!.last));
       // What did not come is named, and no note comes cut off.
       for (const reference of left) expect([reference, got.includes(reference), got.includes(`Page 0 of book ${notes.findIndex((n) => `note:${n.id}` === reference)} `)]).toEqual([reference, true, false]);

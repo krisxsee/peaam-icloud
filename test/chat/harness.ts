@@ -201,7 +201,7 @@ export class World {
     do {
       const r = await this.tool("read", { reference: `note:${id}`, attachments: false, ...more, ...(cursor && { cursor }) }, await this.reader());
       if (r.failed) return "";
-      out += `${out && "\n"}${r.text.slice(r.text.indexOf("\n\n") + 2).replace(/(\n*---\n\nNewest edits[\s\S]*?)?Notes given in full[\s\S]*$/, "").replace(/\n*More: read note:[\s\S]*$/, "").trimEnd()}`;
+      out += `${out && "\n"}${r.text.slice(r.text.indexOf("\n\n") + 2).replace(/Notes given in full[\s\S]*$/, "").replace(/\n*More: read note:[\s\S]*$/, "").trimEnd()}`;
       cursor = /More: read note:.*cursor "([^"]+)"/.exec(r.text)?.[1];
     } while (cursor);
     return out;

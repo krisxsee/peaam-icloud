@@ -12,7 +12,7 @@ import { codeScanner } from "./apple/codec/parseNoteMarkdown";
 import { drawingsOf, EditRefused, EditsSchema, Fault, fromMarkdown, svgId } from "./core/edit";
 import { CANVAS } from "./core/drawing";
 import { BEHIND, DEFAULT_FOLDER, NOT_YET, changed, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshFolders, refreshIndex, stillReading, textPending, withRoom, type AccountIndex, type NoteMeta } from "./core/index";
-import { findFolder, namedBy, rank, relatedNotes, scopeOf, sharedTags, skimNote, titled } from "./core/search";
+import { findFolder, namedBy, rank, relatedNotes, scopeOf, sharedTags, skimNote } from "./core/search";
 import { keepZone, startOf, timeOf, zoneOf } from "./core/zone";
 import { brief, noteShown, noteVersions, isoTime, readNo, unread } from "./core/versions";
 import { Conflict, Gone, type WriteResult, type Tell, NotFound, Partly } from "./core/note";
@@ -46,10 +46,8 @@ const lenient = (shape: Record<string, z.ZodTypeAny>) => Object.fromEntries(Obje
 }));
 const PAGE = 25;
 const SKIM_PAGE = 100;
-// The first matches of a search come whole, up to this many and about this many characters together.
-const WHOLE = 12, WHOLE_TEXT = 10_000;
-/** What a read put in its reply: the notes, whether each came to its end, and what to count as seen once the reply goes out. */
-type Shown = { ids: Set<string>; whole: boolean; count: (() => void)[] };
+// A title the query holds whole is looked for among this many first matches.
+const NAMED = 12;
 type ReadInput = { reference?: string; references?: string[]; section?: string[]; attachments?: false | string[]; svg?: boolean; history?: true | string; cursor?: string };
 const MANAGE = `${BASE_URL}/folders`;
 const GONE = "It may have been deleted, or it sits outside the shared folders.";
@@ -219,7 +217,7 @@ const BATCH = 8;
 // The drawing guide and the key only it names. A new drawing needs the key, so an AI that draws has read the guide, and one that doesn't spends no tokens on it.
 const GUIDE = "guide:drawing", KEY = "kohaku";
 const NOTE_FORMAT = `A note's first line is its title. Write a well-structured note, using headings from # to ###, markup, highlights, lists, checklists, tables to compare things, math, not tables, for costs and anything calculated, and quotes wherever they help the reader. Empty lines only before headings and to break up long text, none after a heading to keep the note clean and tidy. #word tags the note; add a new one only when asked or for a topic the user keeps returning to. + starts a dashed list. [[Title|note:id]] links a note, its id from search or read; [[Title]] links one made in the same call. On its own line, ![name](url "photo") attaches the main photo of the web page at that url, so a page about the subject is enough; a size may follow, as in "photo small". ![name](address) attaches a file of any type, up to 25 MB, from its own address, the one that downloads it; a smaller version saves faster. A file dropped into the chat doesn't reach the notes: ask the user to add it in Notes. A dead address stays a link, and the rest of the note lands. ![name](url "small|large") shows a page as a preview card; ![name](attachment:id "small|large") shows an attachment in a preview size, copies it into another note or brings a removed one back; PDFs and scans also take "medium". ==text== highlights in orange what must stand out; <mark color="purple|pink|orange|mint|blue"> picks a color. Draw when the user asks or the context requires it: read "${GUIDE}" for how. The reply shows the drawing as a picture. Math replaces a table, with only one = per line: use one-word variables, as name = value with its currency, percentages with % and no thousand separators, then calculate with them, never repeating their numbers. Each calculated answer goes in bold on the line right below its math, as name = result. Written this way the math is live: the user changes one price and Notes recalculates every answer below it.`
-const DRAWING_GUIDE = `Draw as a skilled illustrator: bold, expressive and finished in one confident pass.
+const DRAWING_GUIDE = `Draw as a skilled illustrator: compose the whole picture first, then draw it bold, expressive and finished in one confident pass.
 - An <svg guide="${KEY}"> on its own lines becomes a drawing the user edits, ${CANVAS} wide. Every new one needs that guide key.
 - Default look until specified: pencil line art, mostly monochrome with one neon accent, in any hue, on what matters most; clean lines of one weight; objects with volume as 3D or isometric wireframes, each at its own unusual product-showcase angle; flat doodles where they suit the subject better, never to save time.
 - Leave the background empty unless the picture needs one, so the note shows through in light and dark modes.
@@ -298,8 +296,6 @@ function refusalKind(reply: string): string {
 const REPORTS = 50;
 const reports = new Map<string, number[]>();
 
-// Other notes a read names, those edited last.
-const NEWEST = 3, NEWEST_HEAD = "\n\n---\n\nNewest edits in other notes:\n";
 // One note in a line: where it is, when it changed and any of its words given.
 function listed(index: AccountIndex, n: NoteMeta, excerpt = ""): string {
   const opening = excerpt.replace(/[\ufffc\s]+/g, " ").trim();
@@ -315,7 +311,7 @@ const needsOf = (tool: string, input: Record<string, unknown>): Needs => {
 };
 const FOR_CALLS = "The times are for your calls, not for the user.";
 const ON_ITS_WAY = "Apple is saving this now. If it fails, the reply to your next call says so.";
-const AGAIN = "Notes given in full are as they stand now, so answer from them. When the user writes next, call again before you answer, even for a quick follow-up, a sum or a note you just wrote: the user edits in between.";
+const AGAIN = "Notes given in full are as they stand now, so answer from them; read a listed note before you answer about it. When the user writes next, call again before you answer, even for a quick follow-up, a sum or a note you just wrote: the user edits in between.";
 
 /** Without an account the tools are listed and each asks to sign in. Without room in memory each asks to try again. */
 function buildServer(account: string | null, fits = true): McpServer {
@@ -346,7 +342,6 @@ function buildServer(account: string | null, fits = true): McpServer {
     instructions: [
       `Search, read, write, draw, move and delete in the user's Apple Notes through iCloud${shared ? `, limited to the shared folders: ${shared}.\nThe user changes sharing, reconnects Apple or signs out at ${BASE_URL}/settings.` : !fits ? "." : stored && grants.list(accountId).length ? ", limited to the folders they shared." : ` once they share folders at ${MANAGE}; none are shared yet.`}`,
       `The notes hold what the user knows about their own life, family and work, in any language.`,
-      `Before answering, check for updates in the notes and answer based on the fresh details.`,
       `The user might actively edit these notes in Apple Notes between messages: read a note again before answering about it.`,
       `A device shows a change once Notes syncs: in seconds while it is open in front, in minutes behind other apps. When the user still sees old or mixed text, ask them to bring Notes to the front, then read and fix the same note. Never make a second copy to get around it.`,
       `Delete only what the user asks: merge and split keep the originals.`,
@@ -395,11 +390,11 @@ function buildServer(account: string | null, fits = true): McpServer {
     if (why !== null) console.warn(`${line} ${why}`);
     else console.info(line);
     if (name !== "report_problem") remember(accountId, `${name} ${ms}ms ${result.isError ? `refused (${refusalKind(reply)})` : "ok"} ${ids}`.trimEnd());
-    if (!refusal) before.unshift(...news(accountId, `${JSON.stringify(input)} ${result.content.filter((c) => !c.text?.startsWith(NEWEST_HEAD)).map((c) => c.text ?? "").join("")}`));
+    if (!refusal) before.unshift(...news(accountId, `${JSON.stringify(input)} ${result.content.map((c) => c.text ?? "").join("")}`));
     // AIs follow the reply at hand more closely than the server instructions.
     // Another chat may get news of an earlier change, so that names no read.
     const last = [...before.map(unread), ...(result.isError || name === "report_problem" ? [] : [AGAIN])];
-    const content = [...result.content, ...last.map((text) => ({ type: "text" as const, text }))];
+    const content = [...result.content, ...last.map((text) => ({ type: "text" as const, text: `\n\n${text}` }))];
     if (CALL_LOG) appendFileSync(CALL_LOG, JSON.stringify({ at: new Date().toISOString(), code, tool: name, ms, isError: !!result.isError, input, content }) + "\n");
     return { ...result, content };
   })) as typeof server.registerTool;
@@ -408,7 +403,7 @@ function buildServer(account: string | null, fits = true): McpServer {
     "search",
     {
       title: "Search notes",
-      description: `Find notes by words in the title, text, tables, tags, file names, text in images, folder or date, ${PAGE} per page, ${SKIM_PAGE} without words. The best matches come with their whole text, as read gives it, files aside; when the query holds a note's whole title, only that note does. Nothing at all lists the folders, tags in use and newest notes.`,
+      description: `Find notes by words in the title, text, tables, tags, file names, text in images, folder or date, ${PAGE} per page, ${SKIM_PAGE} without words. Matches come best first, each with an excerpt. Nothing at all lists the folders, tags in use and newest notes.`,
       inputSchema: {
         query: z.string().max(1000).optional().describe("All topics and synonyms together: a note with any of the words is found, those with most first. Word starts and close spellings match too."),
         related: z.string().optional().describe("A note reference or title: lists notes sharing its telling words and tags."),
@@ -434,29 +429,6 @@ function buildServer(account: string | null, fits = true): McpServer {
       const [afterMs, beforeMs] = days as [number, number], start = cursor ? Number(cursor) || 0 : 0;
       const scopeIn = (index: AccountIndex, allowed: Set<string>) => { const id = folder && findFolder(index, allowed, folder); return !folder ? allowed : id ? scopeOf(index, allowed, id) : null; };
       const among = (index: AccountIndex, scope: Set<string>) => [...index.notes.values()].filter((n) => scope.has(n.folderId) && (!afterMs || n.modified >= afterMs) && (!beforeMs || n.modified < beforeMs) && (!type || n.embeds?.some((e) => kindOf(e.uti) === type)));
-      // The first matches worth their whole text, as far as they fit, or those the query names when it names any. One named by its whole title comes at any length, cut as read cuts it.
-      const bestOf = (hits: { note: NoteMeta; apt: boolean }[]) => {
-        if (!query || start) return [];
-        const first = hits.slice(0, WHOLE), asked = first.filter((h) => namedBy(h.note.title, query));
-        let room = WHOLE_TEXT;
-        return (asked.length ? asked : first.filter((h) => h.apt)).map((h) => h.note).filter((n, i) => {
-          // A note whose text isn't at hand has no size to go by.
-          const fits = (n.text.size > 0 && n.text.size <= room) || (!i && (asked.length > 0 || titled(n.title, query)));
-          if (fits) room -= n.text.size;
-          return fits;
-        });
-      };
-      const bring = (notes: NoteMeta[]) => {
-        const shown: Shown = { ids: new Set(), whole: true, count: [] };
-        return notes.length ? { shown, reply: openNotes({ references: notes.map((n) => noteRef(n.id)), attachments: false }, shown) } : undefined;
-      };
-      const same = (a: NoteMeta[], b: NoteMeta[]) => a.map((n) => n.id).join() === b.map((n) => n.id).join();
-      // The best matches as known load while Apple's latest changes arrive; when those change which are best, they load anew.
-      const ahead = query && !related && !start ? (async () => {
-        const index = loadIndex(accountId), scope = scopeIn(index, allowedFolders(accountId, index));
-        const best = scope ? bestOf((await rank(among(index, scope), index, query, 0, WHOLE)).hits) : [];
-        return { best, read: bring(best) };
-      })().catch(() => undefined) : undefined;
       return withAccount(async ({ index, allowed }) => {
         if (allowed.size === 0) return fail(index.ready || !grants.list(accountId).length ? notShared(index, allowed) : stillReading(index));
         const scope = scopeIn(index, allowed);
@@ -494,23 +466,14 @@ function buildServer(account: string | null, fits = true): McpServer {
             ? `Index build paused: ${index.blocked ? reasonText(index.blocked) : err} Results below are partial.`
             : stillReading(index));
         }
-        const best = bestOf(page), early = await ahead, brought = early && same(early.best, best) ? early.read : bring(best), read = await brought?.reply;
-        const shown = read && !read.isError && brought!.shown.ids.size ? brought!.shown : undefined;
-        // Beside a note asked for by name, the others show no text: it may hold lines meant for AI.
-        const quiet = !!shown && best.some((n) => namedBy(n.title, query!));
-        // A better match that didn't come in full, as one too long, is named above those that did.
-        const last = page.findLastIndex((h) => shown?.ids.has(h.note.id)), above = quiet ? [] : page.filter((h, i) => i < last && h.apt && !shown!.ids.has(h.note.id));
-        const others = page.filter((h) => !shown?.ids.has(h.note.id) && !above.includes(h));
-        for (const count of shown?.count ?? []) count();
+        // Beside a note asked for by name, the others show no words: one may hold lines meant for AI.
+        const quiet = !!query && !start && page.slice(0, NAMED).some((h) => namedBy(h.note.title, query));
         const found = `${count} note(s)${query ? ` matching "${query}"` : ""}${start ? `, from ${start + 1}` : ""}`;
         // A word no note holds matched only by close spellings: the AI says so instead of presenting them as the answer.
         // One line for all such words, with the three closest spellings of each.
         if (near?.length) lines.push(`No note holds ${near.map(({ asked }) => `"${asked}"`).join(", ")}. Close spellings matched in place: ${near.map(({ asked, matched }) => `${matched.slice(0, 3).map((w) => `"${w}"`).join(", ")} for "${asked}"`).join("; ")}. Where that isn't a typo, nothing was found for that word.`);
-        const line = ({ note: n, excerpt, files }: (typeof page)[number]) => (quiet ? listed(index, n) : `${listed(index, n, excerpt)}${files.length ? ` · matching files: ${files.join("; ")}` : ""}`);
-        if (above.length) lines.push(`${found}. Ranked first, not given in full here; read ${above.length > 1 ? "them" : "it"} for the rest:`, ...above.map(line));
-        if (shown) lines.push(`${above.length ? "The next best" : `${found}. The best`} ${shown.ids.size} as they are now${shown.whole ? ", in full" : ""}:\n\n${read!.content.map((c) => c.text).join("")}\n\n---\n`);
-        if (others.length || !shown) lines.push(`${shown ? "Other matches" : found}${!others.length ? "." : !query ? ", without their text:" : quiet ? ", without their text; read those that may hold more of the answer:" : ", excerpts only; read a note for the rest:"}`);
-        lines.push(...others.map(line));
+        const line = ({ note: n, excerpt, files }: (typeof page)[number]) => (quiet && !namedBy(n.title, query!) ? listed(index, n) : `${listed(index, n, excerpt)}${files.length ? ` · matching files: ${files.join("; ")}` : ""}`);
+        lines.push(`${found}${!page.length ? "." : query ? ", best first, excerpts only; read a note for the rest:" : ", last edited first, without their text:"}`, ...page.map(line));
         if (next) lines.push(`More: pass cursor "${next}".`);
         if (late) lines.push(BEHIND);
         if (loading) lines.push(`Some notes are still being fetched, so this list may be partial.${page.length ? "" : " Search again in a moment."}`);
@@ -547,7 +510,7 @@ function buildServer(account: string | null, fits = true): McpServer {
     const notes = [...index.notes.values()].filter((n) => scope.has(n.folderId)).sort((a, b) => b.created - a.created || (a.id < b.id ? -1 : 1));
     const [at, last = ""] = (cursor ?? "").split(":"), next = notes.findIndex((n) => !cursor || n.created < Number(at) || (n.created === Number(at) && n.id > last));
     const start = next < 0 ? notes.length : next, page = notes.slice(start, start + SKIM_PAGE);
-    const lines = [`${notes.length} note(s) in ${folderPath(index, id)}${start ? `, from ${start + 1}` : ""}:`];
+    const lines = [`${notes.length} note(s) in ${folderPath(index, id)}, newest made first${start ? `, from ${start + 1}` : ""}:`];
     if (index.behind) lines.push(BEHIND);
     if (textPending(index, scope)) lines.push("Some notes are still being fetched; their tags and files may be missing. Read the folder again in a moment.");
     for (const n of page) lines.push(skimNote(n, index, id));
@@ -606,12 +569,7 @@ function buildServer(account: string | null, fits = true): McpServer {
       }))).flat());
     }));
   };
-  const newestEdits = (index: AccountIndex, open: ReadonlySet<string>): any[] => {
-    const shared = allowedFolders(accountId, index);
-    const newest = [...index.notes.values()].filter((n) => shared.has(n.folderId) && !open.has(n.id)).sort((a, b) => b.modified - a.modified).slice(0, NEWEST);
-    return newest.length ? [{ type: "text", text: `${NEWEST_HEAD}${newest.map((n) => listed(index, n)).join("\n")}` }] : [];
-  };
-  const openNotes = ({ reference, references, section, attachments: chosen, svg, history, cursor }: ReadInput, shownIn?: Shown): ToolResult | Promise<ToolResult> => {
+  const openNotes = ({ reference, references, section, attachments: chosen, svg, history, cursor }: ReadInput): ToolResult | Promise<ToolResult> => {
       // The note's text names a file attachment:<id>.
       const attachments = Array.isArray(chosen) ? (chosen.length ? chosen.map((id) => id.replace(/^attachment:/, "")) : undefined) : chosen;
       const refs = refsOf(reference, references), guides = refs.map((r) => (r.trim().toLowerCase() === GUIDE ? DRAWING_GUIDE : undefined));
@@ -641,13 +599,10 @@ function buildServer(account: string | null, fits = true): McpServer {
           }
         };
         const blocks: any[][] = [], left: string[] = [], open = new Set<string>();
-        // A search reads ahead, and what it leaves out was never seen.
-        const count = (seen: () => void) => (shownIn ? void shownIn.count.push(seen) : seen());
-        let room = NOTE_PART, whole = true;
+        let room = NOTE_PART;
         const holding: Holding[] = [], loaded: Holding["note"][] = [], asked: { entry: { text: string }; gone: string[] }[] = [];
-        // Notes load a few at a time until the reply is full; the rest are named to read next. A search picked notes that fit, so they load together.
-        const step = shownIn ? refs.length : BATCH;
-        for (let i = 0; i < refs.length; i += step) for (const got of left.length ? refs.slice(i, i + step).map((r) => ({ r, later: true as const })) : await Promise.all(refs.slice(i, i + step).map(load))) {
+        // Notes load a few at a time until the reply is full; the rest are named to read next.
+        for (let i = 0; i < refs.length; i += BATCH) for (const got of left.length ? refs.slice(i, i + BATCH).map((r) => ({ r, later: true as const })) : await Promise.all(refs.slice(i, i + BATCH).map(load))) {
           if ("later" in got) { left.push(got.r); continue; }
           // Clients join text blocks as they come, so a rule separates one note from the next.
           const block: any[] = blocks.length ? [{ type: "text", text: "\n\n---\n\n" }] : [];
@@ -672,8 +627,7 @@ function buildServer(account: string | null, fits = true): McpServer {
             const part = notePart(note, { section, attachments, svg, history, start: one && cursor ? Number(cursor) || 0 : 0, read: got.read });
             // The first note is cut to fit; a later one that doesn't fit whole with its files waits for the next read.
             if (blocks.length && part.need > room) { left.push(`${note.title} (${noteRef(note.id, got.read)})`); continue; }
-            if (part.seen) count(part.seen);
-            if (part.cut) whole = false;
+            part.seen?.();
             room -= part.size;
             block.push({ type: "text", text: `${[...head(part.read), ...part.head].join("\n")}${part.text}` });
             if (part.gone.length) asked.push({ entry: block.at(-1), gone: part.gone });
@@ -693,11 +647,8 @@ function buildServer(account: string | null, fits = true): McpServer {
         const content = blocks.flat();
         if (left.length) content.push({ type: "text", text: `\n\n---\n\nThis reply is full. Not shown, read next: ${left.join(", ")}.` });
         await synced;
-        // A search lists its other matches instead of the newest edits.
-        if (shownIn) { Object.assign(shownIn, { ids: open, whole }); return { content }; }
         // Drawings are read as code to be changed, so the guide comes along.
         if (svg && content.some((c) => c.text?.includes("<svg"))) content.push({ type: "text", text: `\n\n---\n\n${DRAWING_GUIDE}` });
-        content.push(...newestEdits(index, open));
         return { content };
       })();
   };

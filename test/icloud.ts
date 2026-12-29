@@ -144,7 +144,7 @@ export function useApple() {
 }
 export const fresh = () => icloud(randomUUID().slice(0, 13));
 // The note in a reply, without its header and what follows it.
-export const body = (reply: string) => reply.slice(reply.indexOf("\n\n") + 2).replace(/(\n*---\n\nNewest edits[\s\S]*?)?Notes given in full[\s\S]*$/, "").trimEnd();
+export const body = (reply: string) => reply.slice(reply.indexOf("\n\n") + 2).replace(/Notes given in full[\s\S]*$/, "").trimEnd();
 // An edit's own time and the one that undoes it.
 export const times = (reply: string) => (reply.match(/\d{4}-\d\d-\d\dT[\d:]{8}Z/g) ?? []).slice(-2);
 // The web: what each address serves. An address it doesn't know is dead.

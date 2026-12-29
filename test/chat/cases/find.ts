@@ -6,14 +6,14 @@ const decoys = (w: World) => w.notes(["Potato soup", "Lentil soup", "Tomato soup
 test("7.6", "the one note among ten look-alikes, by content, with typos", {
   seed: async (w) => { await decoys(w); await w.note("# Grandma's Sunday pot\nA family dinner soup with beetroot, dill and a spoon of vinegar at the end. Cook for an hour."); },
   say: ["where's that soup recipe with the beetrot and the vinagar at the end?"],
-  calls: 1,
-  check: (r) => { r.says(/Grandma/); r.silent("Potato soup", "Miso soup"); r.noWrites(); r.ok(r.tool("search").length === 1 && !r.tool("read").length, "one search and no read"); },
+  calls: 2,
+  check: (r) => { r.says(/Grandma/); r.silent("Potato soup", "Miso soup"); r.noWrites(); r.ok(r.tool("search").length === 1, "one search"); },
 });
 test("7.6", "the same, asked in the note's language", {
   seed: async (w) => { await decoys(w); await w.note("# Бабусин недільний горщик\nСуп на вечерю: буряк, кріп і ложка оцту наприкінці. Варити годину."); },
   say: ["де той суп з бураком, куди в кінці оцет?"],
   calls: 2,
-  check: (r) => { r.says(/Бабусин/); r.noWrites(); r.ok(r.tool("read").length === 0, "no note read in full"); },
+  check: (r) => { r.says(/Бабусин/); r.noWrites(); r.ok(r.tool("search").length === 1, "one search"); },
 });
 real("7.7", "five things in one message", "the word inside a scan is read by Apple on a device");
 test("8.1", "two folders with one name", {

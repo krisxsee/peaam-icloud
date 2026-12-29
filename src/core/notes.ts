@@ -144,9 +144,11 @@ async function checked(client: AppleClient, index: AccountIndex, noteId: string,
   const { record, related } = index.seen.get(noteId)!;
   const wrong = (what: string, lines: string[] = []) => { alert("wrong edit", new Error(what)); return `Saved, but ${what}. Put it right with another edit or undo it, and tell the user if it stays wrong.${listed("These lines are off:", lines)}\n${summary.replace(AS_SENT, "")}`; };
   try {
-    const now = (await decode(client, index, record, related)).markdown, want = plainLinks(meant).split("\n");
+    // Notes names a file sent without a name, so files are compared by id.
+    const bare = (text: string) => plainLinks(text).replace(/!\[[^\]\n]*\]\(attachment:/g, "![](attachment:").split("\n");
+    const now = (await decode(client, index, record, related)).markdown, want = bare(meant);
     // A drawing reads as its picture here and as svg there.
-    const lines = plainLinks(now).split("\n"), off = lines.filter((l, i) => l !== want[i] && !want[i]?.startsWith("![Drawing](drawing:"));
+    const lines = now.split("\n"), off = lines.filter((l, i) => bare(l)[0] !== want[i] && !want[i]?.startsWith("![Drawing](drawing:"));
     return off.length || lines.length !== want.length ? wrong("the note differs from what was meant", off) : summary;
   } catch (e) {
     // Apple too busy for the check says nothing about the note.

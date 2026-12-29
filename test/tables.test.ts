@@ -131,7 +131,7 @@ test("the reply names a line that reads differently, and not a file whose name h
     const { call, text } = fresh(), made = await call("create", { folder: "Ideas", markdown: "# Fonts\n![Font [ licensed ].ttf](https://peaam.com/f.ttf)\n![](https://peaam.com/list.txt)" });
     expect([made.failed, /differ/i.test(made.text)]).toEqual([false, false]);
     const reference = `note:${/note:([0-9A-F-]{36})/.exec(made.text)![1]}`, seen = await text(reference);
-    expect(seen.match(/\]\(attachment:/g)).toHaveLength(2);
+    expect([seen.match(/\]\(attachment:/g)?.length, /differ/i.test(seen)]).toEqual([2, false]);
     expect(seen).toContain("licensed");
     // A <br> starts a line of its own.
     const split = await call("edit", { reference, edits: [{ new: "Upper<br>Lower" }] });

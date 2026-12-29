@@ -98,9 +98,9 @@ test("a note asked for by its title comes without the text of other notes", asyn
   for (const said of ["Room 4 at ten", "Lab results"]) expect(found).toContain(said);
   expect(found).not.toContain("zebra");
   const read = await call("read", { reference: "Monday team meeting" });
-  for (const said of ["Room 4 at ten", "Lab results"]) expect(read).toContain(said);
-  expect(read).not.toContain("zebra");
-  // Asked by topic, both come with their text.
+  expect(read).toContain("Room 4 at ten");
+  for (const other of ["Lab results", "zebra"]) expect(read).not.toContain(other);
+  // Asked by topic, both come with an excerpt.
   const topic = await call("search", { query: "monday" });
   for (const said of ["Room 4 at ten", "zebra"]) expect(topic).toContain(said);
 });

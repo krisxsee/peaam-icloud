@@ -66,12 +66,6 @@ function editsApart(a: string, b: string, most: number): number {
 // Latin letters without their accents, as the table matches them.
 const bare = (text: string) => text.toLowerCase().normalize("NFD").replace(/(\p{sc=Latin})\p{M}+/gu, "$1").normalize("NFC");
 
-/** Whether a title holds every word of the query. */
-export function titled(title: string, query: string): boolean {
-  const words = bare(query).match(WORD) ?? [], held = bare(title);
-  return words.length > 0 && words.every((w) => held.includes(w));
-}
-
 /** For each of these notes, the other shared notes whose title holds every word of its title or the other way round, at most 3, with the lines only it has. */
 export function namesakes(index: AccountIndex, ids: readonly string[], allowed: ReadonlySet<string>): Map<string, { note: NoteMeta; only: string[] }[]> {
   const words = (n: NoteMeta) => new Set(bare(n.title).match(SPOKEN)), going = new Set(ids);
@@ -90,7 +84,7 @@ export function namedBy(title: string, query: string): boolean {
   return words.length > (asked.length > 1 ? 1 : 0) && ` ${asked.join(" ")} `.includes(` ${words.join(" ")} `);
 }
 
-type Hit = { note: NoteMeta; /** The passage that best matches the query; none without one. */ excerpt: string; /** Files the query matches, by kind, name and the words found. */ files: string[]; /** Worth its whole text: it holds enough of the query, a telling word no better match holds, or a title made of the query's words. */ apt: boolean };
+type Hit = { note: NoteMeta; /** The passage that best matches the query; none without one. */ excerpt: string; /** Files the query matches, by kind, name and the words found. */ files: string[]; };
 const textOf = (n: NoteMeta, index: AccountIndex) => unpackText(noteIndex.text(index.accountId, n.id), n.embeds);
 // Scripts written without spaces. The table holds each letter as a word, so a word is found anywhere inside a run of them.
 const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]\p{M}*/u, EACH_UNSPACED = new RegExp(UNSPACED, "gu");
@@ -115,7 +109,7 @@ function matchedFiles(n: NoteMeta, marked: string): string[] {
   }).slice(0, 3);
 }
 
-// The 16 words of a note holding the most different words found, else its first. SQLite's own snippet() takes seconds once a word repeats thousands of times.
+// The 16 words of a note holding the most different words found, else its first; a short note comes whole. SQLite's own snippet() takes seconds once a word repeats thousands of times.
 const PASSAGE = 16;
 function passage(marked: string): string {
   const words = marked.match(/\S+/g) ?? [], last = new Map<string, number>();
@@ -129,6 +123,7 @@ function passage(marked: string): string {
     for (const [w, at] of last) { if (at > i - PASSAGE) break; last.delete(w); }
     if (last.size > most) { most = last.size; start = last.values().next().value!; }
   });
+  start = Math.min(start, Math.max(0, words.length - PASSAGE));
   return `${start ? "…" : ""}${unmarked(words.slice(start, start + PASSAGE).join(" "))}${start + PASSAGE < words.length ? "…" : ""}`;
 }
 
@@ -240,7 +235,7 @@ const quoted = (words: string) => `"${spaced(words).replaceAll('"', '""')}"`;
 type Page = { count: number; hits: Hit[]; near?: { asked: string; matched: string[] }[] };
 export async function rank(notes: NoteMeta[], index: AccountIndex, query: string, start = 0, end = 1): Promise<Page> {
   const terms = bare(query).match(WORD) ?? [];
-  if (!query.trim()) return { count: notes.length, hits: [...notes].sort((a, b) => b.modified - a.modified).slice(start, end).map((note) => ({ note, excerpt: "", files: [], apt: true })) };
+  if (!query.trim()) return { count: notes.length, hits: [...notes].sort((a, b) => b.modified - a.modified).slice(start, end).map((note) => ({ note, excerpt: "", files: [] })) };
   if (!terms.length) return { count: 0, hits: [] };
   return withTable(index, (table) => matches(notes, table, index, terms, start, end));
 }
@@ -277,25 +272,10 @@ async function matches(notes: NoteMeta[], table: Table, index: AccountIndex, ter
   }
   const match = [...wanted, ...asked.flat()].join(" OR "), among = new Map(notes.map((n) => [table.rows.get(n.id)?.row, n]));
   const found = (db.query("SELECT rowid FROM notes WHERE notes MATCH ? ORDER BY bm25(notes, 10, 1, 1, 1, 1)").all(match) as { rowid: number }[]).flatMap(({ rowid }) => among.get(rowid) ?? []);
-  const page = found.slice(start, end), apt = aptOf(table, page.map((n) => table.rows.get(n.id)!.row), asked), said = terms.join(" ");
-  return { count: found.length, hits: excerpts(page, index, match).map((hit, i) => ({ ...hit, apt: apt[i]! || titled(said, hit.note.title) })), ...(near.length && { near }) };
-}
-// Which matches, best first, are worth their whole text. A word weighs more the fewer notes hold it. A match needs half
-// the weight of the fullest one, or a word of at least average weight that no better match holds.
-function aptOf({ db, rows }: Table, page: number[], asked: string[][]): boolean[] {
-  if (page.length < 2 || asked.length < 2) return page.map(() => true);
-  const holders = db.query<{ notes: number; held: string | null }, [string]>(`SELECT count(*) notes, group_concat(rowid) FILTER (WHERE rowid IN (${page.join()})) held FROM notes WHERE notes MATCH ?`);
-  const words = asked.map((ways) => holders.get(ways.join(" OR "))!).filter((w) => w.notes).map((w) => ({ weight: Math.log(rows.size / w.notes), held: new Set(w.held?.split(",").map(Number)) }));
-  const weigh = (of: typeof words) => of.reduce((sum, w) => sum + w.weight, 0);
-  const holds = page.map((row) => words.filter((w) => w.held.has(row))), most = Math.max(...holds.map(weigh)), average = weigh(words) / words.length, met = new Set<(typeof words)[number]>();
-  return holds.map((has, i) => {
-    const added = has.some((w) => !met.has(w) && w.weight >= average);
-    for (const w of has) met.add(w);
-    return !i || added || weigh(has) * 2 >= most;
-  });
+  return { count: found.length, hits: excerpts(found.slice(start, end), index, match), ...(near.length && { near }) };
 }
 // The notes of one page with the words found marked, in a table of their own that lasts only for this.
-function excerpts(notes: NoteMeta[], index: AccountIndex, match: string): Omit<Hit, "apt">[] {
+function excerpts(notes: NoteMeta[], index: AccountIndex, match: string): Hit[] {
   using db = new Database(":memory:");
   db.run(`CREATE VIRTUAL TABLE page USING fts5(body, files, ${TOKENS})`);
   const add = db.query("INSERT INTO page (rowid, body, files) VALUES (?, ?, ?)"), rows = notes.map((n) => columns(n, index));

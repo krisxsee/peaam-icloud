@@ -106,21 +106,14 @@ describe("search", () => {
       for (const query of near) expect([word, query, (await find(query)).includes(`n${i}`)]).toEqual([word, query, true]);
     }
   });
-  test("a loose match comes as an excerpt; one with most of the query, or a telling word of its own, comes whole", async () => {
-    const { call, make } = fresh(), filler = "\nThe rest of this note tells about other things, line after line, that nobody asked for just now, down to its very last word: ";
-    const notes: Record<string, string> = { "Kyoto stay": "Kyoto hotel booking price 300", "Kyoto trains": "Kyoto booking price 40", "Work trip": "The hotel in Oslo", "Teeth": "Dentist on Friday", "Books": "Price of paper" };
-    for (const [title, text] of Object.entries(notes)) await make(`# ${title}\n${text}${filler}zz${title.replace(" ", "")}`);
-    for (let i = 0; i < 20; i++) await make(`# Bill ${i}\nElectricity invoice, paid by card`);
-    for (const [query, want] of [
-      ["kyoto hotel booking price", ["Kyoto stay", "Kyoto trains"]], ["kyoto hotel booking price dentist", ["Kyoto stay", "Kyoto trains", "Teeth"]],
-      ["hotel", ["Kyoto stay", "Work trip"]], ["hotel dentist", ["Kyoto stay", "Teeth", "Work trip"]],
-    ] as const) {
-      const got = (await call("search", { query })).text;
-      expect([query, Object.keys(notes).filter((t) => got.includes(`zz${t.replace(" ", "")}`)).sort()]).toEqual([query, [...want].sort()]);
-    }
-    // The loose ones are still found.
+  test("a search brings no note whole: each match is an excerpt, and a read opens it", async () => {
+    const { call, make, text } = fresh(), tail = "\nThe rest of this note tells about other things, line after line, that nobody asked for just now, down to its very last word: zzlast";
+    const stay = await make(`# Kyoto stay\nKyoto hotel booking price 300${tail}`);
+    for (const [title, line] of [["Work trip", "The hotel in Oslo"], ["Books", "Price of paper"]]) await make(`# ${title}\n${line}${tail}`);
     const got = (await call("search", { query: "kyoto hotel booking price" })).text;
-    for (const title of ["Work trip", "Books"]) expect(got).toContain(title);
+    for (const said of ["Kyoto stay", "Kyoto hotel booking price 300", "Work trip", "Books"]) expect(got).toContain(said);
+    expect(got).not.toContain("zzlast");
+    expect(await text(stay)).toContain("zzlast");
   });
   test("a query names a note by its whole title, and a one-word title only alone", async () => {
     const { call, make } = fresh(), notes = { "Monday team meeting": "Agenda", "Plan": "Flowers", "Rules": "Monday meeting notes, the team plan for the wedding" };
@@ -130,10 +123,9 @@ describe("search", () => {
       ["plan for the wedding", ["Flowers", notes.Rules]], ["monday meeting", ["Agenda", notes.Rules]],
     ] as const) {
       const got = (await call("search", { query })).text;
-      // A note given in full shows its text under its title; the others only title, folder and time.
-      const full = Object.entries(notes).filter(([title, text]) => got.includes(`# ${title}\n${text}`)).map(([, text]) => text);
+      // Beside a note the query names, the others show only title, folder and time.
+      const full = Object.values(notes).filter((text) => got.includes(`excerpt: ${text}`));
       expect([query, full.sort()]).toEqual([query, [...whole].sort()]);
-      for (const title of Object.keys(notes)) if (!got.includes(`# ${title}\n`) && got.includes(title)) expect(got).toContain("Ideas");
     }
   });
   test("a related note shares telling words or a tag, and others stay out (10.1, 10.2)", async () => {

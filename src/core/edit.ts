@@ -28,8 +28,10 @@ export const LIST_ITEM = /^\s*([-*+]|\d+[.)])\s/;
 const SIZE = `(?:\\s+"?(photo|(?:photo\\s+)?(?:small|medium|large))"?)?`;
 // A web address may hold brackets in pairs, as Wikipedia's do.
 const WEB_ADDRESS = `https?:\\/\\/(?:[^\\s()"]|\\([^\\s()"]*\\))+`;
-export const FILE_EMBED = `!\\[([^\\]\\n]*)\\]\\(attachment:([A-Za-z0-9-]+)${SIZE}\\)`;
-export const CARD_EMBED = `!\\[([^\\]\\n]*)\\]\\((${WEB_ADDRESS})${SIZE}\\)`;
+// A file's name, which may hold a pair of square brackets.
+const LABEL = "(?:\\[[^\\[\\]\\n]*\\]|[^\\]\\n])*";
+export const FILE_EMBED = `!\\[(${LABEL})\\]\\(attachment:([A-Za-z0-9-]+)${SIZE}\\)`;
+export const CARD_EMBED = `!\\[(${LABEL})\\]\\((${WEB_ADDRESS})${SIZE}\\)`;
 export const MARKER_EMBED = `<apple-embed\\b[^>]*>[^<]*<\\/apple-embed>`;
 export const DRAWING_EMBED = `!\\[[^\\]\\n]*\\]\\(drawing:(?<drawing>[0-9a-f]+)\\)`;
 export const DRAWING_LINE = new RegExp(`^${DRAWING_EMBED}$`);
@@ -67,7 +69,7 @@ export function withSvgs(text: string, note: string): string {
   const svgs = new Map(drawingsOf(note).map((svg) => [svgId(svg), svg]));
   return unfenced(text, (line) => svgOf(line) ?? svgs.get(DRAWN_FILE.exec(line)?.[1]) ?? line);
 }
-const DRAWN_FILE = /^\s*!\[[^\]\n]*\]\(attachment:([A-Za-z0-9-]+)\)\s*$/;
+const DRAWN_FILE = new RegExp(`^\\s*!\\[${LABEL}\\]\\(attachment:([A-Za-z0-9-]+)\\)\\s*$`);
 const SVG_END = /<\/svg>/gi;
 /**
  * The agent's markdown as the note's lines: each <svg> on its own lines outside code becomes one drawing line. Svg code
@@ -106,7 +108,7 @@ const outsideCode = (s: string, fn: (text: string) => string) => s.split(CODE_SP
 
 // Old text matches ignoring escapes, drawn elements' ids, spacing, the number of empty lines, a file's or card's name and size, a note link's id and the italic mark; exact matches win.
 const SHORT_ID = / id="[0-9a-f]{8}"/y;
-const EMBED_AT = /(?:!\[[^\]\n]*\]|\[[^\]\n]*\](?=\(attachment:))\(((?:[^\s()]|\([^\s()]*\))+)(?:\s+"[^"\n]*")?\)/y;
+const EMBED_AT = new RegExp(`(?:!\\[${LABEL}\\]|\\[${LABEL}\\](?=\\(attachment:))\\(((?:[^\\s()]|\\([^\\s()]*\\))+)(?:\\s+"[^"\\n]*")?\\)`, "y");
 const LINK_ID = /\\?\|\s*note:[\w-]+\s*(?=\]\])/y;
 // A character a backslash keeps as text.
 const ESCAPABLE = /[\\`*_{}\[\]()#+\-.!~|<>=&@:]/;
@@ -156,7 +158,7 @@ function normalized(s: string): { text: string; map: number[] } {
 }
 
 // A file by its address, as an AI writes it, and the link it stays when its download fails.
-const BY_ADDRESS = new RegExp(`!\\[([^\\]\\n]*)\\]\\((${WEB_ADDRESS})(?:\\s+"[^"\\n]*")?\\)`, "g");
+const BY_ADDRESS = new RegExp(`!\\[(${LABEL})\\]\\((${WEB_ADDRESS})(?:\\s+"[^"\\n]*")?\\)`, "g");
 const asLinks = (s: string) => s.replace(BY_ADDRESS, (_, name: string, url: string) => (name.trim() ? `[${name.trim()}](${url})` : url));
 
 // Files and links by address in a line, and an address standing bare.
@@ -230,7 +232,7 @@ const escaped = (s: string, at: number): boolean => { let k = at; while (s[k - 1
 
 /** An edit that fits nowhere or in several places, and why. */
 export type Unfit = { edit: Edit; why: EditRefused };
-const ONE_EMBED = /^\s*!\[[^\]\n]*\]\([^\n]*\)\s*$/;
+const ONE_EMBED = new RegExp(`^\\s*!\\[${LABEL}\\]\\([^\\n]*\\)\\s*$`);
 // Whether a line's text before or after a match holds words: a list, heading or style mark holds none.
 const worded = (part: string) => /[^\s>*_~`]/.test(part.replace(/^[\s>]*(?:#{1,6}\s|(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s)?)/, ""));
 // Whether the new text keeps the first (0) or last (-1) word of the old where it stood.
@@ -274,7 +276,7 @@ export function evenRows(table: string): string {
 }
 
 // Tidies the agent's markdown: files and cards get their own lines, code stays.
-const CARD_PATTERN = new RegExp(`!\\[[^\\]]*\\]\\((?:attachment:[a-zA-Z0-9-]+|${WEB_ADDRESS})(?:${SIZE}|\\s+"[^"]*")\\)|${MARKER_EMBED}`, "g");
+const CARD_PATTERN = new RegExp(`!\\[${LABEL}\\]\\((?:attachment:[a-zA-Z0-9-]+|${WEB_ADDRESS})(?:${SIZE}|\\s+"[^"]*")\\)|${MARKER_EMBED}`, "g");
 export function normalize(markdown: string, keep: ReadonlySet<string> = new Set()): string {
   const lines: string[] = [];
   const code: boolean[] = [];
@@ -299,7 +301,7 @@ export function normalize(markdown: string, keep: ReadonlySet<string> = new Set(
     const prefix = raw.match(/^(?:>\s*)*/)?.[0] ?? "";
     // A stray ! before a checkbox, note link or bracket is removed; a file written without its ! stays a file.
     let body = raw.slice(prefix.length).replace(/^(\s*(?:[-*+]|\d+[.)])\s+)!(\[[ xX]\])/, "$1$2");
-    body = outsideCode(body, (t) => t.replace(/!+(?=!\[)/g, "").replace(/(?<!!)\[([^\]]*)\]\(attachment:/g, "![$1](attachment:").replace(/!\[!?\[/g, "[[").replace(/!\[([^\]]*)\](?!\()/g, "[$1]"));
+    body = outsideCode(body, (t) => t.replace(/!+(?=!\[)/g, "").replace(/(?<!!)\[([^\]]*)\]\(attachment:/g, "![$1](attachment:").replace(/!\[!?\[/g, "[[").replace(/!\[((?:[^[\]]|\[[^[\]]*\])*)\](?!\()/g, "[$1]"));
     const cards: string[] = [];
     const rest = outsideCode(body, (t) => t.replace(CARD_PATTERN, (card) => { cards.push(prefix + card); return ""; }));
     // No cards: the line stays as written.

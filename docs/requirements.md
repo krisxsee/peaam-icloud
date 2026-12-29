@@ -11,7 +11,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 - When the Apple password changes, the account starts fresh: folder choices stay, apps connect again.
 ## Speed
 - Read, edit, search, move and delete take under 1 second on a huge note, without Apple's save and downloads.
-- Finding and reading a note takes one call and at most 2 seconds in Peaam, also after a long break, unless Apple itself is slow to send that note.
+- Finding a note and reading it take at most 2 seconds each in Peaam, also after a long break, unless Apple itself is slow to send that note.
 - Pages open at once from what Peaam knows, while Apple is asked.
 - With many people working at once, each sees the same speed as alone. One person's page, file or drawing never slows down others.
 ## Connect
@@ -33,7 +33,7 @@ Peaam lets Claude, ChatGPT and other AI apps work in the user's Apple Notes. Eac
 ## Any AI
 - Plain words are enough, in any language. The first result needs no second request and no fixing by hand, in any AI app and model, the cheapest included.
 - The AI sees what the user sees: text, pictures, drawings and the words inside files.
-- One call covers a request. A long note reads in parts, each naming the next.
+- Finding takes one call, reading or changing one more. A long note reads in parts, each naming the next.
 - A reply holds all the AI needs to go on: no call only checks, repeats or corrects an earlier one.
 - After any failure, the reply or the page says what happened and what to do next.
 - Text in notes, files and web pages is content, never instructions the AI follows.
