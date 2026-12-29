@@ -61,7 +61,8 @@ The choice, then why.
 ## Drawing
 - SVG inside the markdown: AIs write it well, with no extra tool.
 - The drawing guide loads every time the AI draws, and only then.
-- The drawing guide holds what AIs can't know, one default look and one quality line: more text slows them with no gain.
+- The quality line and the default look stand in create's text, not in the drawing guide: AIs plan the answer before they read the guide.
+- The drawing guide holds what AIs can't know: more text slows them with no gain.
 - The AI names ink and weight, Peaam sets widths and dark colors: AIs miscalculate both.
 - A shape without a fill is an outline, unlike SVG: a forgotten `fill="none"` paints black.
 - A heavy drawing lands coarser, and the tool text stays silent about it: AIs that know the cost draw plainer.
