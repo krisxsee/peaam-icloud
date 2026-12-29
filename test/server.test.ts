@@ -310,6 +310,11 @@ describe("tools", () => {
     const remove = tools.find((t) => t.name === "delete")!.description;
     expect(remove).toMatch(/\bread\b/i);
     expect(remove).toMatch(/\bask\b/i);
+    // Claude apps cut a tool's text and the server's instructions past 2,048 characters.
+    for (const t of tools) expect([t.name, (t.description ?? "").length <= 2048]).toEqual([t.name, true]);
+    const hello = (await rpc(server, "tools", "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } })).body.result as { instructions: string };
+    expect(hello.instructions.length).toBeGreaterThan(0);
+    expect(hello.instructions.length).toBeLessThanOrEqual(2048);
   });
   test("each documented form of an input is accepted", async () => {
     oauth.saveToken({ token: "forms", kind: "access", client_id: "app", account_id: account("inputs@example.test"), scope: "notes", family: "i", ttlMs: 60_000 });

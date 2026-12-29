@@ -22,6 +22,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - The next call waits for earlier changes, so it sees them: up to 40 seconds for a note it names by id and for a folder change when it names a folder or a title, 2 for any other. Past that, the reply names the change still on its way.
 - A change that failed after its answer is told once, in the reply to the next call. One that went in differently is told once, in the reply to the next call that names or shows that note.
 - A refusal names the fix.
+- Each tool's text and the server's instructions are at most 2,048 characters.
 - While an account loads for the first time, a search, or a folder or title not known yet, waits up to 10 seconds for it. Past that, search shows what has come, and shared folders take notes at once. A folder Apple hasn't sent yet is never made anew: the reply says how far the loading is and names the folders open now.
 - Every tool sets a title, `readOnlyHint` and `destructiveHint`. `openWorldHint` is true for create and edit, which fetch web pages and files, and for report_problem. search and read only read. No tool is destructive.
 - Server instructions name what the tools do and the settings link, say that access is limited to the shared folders without naming them, ask to read a note again before answering about it, and to delete only what the user asks.
@@ -57,7 +58,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - A long note comes in parts of about 40,000 characters, each with the cursor for the next.
 - Several notes share one part with their files. Notes that don't fit whole with their files are named to read next.
 - A folder lists its notes, 100 per page, last edited first. Later pages keep the order of the first one for a day, so none is skipped or listed twice while notes change. Its own path heads the list, and only notes in its subfolders name theirs. Each note is one line: title, time, tags and how many files of each kind, with none of its text.
-- `guide:drawing` returns the drawing guide and its key, with no sign-in. The tool text of create sends the AI there to learn how to draw, and says nothing of svg or the key.
+- `guide:drawing` returns the drawing guide, with no sign-in. The tool text of create sends the AI there to learn how to draw, and says nothing of svg.
 ### create
 `{markdown? | notes?, folder?}`
 - The first line is the title.
@@ -123,9 +124,10 @@ A note is one markdown document, and each line break is a paragraph. Beyond stan
 - Where markdown would misread a style, it reads as `<b>`, `<i>` or `<s>`.
 ## Drawing
 The guide in `src/mcp.ts` teaches the AI to draw. This is the contract:
-- A new svg is saved only with the guide's key, `guide="…"` on the svg. Without it nothing in the call is saved, and the reply brings the guide. An svg that carries its drawing's id, an edit whose `old` holds the svg and svg code in a code block need no key.
+- Any svg on its own lines is saved as a drawing, read the guide or not. Svg code in a code block stays code.
 - An svg becomes a native drawing: one unit a point, 768 wide, as tall as written, growing down to fit. A wider svg shrinks to fit. A drawing with shapes past the page's edge moves and shrinks to fit, and the user's strokes stay.
 - A label stays inside the page and wraps when wider than it.
+- A label smaller than 14 points on the page is drawn at 14.
 - `ink`, `weight`, `stroke-width` and `sway` work on the svg or any element. A fill is colored in with the shape's ink.
 - `mode="dark"` means colors as seen on dark.
 - Shapes, gradients as their first color, patterns, clip paths, masks, markers and `<use>` copies draw. Filters, style blocks, images and text in a mask draw nothing, and the reply names them. A shape with no fill and no line color draws a black outline.

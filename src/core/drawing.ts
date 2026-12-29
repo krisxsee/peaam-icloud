@@ -612,7 +612,7 @@ function print(r: Reading, raw: string, style: Style, pen: Pen) {
   // Space between runs of one line stays; space around a whole label goes.
   const run = pen.fresh ? words.trimStart() : words, text = style.anchor !== "start" ? run.trim() : run;
   if (pen.fresh) Object.assign(pen, { fresh: false, line: [], wide: 0 });
-  const size = style.fontSize * scaleOf(style.matrix), long = run.length * style.fontSize * 0.55;
+  const size = Math.max(SMALLEST, style.fontSize * scaleOf(style.matrix)), long = run.length * style.fontSize * 0.55;
   // Runs of one centered or right-aligned line stand side by side: each new one moves those before it aside.
   const share = style.anchor === "middle" ? 0.5 : style.anchor === "end" ? 1 : 0;
   if (share) for (const l of pen.line!) l.at = [l.at[0] - style.matrix[0] * long * share, l.at[1] - style.matrix[1] * long * share];
@@ -685,6 +685,8 @@ function walk(r: Reading, nodes: Node[], up: Style, groups: Node[]) {
     else walk(r, nodesIn(n), style, n.tag === "g" || n.tag === "a" ? [...groups, n] : groups);
   }
 }
+
+const SMALLEST = 14; // points of the smallest label
 
 /** An svg's shapes and labels, back to front, each with the element it came from. `capped` stops one that repeats too much. */
 function readSvg(written: string, capped = true, page = IDENTITY): Read {

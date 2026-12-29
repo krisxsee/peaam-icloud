@@ -113,27 +113,33 @@ test("a long note translated whole lands, and another account is served meanwhil
   expect(await one.text(long)).toBe(want);
 }, 30_000);
 
-test("a drawing lands only from an AI that has the drawing guide, and the guide reaches no other (39.14, 39.15)", async () => {
-  const { call, make, text, records } = fresh(), svg = (key = "") => `<svg${key} viewBox="0 0 768 100"><circle cx="50" cy="50" r="30" fill="none" stroke="#222222"/></svg>`, guide = (await call("read", { reference: "guide:drawing" })).text;
-  const key = / guide="[^"]+"/.exec(guide)![0], has = (reply: string) => reply.includes(guide.split("\n", 1)[0]!);
-  // Neither the tool text nor a note without a drawing brings the guide or its key.
+test("a plain svg lands on the first call, and the guide reaches no note without a drawing (39.14, 39.15)", async () => {
+  const { call, make, text, records } = fresh(), svg = (more = "") => `<svg${more} viewBox="0 0 768 100"><circle cx="50" cy="50" r="30" fill="none" stroke="#222222"/></svg>`, guide = (await call("read", { reference: "guide:drawing" })).text;
+  const has = (reply: string) => reply.includes(guide.split("\n", 1)[0]!);
+  // Neither the tool text nor a note without a drawing brings the guide.
   const listed = await (await handleMcp(new Request("http://localhost/mcp", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }), null)).text();
-  expect([listed.includes("guide:drawing"), listed.includes("kohaku"), has(listed)]).toEqual([true, false, false]);
+  expect([listed.includes("guide:drawing"), has(listed)]).toEqual([true, false]);
   // How to draw is said only in the guide.
   expect([listed.includes("<svg"), guide.includes("<svg")]).toEqual([false, true]);
   const plain = await call("create", { folder: "Ideas", markdown: `# Logo\n\`\`\`\n${svg()}\n\`\`\`` }), reference = await make("# Shop\nMilk");
   expect([plain.failed, has(plain.text), has((await call("read", { reference })).text)]).toEqual([false, false, false]);
-  // Every way to send a drawing without the key.
-  const notes = records("Note").length;
-  for (const [tool, args] of [["create", { folder: "Ideas", markdown: `# Sun\n${svg()}` }], ["create", { folder: "Ideas", title: "Sun", body: svg() }], ["create", { folder: "Ideas", notes: ["# Plain\nText", `# Sun\n${svg(' id="sun"')}`] }], ["edit", { reference, edits: [{ old: "Milk", new: svg() }] }], ["edit", { reference, new: svg() }]] as const) {
-    const refused = await call(tool, args);
-    expect([refused.failed, has(refused.text), refused.text.includes(key)]).toEqual([true, true, true]);
+  // Every way to send a drawing: plain svg, and with the key older chats still send.
+  const drawn = () => records("com.apple.paper").filter((r) => !r.fields.Deleted?.value).length, before = drawn();
+  for (const [tool, args] of [["create", { folder: "Ideas", markdown: `# Sun\n${svg()}` }], ["create", { folder: "Ideas", title: "Moon", body: svg() }], ["create", { folder: "Ideas", notes: ["# Plain\nText", `# Star\n${svg(' guide="kohaku"')}`] }], ["edit", { reference, edits: [{ old: "Milk", new: svg() }] }]] as const) {
+    const made = await call(tool, args);
+    expect([tool, made.failed]).toEqual([tool, false]);
   }
-  expect([records("Note").length, await text(reference)]).toEqual([notes, "# Shop\nMilk"]);
-  expect((await call("edit", { reference, edits: [{ new: svg(key) }] })).failed).toBe(false);
-  // Its code comes with the guide, and goes back changed with no key.
+  expect(drawn()).toBe(before + 4);
+  // Its code comes with the guide, and goes back changed.
   const code = (await call("read", { reference, svg: true })).text, own = /<svg[^]*<\/svg>/.exec(code)![0];
-  expect([has(code), own.includes("kohaku")]).toEqual([true, false]);
+  expect([has(code), own.includes("<circle")]).toEqual([true, true]);
   expect((await call("edit", { reference, edits: [{ old: own, new: own.replace('r="30"', 'r="40"') }] })).failed).toBe(false);
   expect(await text(reference, { svg: true })).toContain('r="40"');
 }, 30_000);
+
+test("small text is drawn at 14 points (39.16)", () => {
+  const sizes = (svg: string) => readPaper(newDrawing(svg, "D").paper.bytes)!.texts.map((t) => Math.round(t.size));
+  expect(sizes('<svg viewBox="0 0 768 100"><text x="20" y="40" font-size="9">tiny</text><text x="20" y="80" font-size="20">big</text></svg>')).toEqual([14, 20]);
+  // A wide drawing shrinks to the page, and its text with it, never below 14.
+  expect(sizes('<svg viewBox="0 0 1536 200"><text x="40" y="80" font-size="20">half</text><rect x="10" y="10" width="1500" height="180"/></svg>')).toEqual([14]);
+});

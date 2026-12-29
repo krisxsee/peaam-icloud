@@ -60,9 +60,9 @@ The choice, then why.
 - No tool counts as destructive: every edit can be undone and a deleted note waits 30 days in Recently Deleted, and clients that must ask first hide such tools in voice mode.
 ## Drawing
 - SVG inside the markdown: AIs write it well, with no extra tool.
-- The drawing guide loads every time the AI draws, and only then.
-- The quality line and the default look stand in create's text, not in the drawing guide: AIs plan the answer before they read the guide.
-- The drawing guide holds what AIs can't know: more text slows them with no gain.
+- A drawing saves without the guide, and Peaam does what the guide used to ask: a refusal made the user wait for a second drawing, and a made-up key is no part of svg.
+- The drawing guide holds what AIs can't know, one default look and one quality line: more text slows them with no gain.
+- Each tool's text and the server's instructions stay within 2,048 characters: Claude apps cut the rest without a word.
 - The AI names ink and weight, Peaam sets widths and dark colors: AIs miscalculate both.
 - A shape without a fill is an outline, unlike SVG: a forgotten `fill="none"` paints black.
 - A heavy drawing lands coarser, and the tool text stays silent about it: AIs that know the cost draw plainer.

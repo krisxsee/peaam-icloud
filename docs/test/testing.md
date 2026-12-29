@@ -323,8 +323,9 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 39.11 |  | A drawing with a filter or an image inside | The rest draws, and the reply names what didn't | Chat, Auto |
 | 39.12 |  | A huge drawing | It lands, coarser | Chat, Auto |
 | 39.13 |  | An svg that repeats its shapes without end | Refused, and other accounts go on | Chat, Auto |
-| 39.14 |  | The AI draws without reading the drawing guide | Nothing is saved, the reply brings the guide, and the same drawing sent with its key lands | Auto |
+| 39.14 |  | The AI draws plain svg without reading the drawing guide | It lands on the first call | Auto |
 | 39.15 |  | A note without a drawing | The guide stays out of the tool text and the replies | Auto |
+| 39.16 |  | Text smaller than 14 points | Drawn at 14 | Auto |
 | 40.1 | **Change part of a drawing** | Color, size or place of one thing | Only that changes | Chat, Auto |
 | 40.2 |  | The sketch changes three times, one thing each, with text edits around it | Only the asked shape differs each time, and the sketch stays in its place | Chat |
 | 40.3 |  | Drawn again from scratch | A new drawing takes the old one's place, and undo brings the old one back | Chat, Auto |
