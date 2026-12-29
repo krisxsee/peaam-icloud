@@ -24,7 +24,7 @@ What an AI can send and what comes back. Streamable HTTP at `{BASE_URL}/mcp`, st
 - A refusal names the fix. Every other reply ends by telling the AI to answer from the notes given in full, and to call again when the user writes next.
 - While an account loads for the first time, a search, or a folder or title not known yet, waits up to 10 seconds for it. Past that, search shows what has come, and shared folders take notes at once. A folder Apple hasn't sent yet is never made anew: the reply says how far the loading is and names the folders open now.
 - Every tool sets a title, `readOnlyHint` and `destructiveHint`. `openWorldHint` is true for create and edit, which fetch web pages and files, and for report_problem. search and read only read. edit and delete are destructive.
-- Server instructions name what the tools do, the shared folders and the settings link, ask to read a note again before answering about it, and to delete only what the user asks.
+- Server instructions name what the tools do, the shared folders and the settings link, ask to check the notes for updates before answering, to read a note again before answering about it, and to delete only what the user asks.
 ## Limits
 Per account:
 - 120 calls at once, refilling at 60 a minute, at most 1,000 an hour.
