@@ -56,7 +56,7 @@ details[open]::details-content { grid-template-rows: 1fr; visibility: visible; o
 details p, .note { line-height: 1.4; text-wrap: balance; } details p { min-height: 0; overflow: hidden; } details p::before { content: ""; display: block; height: var(--space-12); }
 /* A settings row that opens into more rows. */
 .group { max-width: none; text-align: left; } .group > summary { justify-content: flex-start; padding: 0; margin: 0; } .group > summary > svg { margin-right: calc(-1 * var(--space-4)); }
-.group .texts { color: var(--color-blue-700); } .group > div { min-height: 0; overflow: hidden; } .group .stack { padding-top: var(--space-24); }
+.group::details-content { opacity: 1; } .group .texts { color: var(--color-blue-700); } .group > div { min-height: 0; overflow: hidden; } .group .stack { padding-top: var(--space-24); }
 footer a, .note a { color: inherit; } .note a { text-decoration: underline; } .note p + details { margin-top: var(--space-12); }
 .button { display: flex; align-items: center; justify-content: center; gap: var(--space-12); width: 100%; padding: var(--space-16) var(--space-12); border-radius: var(--radius-999); font: var(--text-button); color: var(--color-blue-900); background: var(--opacity-white-30); box-shadow: var(--glass); }
 /* Under the mouse a main button fades to a brighter fill, and on HDR screens its text to a brighter white. Both are backgrounds, so nothing covers the text. */
@@ -82,7 +82,7 @@ footer a, .note a { color: inherit; } .note a { text-decoration: underline; } .n
 [data-text] > span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: font-weight .1s ease-out; }
 @media (hover: hover) { .link:hover [data-text] > span { font-weight: 800; } }
 .button:active, .link:active { scale: .96; transition-duration: .05s; }
-summary, .item label, .fold { transition: opacity .2s; } :is(summary, .item label, .fold):active { opacity: .6; transition-duration: 0s; }
+summary, .item label, .fold { transition: opacity .2s; } :is(:not(.group) > summary, .item label, .fold):active { opacity: .6; transition-duration: 0s; }
 /* A long press leaves a button in place: no page preview, no text selection, no dragging away. */
 .button, .link, .item label { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-user-drag: none; }
 .button:disabled { cursor: default; scale: none; }

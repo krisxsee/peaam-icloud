@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Edits and deletes no longer ask for approval.
 - Bug fixes and improvements.
 ## 0.9.6 - 2026-12-28
 - AI finds and reads a note in one step.

@@ -874,7 +874,7 @@ function buildServer(account: string | null, fits = true): McpServer {
         new: z.string().optional(),
         all: z.boolean().optional(),
       },
-      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (input) => {
       const { reference, references, markdown: whole, edits: list, restore: time, old, new: fresh, all } = input;
@@ -934,7 +934,7 @@ function buildServer(account: string | null, fits = true): McpServer {
         reference: z.string().optional().describe("note:<id>, folder:<id>, a note's exact title or a folder path."),
         references,
       },
-      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     (input) =>
       items({ tool: "delete", input }, refsOf(input.reference, input.references), "deleted", null, async ({ client, index, allowed }, targets, tell) => {

@@ -333,7 +333,7 @@ describe("tools", () => {
     const { tools } = (await rpc(server, "hints", "tools/list")).body.result as { tools: Listed[] };
     for (const t of tools) expect([t.name, !!(t.title ?? t.annotations?.title), typeof t.annotations?.readOnlyHint, typeof t.annotations?.destructiveHint]).toEqual([t.name, true, "boolean", "boolean"]);
     const hint = Object.fromEntries(tools.map(({ name, annotations: a }) => [name, [a?.readOnlyHint, a?.destructiveHint, a?.openWorldHint === true]]));
-    expect(hint).toEqual({ search: [true, false, false], read: [true, false, false], create: [false, false, true], edit: [false, true, true], move: [false, false, false], delete: [false, true, false] });
+    expect(hint).toEqual({ search: [true, false, false], read: [true, false, false], create: [false, false, true], edit: [false, false, true], move: [false, false, false], delete: [false, false, false] });
   });
   test("a call without a session at Apple says where to sign in (69.1)", async () => {
     oauth.saveToken({ token: "ended", kind: "access", client_id: "app", account_id: account("ended@example.test"), scope: "notes", family: "e", ttlMs: 60_000 });

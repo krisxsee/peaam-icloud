@@ -56,7 +56,7 @@ The choice, then why.
 - A whole rewrite needs every part of the note shown first and lists what it took out: from one part it would delete the rest, and the AI can't see what it dropped by accident.
 - SQLite's built-in search orders the results: our own ranking would hide the right notes.
 - Tool names, descriptions and inputs freeze once accepted: new wording makes users approve again.
-- Edit and delete count as destructive: both can remove a whole note, so clients ask first.
+- No tool counts as destructive: every edit can be undone and a deleted note waits 30 days in Recently Deleted, and clients that must ask first hide such tools in voice mode.
 ## Drawing
 - SVG inside the markdown: AIs write it well, with no extra tool.
 - The drawing guide loads every time the AI draws, and only then.
