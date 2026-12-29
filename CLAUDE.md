@@ -32,7 +32,7 @@ Tests are designed based on docs before implementation. A passing test must mean
 - It reads as what users gained, never as repairs of our own breakage: every fix shares one last line, "Bug fixes and improvements."
 - Speed is one line, with its number.
 - A line names only what Peaam itself does, never what tool text asks the AI to do, and never repeats an earlier version.
-- Release: date the changelog, match the versions in `package.json` and `plugins/peaam/.claude-plugin/plugin.json`, pass `bun run typecheck` and `bun test`, commit, tag `vX.Y.Z`. Never push unasked.
+- Release: date the changelog, match the versions in `package.json` and `plugins/peaam/.claude-plugin/plugin.json`, pass `bun run typecheck` and `bun run test`, commit, tag `vX.Y.Z`. Never push unasked.
 - A release is a patch unless asked for minor or major.
 - A release has no commit of its own: its files join the commit of the work it releases, else amend into the last unpushed commit. When that one is pushed, ask.
 - When a README feature changes, its changelog line and README line say the same thing.

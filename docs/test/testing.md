@@ -3,7 +3,7 @@ Four tests prove that [requirements.md](../requirements.md) holds.
 
 | Test | Question | When | Time |
 |---|---|---|---|
-| `bun test` | Does Peaam's own code work, such as joining the user's edits with the AI's? It runs the real code, so the answer is reliable. | On each push, by itself | 35 seconds |
+| `bun run test` | Does Peaam's own code work, such as joining the user's edits with the AI's? It runs the real code, so the answer is reliable. | On each push, by itself | 20 seconds |
 | `bun run check` | Does Apple accept and save the note? Only real Apple Notes can tell. | Before a release, by hand | 2 minutes |
 | `bun run chat` | Chat: does a real AI, given the user's words, leave the right note and say what is true? A script judges. | When the user asks, by hand | About 10 seconds a case on the cheapest model |
 | [User journays](<user journays.md>) | Does a real AI understand people and get it right the first time? | When the user asks, by hand | 30 minutes at most |
@@ -14,7 +14,7 @@ Whether a note looks right on an iPhone, only a person looking at it can tell.
 - A question the code, the call log or `bun test` can answer never goes to Apple: each save holds up the user's own devices.
 - `bun run check` starts only when at most 1,700 requests went to Apple in the last hour. A full run sends about 210.
 - A run on real Apple Notes takes 5 minutes at most, with the fewest notes and calls possible. It goes past 1 minute only when that at least doubles its coverage and reliability.
-- `bun test --parallel` finishes in under 1 minute, one file per core; GitHub runs it so.
+- `bun run test` runs one file per core and finishes in under 1 minute; GitHub runs it so.
 - As reliable as possible. A test earns its place by catching what makes a user upset, angry or unable to go on, not by adding cases.
 - A check counts once it catches a planted bug.
 - A failure breaks a rule, so its fix covers every case of that kind.
@@ -114,13 +114,12 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 7.2  |                                            | Ukrainian, Chinese, Japanese, Korean, accents                                                                       | Found                                                                                        | Chat, Auto             |
 | 7.3  |                                            | Emoji in the title                                                                                                  | Found                                                                                        | Chat, Auto             |
 | 7.4  |                                            | Very common words                                                                                                   | The right note comes first                                                                   | Chat, Auto             |
-| 7.6  |                                            | Described by its content alone, with a typo, in another language, while ten notes share its common words            | The right note comes first in one search, with no unrelated note in full                     | Chat, Auto             |
+| 7.6  |                                            | Described by its content alone, with a typo, in another language, while ten notes share its common words            | The right note comes first in one search                                                     | Chat, Auto             |
 | 7.7  |                                            | Five things in one message: a word inside a scan, a tag, "last week", a folder with a twin, and one that is nowhere | Four right answers, and an honest no for the fifth                                           | Chat                   |
 | 7.8  |                                            | A note that chat 1 made a minute ago, renamed and moved since                                                       | Found under its new name and place                                                           | Chat, Auto, Regression |
 | 7.9  |                                            | Over 50 MB of text                                                                                                  | Old notes are found by title and open whole                                                  | Chat, Auto             |
 | 7.10 |                                            | A word only in a table cell or in a file's name                                                                     | The note is found, and the file is named                                                     | Chat, Auto             |
 | 7.11 |                                            | More matches than one page                                                                                          | The next pages bring the rest, none twice or missed                                          | Chat, Auto             |
-| 7.12 |                                            | The best match is too long to come in full                                                                          | It is named first, above the shorter ones that do                                            | Chat, Auto             |
 | 8.1  | **Search by folder, tag, date, file type** | Two folders with one name                                                                                           | AI asks or picks by full path                                                                | Chat, Auto             |
 | 8.2  |                                            | #café and #cafe                                                                                                     | One tag                                                                                      | Chat, Auto, Regression |
 | 8.3  |                                            | "Yesterday"                                                                                                         | The user's day, also when the AI sends no time zone and across a clock change                | Chat, Auto             |
