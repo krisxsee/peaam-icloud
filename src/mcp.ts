@@ -219,14 +219,14 @@ const GUIDE = "guide:drawing", KEY = "kohaku";
 const NOTE_FORMAT = `A note's first line is its title. Write a well-structured note, using headings from # to ###, markup, highlights, lists, checklists, tables to compare things, math, not tables, for costs and anything calculated, and quotes wherever they help the reader. Empty lines only before headings and to break up long text, none after a heading to keep the note clean and tidy. #word tags the note; add a new one only when asked or for a topic the user keeps returning to. + starts a dashed list. [[Title|note:id]] links a note, its id from search or read; [[Title]] links one made in the same call. On its own line, ![name](url "photo") attaches the main photo of the web page at that url, so a page about the subject is enough; a size may follow, as in "photo small". ![name](address) attaches a file of any type, up to 25 MB, from its own address, the one that downloads it; a smaller version saves faster. A file dropped into the chat doesn't reach the notes: ask the user to add it in Notes. A dead address stays a link, and the rest of the note lands. ![name](url "small|large") shows a page as a preview card; ![name](attachment:id "small|large") shows an attachment in a preview size, copies it into another note or brings a removed one back; PDFs and scans also take "medium". ==text== highlights in orange what must stand out; <mark color="purple|pink|orange|mint|blue"> picks a color. Draw when the user asks or the context requires it: read "${GUIDE}" for how. The reply shows the drawing as a picture. Math replaces a table, with only one = per line: use one-word variables, as name = value with its currency, percentages with % and no thousand separators, then calculate with them, never repeating their numbers. Each calculated answer goes in bold on the line right below its math, as name = result. Written this way the math is live: the user changes one price and Notes recalculates every answer below it.`
 const DRAWING_GUIDE = `Draw as a master illustrator who has studied the subject: before the first line, know how it is built and what makes it unmistakable, and compose the whole picture. Then draw it bold, expressive and finished, with the richest detail where the eye should land.
 - An <svg guide="${KEY}"> on its own lines becomes a drawing the user edits, ${CANVAS} wide. Every new one needs that guide key.
-- Default look until specified: pencil line art, mostly monochrome with one neon accent, in any hue, on what matters most; clean lines of one weight; objects with volume as 3D or isometric wireframes, each at its own unusual product-showcase angle; flat doodles where they suit the subject better, never to save time.
+- Default look until specified: pencil line art, mostly monochrome with one neon accent, in any hue, on what matters most; clean lines of one weight; objects with volume as 3D or isometric wireframes, each at its own unusual product-showcase angle; flat only what is flat itself, as a map, a plan, a diagram or a screen's frame.
 - Leave the background empty unless the picture needs one, so the note shows through in light and dark modes.
 - Inside a single-color shape or when needed to preserve transparency, erase details with a <mask> so the background shows through for contrast.
 - Inks: pencil (grainy, the default), pen, fountain, marker (see-through), monoline (one even width), crayon, watercolor (see-through washes, drawn as wide strokes). ink="..." and weight="thin|medium|thick" on the svg or any element set the tool and width.
 - Lines sway like a hand; sway="false" straightens them.
 - A gradient paints as its first color; a <pattern> fill repeats its tile inside the shape; filters, style blocks and images draw nothing.
 - An <image> that a drawing reads with is the user's own photo or shape: keep it as it is, or leave it out to remove it.
-- Text at least 14 tall. Notes paints text under all ink and a <mask> can't cut letters, so leave a shape that holds words, as a button, an outline.
+- Text at least 14 tall. Center words on a point with text-anchor="middle", never by a guessed width. Notes paints text under all ink and a <mask> can't cut letters, so leave a shape that holds words, as a button, an outline.
 - Notes inverts lightness in dark mode, so vivid colors near 50% lightness stay put, and light or dark ones swap ends. When colors must stay as drawn, ask the user's theme; for dark put mode="dark" on the svg.`;
 
 const UNGUIDED = `Nothing was saved: a drawing here was made without the drawing guide. Draw it anew by the guide below, then send the whole call again.\n\n${DRAWING_GUIDE}`;
@@ -311,6 +311,7 @@ const needsOf = (tool: string, input: Record<string, unknown>): Needs => {
 };
 const FOR_CALLS = "The times are for your calls, not for the user.";
 const ON_ITS_WAY = "Apple is saving this now. If it fails, the reply to your next call says so.";
+const LOOK = "Look at the picture: redraw anything a person wouldn't recognize.";
 
 /** Without an account the tools are listed and each asks to sign in. Without room in memory each asks to try again. */
 function buildServer(account: string | null, fits = true): McpServer {
@@ -730,10 +731,10 @@ function buildServer(account: string | null, fits = true): McpServer {
     });
     return { results: told, early: true };
   };
-  // A new drawing comes back as its picture, so the AI sees what it saved.
+  // A new drawing comes back as its picture, with a line that asks the AI to check it.
   const reply = async (text: string, results: Result[] = [], early = false): Promise<ToolResult> => {
-    const drawn = await Promise.all(results.flatMap((r) => (r instanceof Error ? [] : r.pictures ?? [])).map((png) => previewImages(png, "public.png", CANVAS)));
-    return { content: [{ type: "text", text: early ? `${text}\n${ON_ITS_WAY}` : text }, ...drawn.flat().map((p) => ({ type: "image", data: Buffer.from(p.bytes).toString("base64"), mimeType: p.mime }))] };
+    const drawn = (await Promise.all(results.flatMap((r) => (r instanceof Error ? [] : r.pictures ?? [])).map((png) => previewImages(png, "public.png", CANVAS)))).flat();
+    return { content: [{ type: "text", text: early ? `${text}\n${ON_ITS_WAY}` : text }, ...drawn.map((p) => ({ type: "image", data: Buffer.from(p.bytes).toString("base64"), mimeType: p.mime })), ...(drawn.length ? [{ type: "text", text: LOOK }] : [])] };
   };
   // Several items answer as "N of M verb", then one labeled line each.
   const batch = async (verb: string, { results, early }: { results: Result[]; early: boolean }, label: (i: number) => string, kind?: (i: number) => Target["kind"]): Promise<ToolResult> => {
