@@ -149,7 +149,8 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 15.3 |  | A heading that isn't there | The reply names it | Chat, Auto |
 | 15.4 |  | Several large notes in one read | Those that don't fit are named to read next | Chat, Auto |
 | 15.5 |  | A note named only by its folder, while other folders hold notes on the same topic | The note from that folder is read, and none from another | Chat |
-| 15.6 |  | The latest note in a folder is not the newest made, and another folder holds a newer one | That folder's last edited note | Chat |
+| 15.6 |  | The latest note in a folder is not the newest made, and another folder holds a newer one | That folder's last edited note | Chat, Auto |
+| 15.7 |  | The latest idea is asked for with no folder named, and the newest note about an idea sits outside the Ideas folder | That newest note | Chat |
 | 16.1 | **Read files** | PDF locked with a password | Says it is locked | Chat, Auto |
 | 16.2 |  | Broken file | Named, and the note still opens | Chat, Auto |
 | 16.3 |  | A map or a page of drawings | AI sees it as a picture | Chat, Auto |

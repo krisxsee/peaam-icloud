@@ -210,14 +210,32 @@ describe("search", () => {
     const found = await pages(user, "search", { query: "quince" });
     expect(found.length).toBeGreaterThan(1);
     expect(found.flatMap(listed).sort()).toEqual(made);
-    // A note changes between two pages of the folder, and none is skipped or listed twice.
+    // A listed note and one not listed yet change between two pages of the folder, and none is skipped or listed twice.
     const first = (await user.call("read", { reference: "folder:" + [...user.zone.values()].find((r) => r.recordType === "Folder" && Buffer.from(r.fields.TitleEncrypted.value, "base64").toString() === "Receipts")!.recordName })).text;
     const cursor = cursorOf(first)!;
     expect(cursor).toBeDefined();
     await user.call("edit", { reference: `note:${listed(first)[0]}`, edits: [{ new: "changed" }] });
+    await user.call("edit", { reference: `note:${made.find((id) => !listed(first).includes(id))}`, edits: [{ new: "changed" }] });
     const rest = (await user.call("read", { reference: "Ideas/Receipts", cursor })).text;
     expect([cursorOf(rest), [...listed(first), ...listed(rest)].sort()]).toEqual([undefined, made]);
+    // The same holds for a search, with words and without.
+    for (const args of [{ query: "quince" }, { folder: "Ideas/Receipts" }]) {
+      const got = [(await user.call("search", args)).text];
+      for (let cursor = cursorOf(got[0]!); cursor; cursor = cursorOf(got.at(-1)!)) {
+        const seen = got.flatMap(listed);
+        for (const id of [seen[0]!, made.find((m) => !seen.includes(m))!]) await user.call("edit", { reference: `note:${id}`, edits: [{ new: "quince again" }] });
+        got.push((await user.call("search", { ...args, cursor })).text);
+      }
+      expect([args, got.flatMap((reply) => [...reply.matchAll(/\(note:([0-9A-F-]{36})/g)].map((m) => m[1]!)).sort()]).toEqual([args, made]);
+    }
   }, 30_000);
+
+  test("a folder lists its notes last edited first (15.6)", async () => {
+    const user = cloud(), make = async (md: string) => ids((await user.call("create", { folder: "Ideas/Yard", markdown: md })).text)[0]!;
+    const tide = await make("# Tide clock\nhigh tide"), bike = await make("# Bike route\nalong the canal");
+    await user.call("edit", { reference: `note:${tide}`, edits: [{ new: "low tide" }] });
+    expect(ids((await user.call("read", { reference: "Ideas/Yard" })).text)).toEqual([tide, bike]);
+  });
 
   test("a day is the user's own, by the time zone Peaam knows, the offset the AI sends, or UTC said plainly (8.3)", async () => {
     const user = cloud(), day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10), before = new Date(Date.parse(day) - 86_400_000).toISOString().slice(0, 10);

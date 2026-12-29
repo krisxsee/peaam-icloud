@@ -14,7 +14,7 @@ import { CANVAS } from "./core/drawing";
 import { BEHIND, DEFAULT_FOLDER, NOT_YET, changed, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshFolders, refreshIndex, stillReading, textPending, withRoom, type AccountIndex, type NoteMeta } from "./core/index";
 import { findFolder, namedBy, rank, relatedNotes, scopeOf, sharedTags, skimNote } from "./core/search";
 import { keepZone, startOf, timeOf, zoneOf } from "./core/zone";
-import { brief, noteShown, noteVersions, isoTime, readNo, unread } from "./core/versions";
+import { brief, newRead, noteShown, noteVersions, isoTime, readNo, unread } from "./core/versions";
 import { Conflict, Gone, type WriteResult, type Tell, NotFound, Partly } from "./core/note";
 import { createNote, editNote, pendingNote, reserveNotes, readFiles, readNote } from "./core/notes";
 import { deleteFolders, moveFolder, moveNotes, renameFolder, resolveOrCreateFolder, syncAllowed, trashNotes } from "./core/folders";
@@ -339,7 +339,7 @@ function buildServer(account: string | null, fits = true): McpServer {
   const shared = !stored ? "" : [...stored.folders.values()].filter((f) => sharedIds.has(f.id) && !(f.parentId && sharedIds.has(f.parentId))).map((f) => folderPath(stored, f.id)).join(", ");
   const server = new McpServer({ name: "peaam", version }, {
     instructions: [
-      `Search, read, write, draw, move and delete in the user's Apple Notes through iCloud${shared ? `, limited to the shared folders: ${shared}.\nThe user changes sharing, reconnects Apple or signs out at ${BASE_URL}/settings.` : !fits ? "." : stored && grants.list(accountId).length ? ", limited to the folders they shared." : ` once they share folders at ${MANAGE}; none are shared yet.`}`,
+      `Search, read, write, draw, move and delete in the user's Apple Notes through iCloud${shared ? `, limited to the folders they shared.\nThe user changes sharing, reconnects Apple or signs out at ${BASE_URL}/settings.` : !fits ? "." : stored && grants.list(accountId).length ? ", limited to the folders they shared." : ` once they share folders at ${MANAGE}; none are shared yet.`}`,
       `The notes hold what the user knows about their own life, family and work, in any language.`,
       `The user might actively edit these notes in Apple Notes between messages: read a note again before answering about it.`,
       `A device shows a change once Notes syncs: in seconds while it is open in front, in minutes behind other apps. When the user still sees old or mixed text, ask them to bring Notes to the front, then read and fix the same note. Never make a second copy to get around it.`,
@@ -424,7 +424,7 @@ function buildServer(account: string | null, fits = true): McpServer {
         if (value && (!day || Number.isNaN(ms))) return fail(`${name} must be a real day like 2026-09-01, or with the user's offset like 2026-09-01+02:00.`);
         days.push(ms);
       }
-      const [afterMs, beforeMs] = days as [number, number], start = cursor ? Number(cursor) || 0 : 0;
+      const [afterMs, beforeMs] = days as [number, number], [named, at] = cursor?.split(":") ?? [], start = Number(at) || 0;
       const scopeIn = (index: AccountIndex, allowed: Set<string>) => { const id = folder && findFolder(index, allowed, folder); return !folder ? allowed : id ? scopeOf(index, allowed, id) : null; };
       const among = (index: AccountIndex, scope: Set<string>) => [...index.notes.values()].filter((n) => scope.has(n.folderId) && (!afterMs || n.modified >= afterMs) && (!beforeMs || n.modified < beforeMs) && (!type || n.embeds?.some((e) => kindOf(e.uti) === type)));
       return withAccount(async ({ index, allowed }) => {
@@ -450,9 +450,13 @@ function buildServer(account: string | null, fits = true): McpServer {
           return { content: [{ type: "text", text: `${partial}${found.length ? `${found.length} note(s) related to "${target.title}":\n${lines.join("\n")}` : `No shared note shares telling words with "${target.title}".`}${late ? `\n${BEHIND}` : ""}` }] };
         }
         const overview = !query && !cursor && !folder && !type && !after && !before, end = start + (query || overview ? PAGE : SKIM_PAGE);
-        const { count, hits: page, near } = await rank(candidates, index, query ?? "", start, end);
-        const loading = textPending(index, scope);
-        const next = end < count ? String(end) : undefined;
+        // Past one page the order is kept for a day under a number, and later pages follow it.
+        const first = named ? kept.get<string[]>(accountId, `skim:search:${named}`) : undefined;
+        if (first === null) return fail("That cursor no longer works. Search again without it.");
+        const { count, hits: page, near, order, left } = await rank(candidates, index, query ?? "", start, end, first);
+        const loading = textPending(index, scope), no = named ?? newRead();
+        if (!named && left) kept.put(accountId, `skim:search:${no}`, order, 86_400_000);
+        const next = left ? `${no}:${end}` : undefined;
         const lines: string[] = whose ? [whose] : [];
         if (overview) {
           const tags = await sharedTags(index, allowed);
@@ -499,20 +503,23 @@ function buildServer(account: string | null, fits = true): McpServer {
     (input) => openNotes(input),
   );
   type Holding = { note: Awaited<ReturnType<typeof readNote>>; files: string[]; block: any[] };
-  // A skim: every note in one line, synced first so device changes show. The order by creation holds while notes change
-  // or leave between pages, so none is skipped.
+  // A skim: every note in one line, synced first so device changes show, last edited first. Past one page the order is kept
+  // for a day under a number, and later pages follow it, so none is skipped or listed twice while notes change or leave.
   const skimFolder = async ({ client, index }: Ctx, id: string, cursor?: string): Promise<ToolResult> => {
     await refreshIndex(client, true);
     const now = allowedFolders(accountId, index), scope = scopeOf(index, now, id);
     if (!scope.size) return fail(index.ready ? notShared(index, now) : stillReading(index));
-    const notes = [...index.notes.values()].filter((n) => scope.has(n.folderId)).sort((a, b) => b.created - a.created || (a.id < b.id ? -1 : 1));
-    const [at, last = ""] = (cursor ?? "").split(":"), next = notes.findIndex((n) => !cursor || n.created < Number(at) || (n.created === Number(at) && n.id > last));
-    const start = next < 0 ? notes.length : next, page = notes.slice(start, start + SKIM_PAGE);
-    const lines = [`${notes.length} note(s) in ${folderPath(index, id)}, newest made first${start ? `, from ${start + 1}` : ""}:`];
+    const [named, at] = cursor?.split(":") ?? [], start = Number(at) || 0, end = start + SKIM_PAGE, key = (no: string) => `skim:${id}:${no}`;
+    const order = named ? kept.get<string[]>(accountId, key(named)) : [...index.notes.values()].filter((n) => scope.has(n.folderId)).sort((a, b) => b.modified - a.modified || (a.id < b.id ? -1 : 1)).map((n) => n.id);
+    if (!order) return fail("That cursor no longer works. Read the folder again without it.");
+    const here = (ids: string[]) => ids.flatMap((i) => { const n = index.notes.get(i); return n && scope.has(n.folderId) ? [n] : []; });
+    const page = here(order.slice(start, end)), left = here(order.slice(end)).length, no = named ?? newRead();
+    if (!named && left) kept.put(accountId, key(no), order, 86_400_000);
+    const lines = [`${here(order).length} note(s) in ${folderPath(index, id)}, last edited first${start ? `, from ${start + 1}` : ""}:`];
     if (index.behind) lines.push(BEHIND);
     if (textPending(index, scope)) lines.push("Some notes are still being fetched; their tags and files may be missing. Read the folder again in a moment.");
     for (const n of page) lines.push(skimNote(n, index, id));
-    if (start + SKIM_PAGE < notes.length) lines.push(`${notes.length - start - SKIM_PAGE} more note(s): read the folder with cursor "${page.at(-1)!.created}:${page.at(-1)!.id}".`);
+    if (left) lines.push(`${left} more note(s): read the folder with cursor "${no}:${end}".`);
     return { content: [{ type: "text", text: lines.join("\n") }] };
   };
   const histories = async (ctx: Ctx, refs: string[]): Promise<ToolResult> => {

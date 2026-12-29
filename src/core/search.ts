@@ -232,14 +232,20 @@ const quoted = (words: string) => `"${spaced(words).replaceAll('"', '""')}"`;
 
 // Every note holding any word of the query, best first by BM25; newest first with no query. Counts them all; those from `start` to `end` come with excerpts of what matched.
 /** `near`: words of the query no note holds, with the closest spellings that matched in their place. */
-type Page = { count: number; hits: Hit[]; near?: { asked: string; matched: string[] }[] };
-export async function rank(notes: NoteMeta[], index: AccountIndex, query: string, start = 0, end = 1): Promise<Page> {
-  const terms = bare(query).match(WORD) ?? [];
-  if (!query.trim()) return { count: notes.length, hits: [...notes].sort((a, b) => b.modified - a.modified).slice(start, end).map((note) => ({ note, excerpt: "", files: [] })) };
-  if (!terms.length) return { count: 0, hits: [] };
-  return withTable(index, (table) => matches(notes, table, index, terms, start, end));
+type Page = { count: number; hits: Hit[]; /** Every note found, in order, by id. */ order: string[]; /** Notes on later pages. */ left: number; near?: { asked: string; matched: string[] }[] };
+// One page of the notes found. Later pages follow the `order` of the first, so a note that changes in between is neither skipped nor listed twice.
+function paged(found: NoteMeta[], start: number, end: number, order?: string[]) {
+  if (!order) return { page: found.slice(start, end), order: found.map((n) => n.id), left: Math.max(0, found.length - end) };
+  const by = new Map(found.map((n) => [n.id, n])), here = (ids: string[]) => ids.flatMap((id) => by.get(id) ?? []);
+  return { page: here(order.slice(start, end)), order, left: here(order.slice(end)).length };
 }
-async function matches(notes: NoteMeta[], table: Table, index: AccountIndex, terms: string[], start: number, end: number): Promise<Page> {
+export async function rank(notes: NoteMeta[], index: AccountIndex, query: string, start = 0, end = 1, order?: string[]): Promise<Page> {
+  const terms = bare(query).match(WORD) ?? [];
+  if (!query.trim()) { const { page, ...rest } = paged([...notes].sort((a, b) => b.modified - a.modified), start, end, order); return { count: notes.length, hits: page.map((note) => ({ note, excerpt: "", files: [] })), ...rest }; }
+  if (!terms.length) return { count: 0, hits: [], order: [], left: 0 };
+  return withTable(index, (table) => matches(notes, table, index, terms, start, end, order));
+}
+async function matches(notes: NoteMeta[], table: Table, index: AccountIndex, terms: string[], start: number, end: number, order?: string[]): Promise<Page> {
   const { db } = table, has = db.query("SELECT 1 FROM notes WHERE notes MATCH ? LIMIT 1"), near: { asked: string; matched: string[] }[] = [];
   const begun = db.query<{ word: string }, [string]>("SELECT word FROM spelled WHERE word >= ?1 AND word < ?1 || char(1114111)");
   // A whole word counts twice, as itself and as a word start; the whole phrase once more.
@@ -272,7 +278,8 @@ async function matches(notes: NoteMeta[], table: Table, index: AccountIndex, ter
   }
   const match = [...wanted, ...asked.flat()].join(" OR "), among = new Map(notes.map((n) => [table.rows.get(n.id)?.row, n]));
   const found = (db.query("SELECT rowid FROM notes WHERE notes MATCH ? ORDER BY bm25(notes, 10, 1, 1, 1, 1)").all(match) as { rowid: number }[]).flatMap(({ rowid }) => among.get(rowid) ?? []);
-  return { count: found.length, hits: excerpts(found.slice(start, end), index, match), ...(near.length && { near }) };
+  const { page, ...rest } = paged(found, start, end, order);
+  return { count: found.length, hits: excerpts(page, index, match), ...rest, ...(near.length && { near }) };
 }
 // The notes of one page with the words found marked, in a table of their own that lasts only for this.
 function excerpts(notes: NoteMeta[], index: AccountIndex, match: string): Hit[] {

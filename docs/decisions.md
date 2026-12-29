@@ -6,6 +6,9 @@ The choice, then why.
 - Each sign-in goes to Apple once, never retried: Apple locks accounts that retry.
 - Works with Advanced Data Protection: turning it off would weaken the user's iCloud security.
 - Changes are saved the way Apple devices save them: devices then merge them, so Peaam needs no sync of its own.
+- Server instructions leave the shared folders unnamed: with an Ideas folder named up front, AIs read "my latest idea" as that folder and missed a newer note in another.
+- A folder lists last edited first, the order search lists in: listed newest made first, AIs asked for a folder's latest note named a second one beside it.
+- Later pages of a search or a folder follow the order kept from the first page: an order worked out anew on each page skips a note edited in between.
 - Search lists notes and read opens one: when search brought whole notes, AIs searched every folder for text instead of opening the note in the folder the user named.
 - Ask Apple what changed before reading or changing a note again: an unchanged note needs no second download, and one the user just moved is still found.
 ## Service

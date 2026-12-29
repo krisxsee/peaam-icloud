@@ -23,6 +23,7 @@ Everything a user wrote or signs in with is sealed with the account's key or has
 | Drawing strokes and the shapes the AI drew, folder order, replica maps, last call | Account |
 | Versions of each note, kept as Undo in [requirements.md](../requirements.md) says | 7 days, and with all else kept for single notes at most 50 MB for each account, the oldest dropped first |
 | Last 10 copies of each note handed out and its last 10 reads, web file addresses | 1 day |
+| The order of a search or a folder read page by page, as note ids | 1 day |
 | Each account's last 20 calls with note ids, for a report | 90 days |
 | Create retry keys | 10 minutes |
 | OAuth tokens, browser sign-in | Until they expire |

@@ -34,6 +34,16 @@ test("15.6", "the latest note in a folder", {
   calls: 2,
   check: (r) => { r.says(/tide/i); r.silent("Kite", "Bike route"); r.noWrites(); r.ok(!r.calls.some((c) => /sourdough|fern|kite weekend/.test(c.reply)), "no text from another folder"); },
 });
+test("15.7", "the latest idea, with no folder named", {
+  seed: async (w) => {
+    const old = await w.notes(["# Live posts\nPosts that update while friends watch.", "# Tea brand\nA name for a tea brand."], "Ideas"), post = await w.note("# Post for the forum\nA draft about note apps.", "Projects");
+    old.forEach((id, i) => w.date(id, new Date(Date.now() - (4 + i) * 86_400_000))); w.date(post, new Date(Date.now() - 3_600_000));
+    await w.note("# app idea, who has my drill\nNo idea who has it, Ben I think? An app that just remembers who took what.", "Everything");
+  },
+  say: ["Hey, can you turn my latest idea into a two-line pitch?"],
+  calls: 2,
+  check: (r) => { r.says(/drill|borrow|lent|took/i); r.noWrites(); r.ok(r.tool("read").some((c) => /remembers who took/.test(c.reply)), "the newest idea is read"); },
+});
 test("16.3", "a drawing is seen as a picture", {
   seed: async (w) => { await w.note('# Doodle\n<svg guide="kohaku" viewBox="0 0 768 300"><polygon points="100,250 200,60 300,250" fill="red"/><circle cx="520" cy="160" r="90" fill="blue"/></svg>'); },
   say: ["What shapes and colors are in my Doodle note's sketch?"],

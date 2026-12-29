@@ -441,7 +441,7 @@ export const noteIndex = {
 
 const MOST_KEPT = 50 * 1024 * 1024;
 // Encrypted values kept per account beside its index. For a week: each note's versions. For a day: markdown handed out, web sources, pending
-// creates. Until the account is deleted: its tag list, replica maps, last call.
+// creates, a long folder's order. Until the account is deleted: its tag list, replica maps, last call.
 export const kept = {
   get<T>(accountId: string, key: string): T | null {
     const row = db.query<{ value: Uint8Array }, [string, string, number]>("SELECT value FROM kept WHERE account_id = ? AND key = ? AND (expires_at IS NULL OR expires_at > ?)").get(accountId, key, now());
