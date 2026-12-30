@@ -97,7 +97,7 @@ export function titleFirst(base: string, markdown: string): string {
 // `self` is the note being written: [[its own title]] links to it, even during create.
 export function draftContext(client: AppleClient, index: AccountIndex, allowed: Set<string>, d?: Decoded, self?: { id: string; title: string }, peers: Peer[] = []): DraftContext {
   const bySlot = d ? slotsByParagraph(d.classified.format ?? []) : [];
-  const unlinked = new Set<string>();
+  const unlinked = new Set<string>(), sharing = new Set<string>();
   const cardsByUrl = new Map<string, number[]>();
   d?.classified.embedSlots.forEach((s, i) => {
     if (s.kind !== "attachment" || s.ref.typeUti !== URL_PREVIEW_UTI) return;
@@ -116,6 +116,7 @@ export function draftContext(client: AppleClient, index: AccountIndex, allowed: 
   return {
     tagsReady: index.ready,
     unlinked,
+    shared: sharing,
     paragraphs: d?.classified.format ?? [],
     slotsOf: (para) => bySlot[para] ?? [],
     cardsByUrl,
@@ -126,7 +127,10 @@ export function draftContext(client: AppleClient, index: AccountIndex, allowed: 
       const near = id ? [] : peers.filter((p) => p.id !== self?.id && titleKey(p.title) === titleKey(title));
       let target: { id: string; title: string } | undefined;
       if (id) target = visible(noteById(index, id));
-      else if (near.length) target = near[0];
+      else if (near.length) {
+        target = near[0];
+        if (near.length > 1) sharing.add(`${near.length} new notes are titled "${title}": ${near.map((p) => `note:${p.id}`).join(", ")}. The link opens the first; [[${title}|note:<id>]] opens another.`);
+      }
       else {
         const build = () => {
           byTitle = new Map();

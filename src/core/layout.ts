@@ -243,9 +243,10 @@ function weave(base: string[], now: string[], ai: string[]): { out: string[]; ke
   const kept: Kept[] = [];
   const keptBy = new Map<Change, Kept>();
   const user: Report[] = [];
-  // A line the AI moved and the user changed, moved or removed stays as the user has it.
+  // A line the AI moved and the user changed, moved or removed stays as the user has it. Only a line standing once on both sides is known to have moved.
   const mine = changes(base, ai), stay = new Set<number>();
-  const added = new Set(mine.flatMap((m) => m.to));
+  const once = (list: string[], line: string) => list.indexOf(line) === list.lastIndexOf(line);
+  const added = new Set(mine.flatMap((m) => m.to).filter((line) => once(base, line) && once(ai, line)));
   for (const m of mine) for (let i = m.start; i < m.end; i++) {
     const line = base[i]!, u = line.trim() && added.has(line) && users.find((c) => c.start <= i && i < c.end);
     if (!u) continue;
@@ -284,10 +285,11 @@ function weave(base: string[], now: string[], ai: string[]): { out: string[]; ke
   // One it moved elsewhere leaves its old place, also when the rest of the change there gave way.
   const twice = landed.flatMap((m) => m.to);
   for (const m of dropped) landed.push(...alone(m).filter(({ start }) => base[start]!.trim() && twice.includes(base[start]!)));
-  // A line both added stands once, where the AI put it.
+  // A line both added at one place stands once.
   for (const u of users) {
     if (clashed.has(u)) continue;
-    u.to = u.to.filter((line) => { const i = line.trim() ? twice.indexOf(line) : -1; if (i >= 0) twice.splice(i, 1); return i < 0; });
+    const there = landed.filter((m) => m.start <= u.end && u.start <= m.end).flatMap((m) => m.to);
+    u.to = u.to.filter((line) => { const i = line.trim() ? there.indexOf(line) : -1; if (i >= 0) there.splice(i, 1); return i < 0; });
     for (const part of diff(flat(base.slice(u.start, u.end)), flat(u.to))) if (!part.same) user.push({ removed: part.olds, added: part.news });
   }
   const out: string[] = [];

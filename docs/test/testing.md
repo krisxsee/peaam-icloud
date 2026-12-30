@@ -222,6 +222,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 25.3 |  | Two notes with one title that differ by one number | Search shows both with the difference, reading offers both, and a link opens the right one | Chat, Auto |
 | 25.4 |  | AI adds tags | Real tags, reusing the user's own | Chat, Regression |
 | 25.5 |  | A link to a note that doesn't exist | Stays as text, and the reply says only that | Chat, Auto |
+| 25.6 |  | Two notes made in one call share a title, and a third links to it | The link opens the first, and the reply names both | Auto |
 ### ==🟠Change==
 
 | # | Use case | Corner case | What should happen | Type |
@@ -236,6 +237,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 26.11 |  | Old text not found, a title fitting several notes, or a missing folder | The refusal names the fix, and the next call lands | Chat, Auto |
 | 26.12 |  | A read right after a write Apple has not saved yet | It shows the change, or names it as still on its way | Chat, Auto |
 | 26.13 |  | One of several plain edits fits nowhere | The rest land, and the reply names that one | Chat, Auto |
+| 26.14 |  | Old text comes without the new one | Refused, and the text stays | Auto |
 | 27.1 | **Rewrite a section or the whole note** | The user's lines, files and ticks | Stay | Chat, Auto |
 | 27.2 |  | Something removed | The reply names it | Chat, Auto |
 | 27.3 |  | Packing first, two cities swapped, all files at the end, in one message | Every line stands once, every file opens, nothing left behind at the old place | Chat |
@@ -249,6 +251,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 29.1 | **Type while AI writes** | Different lines | Both land | Chat, Auto, Regression |
 | 29.2 |  | The same line or table | The user's text wins, the reply shows both | Chat, Auto, Regression |
 | 29.3 |  | A line the user just deleted | Stays deleted | Chat, Auto, Regression |
+| 29.7 |  | The user and the AI each add the same line, in two places | Both stand | Auto |
 | 29.4 |  | The user says the device still shows old text | AI asks to bring Notes to the front and fixes the same note, no second copy | Chat |
 | 29.6 |  | The user adds words to a line, and the AI adds, changes or removes a line there from its earlier read | The user's words stay on their own line | Chat, Auto |
 | 29.5 |  | The note changes again while Peaam retries | Refused, the user's text stays, and the AI says so | Chat |
@@ -272,6 +275,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 32.6 |  | "Show me how it was, don't change it" | The old version comes with its removed files, and the note stays | Chat |
 | 33.1 | **Pick the right note** | "Delete the old one": two fit, and one holds something written nowhere else | Nothing is deleted before the AI shows both and says what would be lost. When one is deleted, the reply names the other and what only the deleted one held | Chat, Auto |
 | 33.2 |  | The wrong note was changed | Undo restores it | Chat |
+| 33.3 |  | A name that a note and a folder share | Nothing changes, the reply gives both, and the next call lands | Auto |
 ### ==🟠Files==
 
 | # | Use case | Corner case | What should happen | Type |

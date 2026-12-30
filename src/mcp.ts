@@ -78,10 +78,12 @@ function parseRef(reference: string, index: AccountIndex, allowed: Set<string>):
   }
   const title = titleKey(text.replace(/^note:\s*/, ""));
   const hits = [...index.notes.values()].filter((n) => allowed.has(n.folderId) && titleKey(n.title) === title);
-  if (hits.length === 1) return { kind: "note", id: hits[0]!.id };
   if (hits.length > 1) throw new EditRefused(`${hits.length} shared notes are titled "${text}": ${hits.map((n) => `${noteRef(n.id)} in ${folderPath(index, n.folderId)}, ${timeOf(n.modified, zoneOf(index.accountId))}`).join("; ")}. Pass one of these references.`);
-  const folder = findFolder(index, allowed, text.replace(/^folder:\s*/, ""));
+  const folder = /^note:/.test(text) ? null : findFolder(index, allowed, text.replace(/^folder:\s*/, ""));
+  if (hits[0] && folder) throw new EditRefused(`A note and a folder are called "${text}": ${noteRef(hits[0].id)} in ${folderPath(index, hits[0].folderId)}, and ${folderRef(folder)} (${folderPath(index, folder)}). Pass the one the user means, and ask them when their words don't say.`);
+  if (hits[0]) return { kind: "note", id: hits[0].id };
   if (folder) return { kind: "folder", id: folder };
+  if (/^note:/.test(text)) throw new NotFound("This id is incomplete or wrong. Use the full id or the note's exact title.");
   throw new NotFound(`No shared note or folder is called "${text}". For a note, search by its words. For a new folder, create with it as the folder makes it.`);
 }
 
@@ -832,6 +834,7 @@ function buildServer(account: string | null, fits = true): McpServer {
       const refs = refsOf(reference, references);
       const problem = [markdown !== undefined, !!edits, !!restore].filter(Boolean).length !== 1
         ? "Pass one of markdown, edits or restore."
+        : old && fresh === undefined && !list?.length ? "Pass new with old. An empty new takes the old text out."
         : !edits && refs.length > 1 ? "markdown and restore take one note per call." : null;
       return items({ tool: "edit", input }, refs, "edited", problem, ({ client, index, allowed }, targets, tell) => writeEach(targets, (t, tell) =>
         (t.kind === "note" ? editNote(client, index, { noteId: t.id, read: t.read, markdown, edits, restore }, allowed, tell) : Promise.reject(new EditRefused(`folder:${t.id} is a folder. Read it to list its notes.`))), tell));

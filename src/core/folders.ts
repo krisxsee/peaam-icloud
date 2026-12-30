@@ -154,7 +154,7 @@ export async function deleteFolders(client: AppleClient, index: AccountIndex, id
   const inside = new Set([...trees.values()].flatMap((t) => [...t]));
   const notes = [...index.notes.values()].filter((n) => inside.has(n.folderId)).map((n) => [n.id, n.folderId] as const);
   const gone = (id: string, moved: number): WriteResult => ({ id, changed: true, summary: moved ? `Deleted; its ${moved} note${moved === 1 ? " is" : "s are"} in Recently Deleted.` : "Deleted.", title: titles.get(id)! });
-  const titles = new Map(ids.map((id) => [id, index.folders.get(id)?.title ?? ""]));
+  const titles = new Map(ids.map((id) => [id, folderPath(index, id)]));
   if (ids.length) tell?.(new Map([...out, ...ids.map((id) => [id, gone(id, notes.filter(([, folder]) => trees.get(id)!.has(folder)).length)] as const)]));
   const [trashed, records] = await Promise.all([trashNotes(client, index, notes.map(([id]) => id), allowed), client.lookup([...inside])]);
   const going = new Set<string>();

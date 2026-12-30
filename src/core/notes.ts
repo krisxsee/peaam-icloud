@@ -335,12 +335,14 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
 
   let base = d.markdown;
   let ai = d.markdown;
+  // The chat's read with this change in it, when the read holds the text the change starts from.
+  let own: string | undefined;
   if (typed) ai = withSvgs(typed.markdown, d.markdown);
   else if (input.markdown !== undefined) {
     // The agent's markdown is based on a text it saw whole, so later device changes merge instead of being undone.
     if (from === undefined) throw new EditRefused(input.read || !whole.length ? "markdown replaces the whole note, and you have not read all of it. Read every part first, or change it with edits." : "markdown replaces the whole note, so its reference has to name the read it was written from. Send it again with the reference that read gave, note:<id>@<number>.");
     base = alike(from);
-    ai = fromMarkdown(withSvgs(bySource(accountId, noteId, toMarkdown(d.markdown))(input.markdown), base), base);
+    own = ai = fromMarkdown(withSvgs(bySource(accountId, noteId, toMarkdown(d.markdown))(input.markdown), base), base);
   } else if (input.title !== undefined) {
     const [first = "", ...rest] = base.split("\n");
     ai = [(/^#{1,3}\s+/.exec(first)?.[0] ?? "") + input.title.trim(), ...rest].join("\n");
@@ -374,6 +376,7 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
       unmade = `\n${unfit.length} of ${edits.length} edits not made. Send only ${unfit.length > 1 ? "those" : "that one"} again:\n${whys}`;
     }
     ai = fromMarkdown(text, base);
+    if (from !== undefined && !unfit.length) own = !then ? ai : then.unfit.length ? undefined : fromMarkdown(then.text, read!);
   }
   ai = filesAgain(base, titleFirst(base, ai), missedFiles(accountId, noteId));
 
@@ -398,7 +401,8 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
 
   // The whole note is drafted: every unchanged paragraph goes back as Apple stored it.
   const ctx = { ...draftContext(client, index, allowed, d, { id: noteId, title: d.classified.titleLine }), fileIds: sent.fileIds ??= new Map(), loaded: sent.loaded ??= new Map() };
-  const target = merged.markdown && normalize(merged.markdown, new Set(now.map((l) => l.text)));
+  const tidy = (text: string) => text && normalize(text, new Set(now.map((l) => l.text)));
+  const target = tidy(merged.markdown);
   const drafts = await draft(now, target ? target.split("\n") : [], ctx);
   if (!drafts.length) throw new EditRefused("The note would be empty. Keep at least its title, or delete the note instead.");
 
@@ -416,7 +420,7 @@ async function edit(client: AppleClient, index: AccountIndex, input: EditInput, 
     },
     asking: asking(),
     // The chat's read gains this change alone, so its next rewrite keeps the lines the user typed since. Other chats' reads stay without it.
-    after: () => { if (back) kept.delete(accountId, readsKey(noteId)); else if (from !== undefined) keepRead(accountId, noteId, { no: input.read!, text: merge(d.markdown.split("\n"), plan.after.split("\n"), alike(from).split("\n"), tableRuns(now)).markdown }); },
+    after: () => { if (back) kept.delete(accountId, readsKey(noteId)); else if (from !== undefined) keepRead(accountId, noteId, { no: input.read!, text: merge((own === undefined ? d.markdown : target).split("\n"), plan.after.split("\n"), (own === undefined ? alike(from) : tidy(own)).split("\n"), tableRuns(now)).markdown }); },
   });
 }
 
@@ -571,43 +575,14 @@ async function create(client: AppleClient, index: AccountIndex, input: CreateInp
   // A reserved id goes to one note, so another note with the same title made meanwhile gets its own. It is free again when this one fails.
   const taken = kept.get<string>(client.accountId, reserved) === recordName;
   if (taken) kept.delete(client.accountId, reserved);
-  const left = await takenOutSince(client, index, unread(input.markdown), allowed, recordName);
-  const once = { loaded: new Map<string, Loading>(), read: newRead() }, write = () => made(client, index, { ...input, markdown: left.markdown }, allowed, recordName, once, tell, left.said);
+  const once = { loaded: new Map<string, Loading>(), read: newRead() }, write = () => made(client, index, { ...input, markdown: unread(input.markdown) }, allowed, recordName, once, tell);
   return write().catch((e) => { if (e instanceof Replan) return write(); throw e; }).catch((e) => {
     if (taken) kept.put(client.accountId, reserved, recordName, RETRY_MS);
     throw e;
   });
 }
 
-// A line without the list, box or quote mark before it, so a ticked item is the same line.
-const lineKey = (line: string) => line.replace(/^\s*(?:(?:[-+*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|>\s*)/, "").trim();
-const HEADING = /^\s*#{1,6}\s/;
-/** Lines a new note copies word for word from the AI's last read of another note that the user has taken out of that note on a device since.
- * They stay out, as in an edit, and the reply names them. Headings and links that followed a rename stay in. */
-async function takenOutSince(client: AppleClient, index: AccountIndex, markdown: string, allowed: Set<string>, self: string): Promise<{ markdown: string; said: string }> {
-  const lines = markdown.split("\n"), want = new Set(lines.filter((l) => !HEADING.test(l) && !/^\s*(\||!\[|<|```)/.test(l)).map(lineKey).filter((k) => wordsOf(k).length > 2));
-  const from = [...index.seen.keys()].flatMap((id) => {
-    const meta = index.notes.get(id), [copy] = id === self || !meta || !allowed.has(meta.folderId) ? [] : handedOut(client.accountId, id);
-    const shared = copy ? copy.split("\n").filter((l) => want.has(lineKey(l))) : [];
-    return shared.length ? [{ id, shared }] : [];
-  });
-  let said = "";
-  for (const { id, shared } of from) {
-    const now = await visibleNote(client, index, id).then((seen) => decode(client, index, seen.record, seen.related)).catch(() => null);
-    if (!now) continue;
-    // A link's label follows its note's rename, so the read's links take the titles they have now.
-    const stand = new Set(now.markdown.split("\n").map(lineKey)), renamed = new Map(shared.map((l) => [lineKey(l), lineKey(retitled(l, now.markdown))]));
-    const gone = new Set([...renamed].filter(([, k]) => !stand.has(k)).map(([k]) => k));
-    if (!gone.size) continue;
-    const out: string[] = [];
-    for (let i = lines.length - 1; i >= 0; i--) if (gone.has(lineKey(lines[i]!)) && !HEADING.test(lines[i]!)) out.unshift(...lines.splice(i, 1));
-    if (out.length) said += listed(`Left out, as the user took them out of "${titleOf(now.classified.titleLine)}" (note:${id}) after your read:`, out.map(toMarkdown));
-  }
-  return { markdown: lines.join("\n"), said };
-}
-
-async function made(client: AppleClient, index: AccountIndex, input: CreateInput, allowed: Set<string>, recordName: string, { loaded, read }: { loaded: Map<string, Loading>; read: string }, tell?: Tell, said = ""): Promise<WriteResult> {
-
+async function made(client: AppleClient, index: AccountIndex, input: CreateInput, allowed: Set<string>, recordName: string, { loaded, read }: { loaded: Map<string, Loading>; read: string }, tell?: Tell): Promise<WriteResult> {
   // A new note is an edit of an empty one: every line is new.
   const markdown = normalize(titleFirst("", fromMarkdown(input.markdown)));
   const ctx = { ...draftContext(client, index, allowed, undefined, { id: recordName, title: markdown.split("\n")[0]!.replace(/^#+\s*/, "") }, input.peers), loaded };
@@ -624,7 +599,7 @@ async function made(client: AppleClient, index: AccountIndex, input: CreateInput
   const note: RecordCreate = { recordName, recordType: "Note", parentRecordName: input.folderId, fields: buildNoteCreateFields(payload, listText(plan), now, input.folderId, replicaMaps(client.accountId)) };
   const owner = plan.sizes.size ? await accountOwner(client, index) : undefined;
   const ops = [note, ...plan.ops, ...(owner ? sizeOps(owner, recordName, plan.sizes, new Map()) : [])];
-  const answer: WriteResult = { id: recordName, changed: true, summary: `Created in ${folderPath(index, input.folderId)}.${plan.warnings.map((w) => ` ${w}`).join("")}${readsBack(plan, markdown) || (ctx.unlinked.size ? "" : AS_SENT)}${said}`, title: titleOf(plan.text), read, unlinked: [...ctx.unlinked], pictures: plan.pictures };
+  const answer: WriteResult = { id: recordName, changed: true, summary: `Created in ${folderPath(index, input.folderId)}.${[...plan.warnings, ...ctx.shared].map((w) => ` ${w}`).join("")}${readsBack(plan, markdown) || (ctx.unlinked.size ? "" : AS_SENT)}`, title: titleOf(plan.text), read, unlinked: [...ctx.unlinked], pictures: plan.pictures };
   tell?.(answer);
   await plan.sent();
   keepDrawings(client.accountId, plan);

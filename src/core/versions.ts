@@ -92,13 +92,13 @@ export function changedBy(accountId: string, noteId: string, markdown: string): 
   if (!at) return { at: 0, added: [], removed: [] };
   const current = toMarkdown(markdown), was = plain(retitled(last!.note, current)), now = plain(current);
   if (was === now) return { at, added: [], removed: [] };
-  // A device writes its math answers in its own number format, so a line whose numbers keep their values is unchanged.
+  // A device writes its math answers in its own number format, so a line whose answer keeps its value is unchanged.
   const added = solid(linesLost(now, was)), removed = solid(linesLost(was, now)), left = removed.map(byValue);
   const moved = added.filter((l) => { const i = left.indexOf(byValue(l)); if (i >= 0) left[i] = "\0"; return i < 0; });
   return { at, added: moved, removed: removed.filter((_, i) => left[i] !== "\0"), wrote: last!.note, before: all.findLast((t) => t < at) };
 }
-// A number written with any grouping and decimal mark, as its value: 48.400,00 and 48400 are one.
-const byValue = (line: string) => line.replace(/\d[\d.,'\u00a0\u202f\u2009]*\d|\d/g, (n) => {
+// A math answer written with any grouping and decimal mark, as its value: = 48.400,00 and = 48400 are one.
+const byValue = (line: string) => line.replace(/(?<=\s=\s.*)(?:\d[\d.,'\u00a0\u202f\u2009]*\d|\d)/g, (n) => {
   const mark = Math.max(n.lastIndexOf("."), n.lastIndexOf(",")), tail = mark < 0 ? "" : n.slice(mark + 1);
   const whole = mark < 0 || /^\d{3}$/.test(tail) ? n : n.slice(0, mark);
   return String(Number(`${whole.replace(/\D/g, "")}.${whole === n ? "" : tail.replace(/\D/g, "")}`));

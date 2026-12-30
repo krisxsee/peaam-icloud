@@ -513,6 +513,14 @@ describe("changing", () => {
     }
   });
 
+  test("lines the user changed on both sides of a chat's small edit stay when that chat then rewrites the whole note (30.3)", async () => {
+    const app = fresh(), reference = await app.make("# Trip\nTrain\nHotel\nFerry"), chat = await app.reads(reference);
+    await typed(app, reference, (now) => now.replace("Hotel", "Big Hotel").replace("Ferry", "Night Ferry"));
+    expect((await app.call("edit", { reference: chat.reference, edits: [{ old: "Hotel", new: "Hotel\nMuseum" }] })).failed).toBe(false);
+    expect((await app.call("edit", { reference: chat.reference, markdown: "# Trip\nBus\nHotel\nMuseum\nFerry" })).failed).toBe(false);
+    expect(await app.text(reference)).toBe("# Trip\nBus\nBig Hotel\nMuseum\nNight Ferry");
+  });
+
   rule("three chats and the user change one note, each chat from its own read: what a chat never saw stays, and what it wrote is in or named (30.3)", 60, async (r, size) => {
     const line = (by: string) => `${by} ${r.n(1e9)}`, app = fresh(), reference = await app.make(["# Trip", ...r.times(4 + r.n(size * 2), () => line("Note"))].join("\n"));
     const chats = await Promise.all(r.times(3, () => app.reads(reference)));
@@ -787,12 +795,31 @@ describe("changing", () => {
     } finally { site.mockRestore(); }
   });
 
-  test("a line the user took out while the AI worked stays out of a new note made from the AI's read, and the reply names it (29.4)", async () => {
-    const app = fresh(), reference = await app.make("# Trip\n## Pack\n- [ ] Coin purse\n- [x] Socks\nRoute"), id = reference.slice(5), was = await app.text(reference);
-    app.store(id, (await save(app.raw(id), open(app.raw(id)).markdown, open(app.raw(id)).markdown.replace("- [ ] Coin purse\n", "").replace("- [x] Socks", "- [ ] Socks"), OTHER)).bytes);
-    const made = await app.call("create", { folder: "Ideas", markdown: was.replace("# Trip\n## Pack", "# Packing").replace("\nRoute", "") });
-    expect([made.failed, await app.text(`note:${/Note "Packing" \(note:([0-9A-F-]{36})/.exec(made.text)![1]}`)]).toEqual([false, "# Packing\n- [x] Socks"]);
-    expect(made.text).toMatch(/took them out[^\n]*\n- \[ \] Coin purse/);
+  test("a new note holds every line the AI wrote, also one the user has taken out of the note it came from", async () => {
+    const app = fresh(), reference = await app.make("# Trip\n- [ ] Coin purse\n- [x] Socks"), id = reference.slice(5), was = await app.text(reference), now = open(app.raw(id)).markdown;
+    app.store(id, (await save(app.raw(id), now, now.replace("- [ ] Coin purse\n", ""), OTHER)).bytes);
+    const made = await app.call("create", { folder: "Ideas", markdown: was.replace("# Trip", "# Packing") });
+    expect([made.failed, await app.text(`note:${idOf(made.text)}`)]).toEqual([false, "# Packing\n- [ ] Coin purse\n- [x] Socks"]);
+  });
+
+  test("a name that a note and a folder share changes nothing, the reply gives both, and the next call lands (33.3)", async () => {
+    const app = fresh(), note = await app.make("# Plans\nParis"), folder = `folder:${/folder:([\w-]+)/.exec((await app.call("create", { folder: "Ideas/Plans" })).text)![1]}`, before = app.written();
+    const asked = await app.call("delete", { reference: "Plans" });
+    expect([asked.failed, asked.text.includes(note), asked.text.includes(folder), app.written()]).toEqual([true, true, true, before]);
+    const gone = await app.call("delete", { reference: folder });
+    expect([gone.failed, gone.text.includes("Ideas/Plans"), (await app.call("read", { reference: "Plans" })).text.includes("Paris")]).toEqual([false, true, true]);
+  });
+
+  test("a link to a title two notes of one call share opens the first, and the reply names both (25.6)", async () => {
+    const app = fresh(), made = await app.call("create", { folder: "Ideas", notes: ["# Day\nOne", "# Day\nTwo", "# Index\n[[Day]]"] });
+    const [one, two, index] = [...made.text.matchAll(/Note "[^"]*" \((note:[0-9A-F-]{36})/g)].map((m) => m[1]!);
+    expect([made.failed, made.text.split("\n").some((l) => l.includes(`${one}, ${two}`)), (await app.text(index!)).includes(one!)]).toEqual([false, true, true]);
+  });
+
+  test("old text sent without the new one is refused and stays, and an empty new takes it out (26.14)", async () => {
+    const app = fresh(), reference = await app.make("# Trip\nHotel\nTrain"), half = await app.call("edit", { reference, old: "Hotel" });
+    expect([half.failed, /\bnew\b/.test(half.text), await app.text(reference)]).toEqual([true, true, "# Trip\nHotel\nTrain"]);
+    expect([(await app.call("edit", { reference, old: "Hotel\n", new: "" })).failed, await app.text(reference)]).toEqual([false, "# Trip\nTrain"]);
   });
 
   test("a new note keeps its title, though a link in a note the AI read had its words until the linked note was renamed (29.4)", async () => {
@@ -869,6 +896,12 @@ describe("changing", () => {
     const then = open(app.raw(id)).markdown;
     app.store(id, (await save(app.raw(id), then, then.replace("48.400,00", "50.000,00"), OTHER)).bytes);
     expect((await app.call("read", { reference })).text).toMatch(/user changed[^]*50\.000,00/i);
+  });
+
+  test("a number the user rewrites outside a sum is their change (22.7)", async () => {
+    const app = fresh(), reference = await app.make("# App\nShip v1.1"), id = reference.slice(5), now = open(app.raw(id)).markdown;
+    app.store(id, (await save(app.raw(id), now, now.replace("v1.1", "v1.10"), OTHER)).bytes);
+    expect((await app.call("read", { reference })).text).toMatch(/user changed[^]*v1\.10/i);
   });
 
   test("what the user changed after the AI's write is listed until a read has shown it whole, and only what changes after that comes again (22.7)", async () => {

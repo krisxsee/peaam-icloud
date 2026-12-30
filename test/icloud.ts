@@ -31,7 +31,7 @@ export const everything = (r: Random, size: number, to: string) => {
 // Marks that open nothing, close nothing or cross each other, as an AI or a page may send them.
 export const MESS = ["**", "*", "_", "~~", "==", "`", "```", "<u>", "</u>", "<mark>", "</mark>", "[", "](", ")", "[[", "]]", "|", "| - |", "\\", "#", "# ", "- ", "> ", "1. ", "- [ ] ", "    ", "\t", "\n", "\n\n", "&amp;", "<", ">", "---", "![", "<svg", "\u200b", "\u00a0", "=", "$", "0.", "a", "word", "слово", "温泉", "🍜"];
 
-export const context = (over: Partial<DraftContext> = {}): DraftContext => ({ paragraphs: [], slotsOf: () => [], cardsByUrl: new Map(), claimed: new Set(), link: async () => null, unlinked: new Set(), tagsReady: false, ...over });
+export const context = (over: Partial<DraftContext> = {}): DraftContext => ({ paragraphs: [], slotsOf: () => [], cardsByUrl: new Map(), claimed: new Set(), link: async () => null, unlinked: new Set(), shared: new Set(), tagsReady: false, ...over });
 export const drafted = async (markdown: string, old: readonly Line[] = [], ctx = context()) => standing(await draft(old, normalize(markdown, new Set(old.map((l) => l.text))).split("\n"), ctx));
 export const textOf = (paragraphs: { text: string }[]) => paragraphs.map((p) => p.text).join("\n");
 export const pack = (doc: NoteDocument) => compressNoteDocument(encodeNoteDocument(doc));

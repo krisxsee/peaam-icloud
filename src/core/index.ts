@@ -337,10 +337,11 @@ function apply(accountId: string, index: AccountIndex, record: any) {
     }
     // Text stays as last fetched; a new tag marks it stale until the next hydrate.
     const was = index.notes.get(record.recordName);
+    const cut = titleOf(text(f.TitleEncrypted));
     const meta: NoteMeta = {
       id: record.recordName,
       // The full title stays while Apple's cut one still begins it; a renamed note takes the new one.
-      title: was?.title.startsWith(titleOf(text(f.TitleEncrypted))) ? was.title : titleOf(text(f.TitleEncrypted)) || was?.title || "",
+      title: cut.endsWith("…") && was?.title.startsWith(cut.slice(0, -1)) ? was.title : cut || was?.title || "",
       snippet: was?.snippet ?? "",
       text: was?.text ?? NO_TEXT,
       folderId: placement(index, record.recordName, ref(f.Folder)),

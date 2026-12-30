@@ -37,6 +37,8 @@ export type DraftContext = {
   link: (raw: string) => Promise<LinkTarget | null>;
   /** [[Title]] links that matched no shared note and stay text. */
   unlinked: Set<string>;
+  /** What to say of a title that several notes made in the same call share. */
+  shared: Set<string>;
   /** Whether the account's tag list is known, so #word can become a real tag: true a few minutes after sign-in. */
   tagsReady: boolean;
   /** Ids given to files from the web by address, so a write that goes again after Apple refused it names them the same. */

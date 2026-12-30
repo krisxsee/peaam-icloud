@@ -142,6 +142,10 @@ describe("merge", () => {
     // With the row left alone by the user, the move lands.
     expect(merge(base, [...user.with(2, milk), "Note"], [...HEAD, eggs, "", ...HEAD, soap, rope, milk], []).markdown.split("\n")).toEqual([...HEAD, eggs, "", ...HEAD, soap, rope, milk, "Note"]);
   });
+  test("the same line added by both in two places stands in both (29.7)", () => {
+    const base = ["# Monday", "- Eggs", "# Tuesday", "- Bread"], { markdown, kept } = merge(base, base.toSpliced(2, 0, "- Milk"), [...base, "- Milk"], []);
+    expect([markdown.split("\n"), kept]).toEqual([["# Monday", "- Eggs", "- Milk", "# Tuesday", "- Bread", "- Milk"], []]);
+  });
   test("a user's line the AI also wrote stands once", () => {
     const { markdown } = merge(["Trip", "Hotel", "Food"], ["Trip", "Hotel", "Food", "Call bank"], ["Trip", "Hotel", "Snacks", "Call bank"], []);
     expect(markdown.split("\n")).toEqual(["Trip", "Hotel", "Snacks", "Call bank"]);
