@@ -48,7 +48,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 `{reference | references, section?, attachments?, svg?, history?, cursor?}`
 - A note as markdown, files in place with name and id.
 - `section` with a heading, or several, returns those parts alone, in the note's order under their parent headings. One that fits no heading is named.
-- The note's files follow its text, each with its number, name and id: drawings and pictures as pictures. PDFs, Word, Excel, PowerPoint, EPUB and text files come as text, a page of few words, such as a scan, as a picture, and a page with more drawn shapes than words, such as a map, as both. Video, audio and other kinds show their name and that they open only in Apple Notes. A part or section brings its own files.
+- The note's files follow its text, each with its number, name and id: drawings and pictures as pictures. PDFs, Word, Excel, PowerPoint, EPUB and text files come as text, a page of few words, such as a scan, as a picture, and a page with more drawn shapes than words, such as a map, or with a photo on a twentieth of it or more, as both. Video, audio and other kinds show their name and that they open only in Apple Notes. A part or section brings its own files.
 - One read brings every file. The more there are, the smaller the photos; drawings keep full quality. Text, pictures and documents share about 40,000 characters, a picture counting as 6,000. Documents take what is left, each at least its first page, and name the page to read on from.
 - A read waits up to 45 seconds for files. A file that comes later is named, and the note still arrives.
 - `attachments` with ids returns those files alone. With one id, `cursor` is the page to go on from. `false` leaves files out.

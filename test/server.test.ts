@@ -362,7 +362,7 @@ test("only the real address of a known AI skips the warning (4.4)", async () => 
 });
 
 // The file server runs as Fly runs it: in production, with none of the main server's settings.
-test("damaged, locked and huge files get a clear answer, and the next file opens (16.1, 16.2, 16.3, 58.3)", async () => {
+test("damaged, locked and huge files get a clear answer, and the next file opens (16.1, 16.2, 16.3, 16.11, 58.3)", async () => {
   const files = join(dir, "files");
   mkdirSync(files);
   const pdf = (options: string, page = `BT /F 9 Tf 9 280 Td ${"(Garden ticket for the early market) Tj 0 -12 Td ".repeat(20)}ET`) => {
@@ -370,6 +370,15 @@ test("damaged, locked and huge files get a clear answer, and the next file opens
     doc.insertPage(-1, doc.addPage([0, 0, 300, 300], 0, doc.addObject({ Font: { F: doc.addSimpleFont(new mupdf.Font("Helvetica")) } }), page));
     return doc.saveToBuffer(options).asUint8Array().slice();
   };
+  // The page of words with a picture this many points wide and tall beside them.
+  const shot = await sharp({ create: { width: 40, height: 40, channels: 3, background: "#c33" } }).png().toBuffer();
+  const pictured = (side: number) => {
+    const doc = new mupdf.PDFDocument(), page = `BT /F 9 Tf 9 280 Td ${"(Garden ticket for the early market) Tj 0 -12 Td ".repeat(20)}ET q ${side} 0 0 ${side} 190 20 cm /P Do Q`;
+    doc.insertPage(-1, doc.addPage([0, 0, 300, 300], 0, doc.addObject({ Font: { F: doc.addSimpleFont(new mupdf.Font("Helvetica")) }, XObject: { P: doc.addImage(new mupdf.Image(shot)) } }), page));
+    return doc.saveToBuffer("").asUint8Array().slice();
+  };
+  writeFileSync(join(files, "photo.pdf"), pictured(100));
+  writeFileSync(join(files, "logo.pdf"), pictured(20));
   const good = pdf("");
   // Both hold the same 100 words: a map among its slanting streets, a table in its straight cells.
   const places = Array.from({ length: 100 }, (_, i) => [(i % 10) * 29 + 5, Math.floor(i / 10) * 29 + 9] as const), words = places.map(([x, y], i) => `BT /F 5 Tf ${x} ${y} Td (Harbour${i}) Tj ET`).join(" ");
@@ -396,6 +405,8 @@ test("damaged, locked and huge files get a clear answer, and the next file opens
     }
     expect(await open("huge.png")).toContain("huge.png");
     expect(await open("good.pdf")).toContain("Garden ticket");
+    // A photo beside the words comes too, a logo doesn't.
+    expect([/Garden ticket[^]*image$/.test(await open("photo.pdf")), (await open("logo.pdf")).endsWith("image")]).toEqual([true, false]);
     // Each draws more shapes than it has words, so it comes as words and as a picture.
     for (const name of ["map.pdf", "table.pdf"]) expect([name, /Harbour42[^]*image$/.test(await open(name))]).toEqual([name, true]);
   } finally { web.stop(true); await opener.stop(); }

@@ -161,6 +161,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 16.8 |  | Many slow or large files | The reply arrives within a minute and shows whole, naming what comes later | Chat, Auto |
 | 16.9 |  | A HEIC photo or another format the AI can't open | The AI gets a readable copy, and the note keeps the original | Chat, Auto |
 | 16.10 |  | A very tall screenshot | All of it stays readable | Chat, Auto |
+| 16.11 |  | A PDF page with a photo beside plenty of text | AI gets the text and sees the page | Auto |
 | 17.1 | **Year recap and idea collider** | Hundreds of notes | Covers the whole year, says what it read | Chat |
 | 17.2 |  | Notes in two languages | Both used | Chat |
 | 17.3 |  | Facts and links | All true, each link opens the right note | Chat |

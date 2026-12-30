@@ -31,17 +31,18 @@ function pageText(page: MuPDF.Page): string {
   return out.replace(/[ \t]+/g, " ").replace(/ ?\n ?/g, "\n").trim();
 }
 
-// Whether a page draws more shapes than it has words, as a map, plan, diagram or grid does.
+// Whether a page draws more shapes than it has words, as a map, plan, diagram or grid does, or shows a photo on a twentieth of it or more, over a logo's size.
 function isDrawn(page: MuPDF.Page, text: string): boolean {
-  let shapes = 0;
+  const [x0, y0, x1, y1] = page.getBounds(), least = ((x1 - x0) * (y1 - y0)) / 20;
+  let shapes = 0, photo = false;
   const count = () => { shapes++; };
-  const device = new mupdf.Device({ fillPath: count, strokePath: count });
+  const device = new mupdf.Device({ fillPath: count, strokePath: count, fillImage: (_, [a, b, c, d]) => { photo ||= Math.abs(a * d - b * c) >= least; } });
   try { page.run(device, mupdf.Matrix.identity); device.close(); } finally { device.destroy(); }
-  return shapes > text.split(/\s+/).length;
+  return photo || shapes > text.split(/\s+/).length;
 }
 
 type Page = { text?: string; jpeg?: Uint8Array };
-// A page as text, as a picture when it holds few words, and as both when it is mostly drawn.
+// A page as text, as a picture when it holds few words, and as both when it is mostly drawn or holds a photo.
 function pageOf(doc: MuPDF.Document, i: number): Page {
   const page = doc.loadPage(i);
   try {
