@@ -335,6 +335,7 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 39.18 |  | A new note with drawings, and a drawing added later | The note lands first, and each drawing links to it | Auto, Regression |
 | 39.19 |  | Apple turns the drawings down after the note landed | They are sent again, and the note is taken back when they never land | Auto |
 | 39.20 |  | Holes, dashes, arrows, copies, groups and turned shapes | Each draws as in the svg | Auto |
+| 39.21 |  | The user draws by hand on a drawing the AI made of shapes alone | The line lands and Notes stays open | Auto, By a person |
 | 40.1 | **Change part of a drawing** | Color, size or place of one thing | Only that changes | Chat, Auto |
 | 40.2 |  | The sketch changes three times, one thing each, with text edits around it | Only the asked shape differs each time, and the sketch stays in its place | Chat |
 | 40.3 |  | Drawn again from scratch | A new drawing takes the old one's place, and undo brings the old one back | Chat, Auto |

@@ -183,6 +183,17 @@ test("a shape brought to the front changes places and keeps its record, and new 
   expect(readPaper(third.paper.bytes)!.page.map((e) => e.id)).toEqual(page.map((e) => e.id));
 });
 
+test("a drawing of shapes alone has no stroke list, through an edit too, and takes strokes later (39.21)", async () => {
+  const canvas = (bytes: Uint8Array) => { const db = Database.deserialize(readPaperDatabase(bytes)!); return (db.query("SELECT Data, ChildRetainCounts AS kids FROM Reference").all() as { Data: Uint8Array; kids: Uint8Array | null }[]).map((r) => ({ text: Buffer.from(r.Data).toString("latin1"), kids: r.kids })).find((r) => r.text.includes("canvasBounds"))!; };
+  const id = randomUUID().toUpperCase(), { paper, svg } = await newDrawing(SUN, id);
+  expect([canvas(paper.bytes).text.includes("strokes"), canvas(paper.bytes).kids]).toEqual([false, null]);
+  const moved = (await redraw(paper.bytes, id, svg.replace('cx="50"', 'cx="90"'), REPLICA)).paper.bytes;
+  expect(moved).not.toEqual(paper.bytes);
+  expect(canvas(moved).text).not.toContain("strokes");
+  const drawn = readPaper((await redraw(moved, id, svg.replace('cx="50"', 'cx="90"').replace("</svg>", '<path d="M10 10L90 90" stroke="#222222" ink="pen"/></svg>'), REPLICA)).paper.bytes)!;
+  expect([drawn.items.length, drawn.page.length]).toEqual([1, 1]);
+});
+
 test("a photo or shape named by its id alone stays, one moved with a group is refused, and blank boxes stay through every edit (41.2, 41.6)", async () => {
   const box = (text: string, y: number) => ({ kind: "text" as const, text, anchor: "start" as const, x: 40, y, width: 200, height: 30, size: 12, color: BLACK });
   const bytes = buildPaperAsset({ id: "D", width: 768, height: 300, strokes: [], page: [box("  ", 10), box("Milk    3\n    - oat", 60), { kind: "rect", x: -100, y: 120, width: 200, height: 40, fill: [1, 0, 0, 1], stroke: null, line: 0, tips: [false, false] }] }).bytes;

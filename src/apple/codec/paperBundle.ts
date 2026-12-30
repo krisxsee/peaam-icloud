@@ -275,9 +275,10 @@ function buildPaperDatabase(input: DrawingInput): { bytes: Uint8Array; items: st
     )),
     ...strokes.map((_, i) => len(3, vi(1, 6 + i))),
   ));
+  // A canvas with no strokes has no stroke list: one with an empty run in it is no list a device writes.
   const canvas = record(concat(
-    len(1, len(4, concat(len(1, keyIndexes(2)), entry(new Uint8Array(), len(4, NULL_RECT)), len(2, tree)))),
-    table([uuid(), new Uint8Array(16), uuid(), uuid(), uuid(), uuid(), ...strokes.map(uuid)], ["canvasBounds", "strokes"]),
+    len(1, len(4, concat(len(1, keyIndexes(n ? 2 : 1)), entry(new Uint8Array(), len(4, NULL_RECT)), ...(n ? [len(2, tree)] : [])))),
+    n ? table([uuid(), new Uint8Array(16), uuid(), uuid(), uuid(), uuid(), ...strokes.map(uuid)], ["canvasBounds", "strokes"]) : table([uuid()], ["canvasBounds"]),
   ));
 
   // The drawing's list of shapes and text boxes has the shape of the canvas's stroke list, its sites two places on for the drawing's extra keys.
@@ -309,8 +310,8 @@ function buildPaperDatabase(input: DrawingInput): { bytes: Uint8Array; items: st
   const root = concat(len(3, len(5, len(2, DEFAULT_ID))), len(5, concat(len(1, Uint8Array.of(0)), len(2, len(2, clocks([0, total]))))), len(6, len(1, replica)), len(8, uuid()));
 
   const rows: Row[] = [
-    { id: DEFAULT_ID, version: version(t ? clocks([0, 3], [n, t]) : clocks([0, 3]), replica), retain: 0, children: [...page.map((box) => box.id), canvasId], data: drawing },
-    { id: canvasId, version: version(clocks([1, 1], [1, n]), replica), retain: 1, children: strokes.map((s) => s.node), data: canvas },
+    { id: DEFAULT_ID, version: version(!t ? clocks([0, 3]) : n ? clocks([0, 3], [n, t]) : clocks([0, 3 + t]), replica), retain: 0, children: [...page.map((box) => box.id), canvasId], data: drawing },
+    { id: canvasId, version: version(n ? clocks([1, 1], [1, n]) : clocks([1, 1]), replica), retain: 1, ...(n && { children: strokes.map((s) => s.node) }), data: canvas },
     ...strokes.flatMap((s) => s.rows),
     ...page.map((box, i) => ({ id: box.id, version: version(clocks([3 + n + i, 1]), replica), retain: 1, data: box.data })),
   ];
@@ -873,7 +874,8 @@ export function editPaper(asset: Uint8Array, edit: PaperEdit, replica: Uint8Arra
     };
 
     const add = (id: Uint8Array, version: Uint8Array, data: Uint8Array, retain = 1, children?: Uint8Array[]) => fresh.push({ Id: id, Version: version, RetainCount: retain, ChildRetainCounts: children ? childCounts(children) : null, Data: data });
-    const items = apply(canvas, "strokes", edit.items.map((it, seq) => {
+    // A canvas with no strokes gets its list only when one is added.
+    const items = !edit.items.length && !listOf(bodyOf(canvas)) ? [] : apply(canvas, "strokes", edit.items.map((it, seq) => {
       if (typeof it === "string") return it;
       if ("back" in it) return broughtBack(it);
       const made = strokeRows(it, clock++, replica, seq);
