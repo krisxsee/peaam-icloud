@@ -15,7 +15,7 @@ import { linkTitle } from "./draft";
 import { INVISIBLE_RE, readLayout, type Layout } from "./layout";
 import { placement, noteById, refreshFolders, sharedTitle, stillReading, rememberMaps, rememberOwner, type AccountIndex, type Seen } from "./index";
 import { allowedFolders } from "./scope";
-import type { DrawJob, DrawReply, KeptDrawing } from "./drawing";
+import type { DrawJob, DrawReply } from "./drawing";
 import { download, draw } from "./files";
 import { linkTargetId, resultShown } from "./records";
 
@@ -84,8 +84,6 @@ export const refName = (field: unknown): string | undefined => (field as any)?.v
 export const slotKey = (s: EmbedSlot) => (s.kind === "attachment" ? `${s.ref.attachmentIdentifier}|${s.ref.typeUti}` : `?|${s.typeUti ?? ""}`);
 export const slotsEqual = (a: readonly EmbedSlot[], b: readonly EmbedSlot[]) => a.length === b.length && a.every((s, i) => slotKey(s) === slotKey(b[i]!));
 export const attachmentSlot = (id: string, typeUti: string): EmbedSlot => ({ kind: "attachment", ref: { attachmentIdentifier: id, typeUti } });
-// The agent's elements are kept under the drawing's id.
-export const partsKey = (id: string) => `parts:${id}`;
 // Stroke files are kept by checksum, so a drawing downloads at most once per change.
 export const fileKey = (fields: Record<string, unknown> | undefined) => {
   const sum = ((fields?.PaperDatabase as { value?: { fileChecksum?: unknown } } | undefined)?.value)?.fileChecksum;
@@ -109,7 +107,7 @@ export async function readDrawing(client: AppleClient, id: string, att: CloudKit
   // A missing, failed or unreadable file reads as a file this time; a later read tries again.
   const bytes = await strokeFile(client, att);
   if (!bytes) { console.warn(`[paper] ${id} stroke file missing or not downloaded`); return [id, null]; }
-  const reply = await drawn(client.accountId, { id, bytes, kept: kept.get<KeptDrawing>(client.accountId, partsKey(id)) }).catch((e): DrawReply => { console.warn(`[paper] ${id} not read:`, e instanceof Error ? e.message : e); return { svg: null }; });
+  const reply = await drawn(client.accountId, { id, bytes }).catch((e): DrawReply => { console.warn(`[paper] ${id} not read:`, e instanceof Error ? e.message : e); return { svg: null }; });
   return [id, "svg" in reply ? reply.svg : null];
 }
 // One drawing at a time for each account, so a heavy one holds up only its owner.

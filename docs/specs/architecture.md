@@ -52,7 +52,7 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 2. Target: the AI's markdown, or the base with edits applied.
 3. Merge base, target and the note now. A table counts as one block, a changed one taking the place of the read's table there in order: when both changed it, the user's stays and the reply shows the AI's whole table. A line is the same by its place, never by similar words: one that a side moved and either side reworded is two lines, and both stand. The same new line from both sides stands once at one place, and twice at two. A line that stands once in the note is known by its text when the AI moves it. When the AI replaces several lines and the user edited one, none of that replacement lands.
 4. Parse the merged note whole. Unchanged blocks keep what Apple stored. A changed line keeps what stayed of the old line most like it, compared in steps of 20 ms, so a long rewrite doesn't hold up other accounts.
-5. Verify the round trip, keep the version before and what the request is about to do, commit one atomic batch, update the index. The same request sent again within 10 minutes finds its change already in, known by how far Peaam's own replica clock reaches in the note, or in the table when only cells change. It runs again when the user took the change back.
+5. Verify the round trip, keep the version before and what the request is about to do, commit one atomic batch, update the index. A new note goes in first and its files right after, each linked to it. They are kept until they land, and tried 4 times. When they still don't, the note is taken back. Files added to an older note land with its change and get their link after. The same request sent again within 10 minutes finds its change already in, known by how far Peaam's own replica clock reaches in the note, or in the table when only cells change. It runs again when the user took the change back.
 6. The answer goes out once the note is planned. Then card pictures load, files go to Apple, and the note is committed when all are in. A commit that runs again uses the same downloads and uploads. Files ready at once ask Apple for their upload addresses in one request; when Apple refuses several, each asks alone. Until the change is in, the call that made it stays on disk, sealed.
 7. Read the note back from Apple's answer to the save. A difference from what was meant goes to the AI to fix, and to the host as a fault.
 ## Search
@@ -69,8 +69,8 @@ One path for every change. Create edits an empty note. Moves and deletes fetch t
 - Chinese, Japanese, Thai, Lao, Khmer and Burmese are written without spaces: the table holds each letter as a word, so a word is found anywhere inside a line.
 - Related notes share the target's 20 most telling words: frequent in it, in at most a quarter of the others. Two shared words or one shared tag make a match, and tags count double.
 ## Drawing
-- `core/drawing.ts` turns svg into strokes and text boxes, in a worker ended after 10 seconds, one at a time for each account and two in all. A drawing file with anything but plain tables is refused.
-- An svg that takes over 1,000,000 points to read, each copy of a shape, mask and clip path counted, is refused before it fills the memory.
+- `core/svg.ts` reads an svg into shapes, labels and strokes, and `core/drawing.ts` places them, writes the changes and reads a drawing back, in a worker ended after 10 seconds, one at a time for each account and two in all. A drawing file with anything but plain tables is refused.
+- Every point is counted as it is read, each `<use>` copy too, so an svg over 1,000,000 is refused before it fills the memory.
 - `core/preview.ts` renders the pictures, `apple/codec/paperBundle.ts` writes Apple's format.
 - An edit changes only the records of changed elements and keeps the others byte for byte.
 - Models get up to 2576 px and 3.75 megapixels. Tall pictures come in overlapping slices, shrunk past 46,720 px.

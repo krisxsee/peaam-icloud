@@ -62,9 +62,11 @@ export function icloud(name: string) {
   let seq = 0;
   // A reference comes back naming the zone it points into, its owner included.
   const put = (r: Stored) => { for (const f of Object.values(r.fields)) { if (f?.value?.receipt) f.type = "ASSETID"; if (f?.value?.zoneID) f.value = { ...f.value, zoneID: { ...f.value.zoneID, ownerRecordName: "_owner" } }; } const at = { timestamp: Date.now() }, now = { created: zone.get(r.recordName)?.created ?? at, ...r, modified: at, recordChangeTag: String(++seq), seq }; zone.set(r.recordName, now); return now; };
+  // A save that names no parent leaves the one Apple has.
+  const linked = (r: Stored) => { const parent = (r as { parent?: object }).parent ?? (zone.get(r.recordName) as { parent?: object } | undefined)?.parent; return parent ? { parent } : {}; };
   const asset = (bytes: Uint8Array) => { const n = files.push(bytes) - 1; return { receipt: `r${n}`, downloadURL: `${APPLE}/${name}/file/${n}`, size: bytes.length, fileChecksum: `c${n}` }; };
   // Apple's saves wait for this, to stand for a slow one.
-  const gate = { saving: Promise.resolve() as Promise<unknown>, refuse: 0, slow: null as { id: string; until: Promise<unknown> } | null, notes: [] as number[] };
+  const gate = { saving: Promise.resolve() as Promise<unknown>, refuse: 0, slow: null as { id: string; until: Promise<unknown> } | null, notes: [] as number[], saves: [] as string[][] };
   apples.set(name, async (path, body) => {
     if (path.startsWith("file/")) return new Response(files[Number(path.slice(5))] as Uint8Array<ArrayBuffer>);
     if (path === "upload") return Response.json({ singleFile: asset(new Uint8Array(await new Response(body).arrayBuffer())) });
@@ -73,6 +75,11 @@ export function icloud(name: string) {
     if (op === "records/lookup") return Response.json({ records: sent.records.map(({ recordName }: Stored) => zone.get(recordName) ?? { recordName, serverErrorCode: "NOT_FOUND" }) });
     if (op === "records/modify") await gate.saving;
     if (op === "records/modify") gate.notes.push(sent.operations.filter(({ record }: { record: Stored }) => record.recordType === "Note").length);
+    // Apple turns down a link to a record the same save changes.
+    if (op === "records/modify") {
+      const all: any[] = sent.operations.map((o: { record: Stored }) => o.record), bad = all.find((r) => r.parent && all.some((o) => o.recordName === r.parent.recordName));
+      if (bad) return Response.json({ records: all.map((r) => ({ recordName: r.recordName, serverErrorCode: r === bad ? "BAD_REQUEST" : "ATOMIC_ERROR", reason: "parent is part of the save" })) });
+    }
     // Apple turns down a save when the note changed a moment before, as when another chat moves it.
     if (op === "records/modify" && gate.refuse > 0 && gate.refuse--) return Response.json({ records: sent.operations.map(({ record }: { record: Stored }) => ({ recordName: record.recordName, serverErrorCode: "CONFLICT", reason: "record changed" })) });
     // Apple turns down a batch where a record points to one that comes after it.
@@ -80,7 +87,8 @@ export function icloud(name: string) {
       const all: Stored[] = sent.operations.map((o: { record: Stored }) => o.record), broken = all.find((r, i) => Object.values(r.fields ?? {}).some((f) => !zone.has(f?.value?.recordName) && all.findIndex((o) => o.recordName === f?.value?.recordName) > i));
       if (broken) return Response.json({ records: all.map((r) => ({ recordName: r.recordName, ...(r === broken ? { serverErrorCode: "VALIDATING_REFERENCE_ERROR", reason: "Record inserted with broken validating reference, rejecting update" } : { serverErrorCode: "ATOMIC_ERROR", reason: "One or more parts of an atomic batch failed" }) })) });
     }
-    if (op === "records/modify") return Response.json({ records: sent.operations.map(({ operationType, record }: { operationType: string; record: Stored }) => operationType === "forceDelete" ? put({ recordName: record.recordName, deleted: true, fields: {} } as unknown as Stored) : put({ ...record, fields: { ...zone.get(record.recordName)?.fields, ...record.fields } })) });
+    if (op === "records/modify") gate.saves.push(sent.operations.map(({ record }: { record: Stored }) => record.recordType));
+    if (op === "records/modify") return Response.json({ records: sent.operations.map(({ operationType, record }: { operationType: string; record: Stored }) => operationType === "forceDelete" ? put({ recordName: record.recordName, deleted: true, fields: {} } as unknown as Stored) : put({ ...record, ...linked(record), fields: { ...zone.get(record.recordName)?.fields, ...record.fields } })) });
     if (op === "assets/upload") return Response.json({ tokens: sent.tokens.map((t: object) => ({ ...t, url: `${APPLE}/${name}/upload` })) });
     if (op === "assets/rereference") return Response.json({ assets: sent.assets.map((a: { recordName: string; fieldName: string }) => ({ ...zone.get(a.recordName)!.fields[a.fieldName].value })) });
     return Response.json({ zones: [{ records: [...zone.values()].filter((r) => r.seq > Number(sent.zones[0].syncToken ?? 0)), syncToken: String(seq), moreComing: false }] });

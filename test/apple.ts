@@ -176,19 +176,22 @@ const TRIP = `${WORD} trip`, BAGS = `${WORD} bags`;
 const PACKING = "- [ ] Suitcase\n  - [x] Clothes\n    - [ ] Socks\n      - [x] Wool pair", NUMBERED = "1. Suitcase\n  1. Clothes\n    1. Socks\n      1. Wool pair";
 // Ukrainian text in the drawing, below its lines.
 const LONG = "Купити квитки на потяг до Кіото в суботу вранці";
-// One line for each ink and weight, each in a color of its own.
-const INKS = ["pencil", "pen", "fountain", "marker", "monoline", "crayon", "watercolor"], WEIGHTS = ["thin", "medium", "thick"];
-const lines = INKS.flatMap((ink, i) => WEIGHTS.map((weight, j) => ({ ink, weight, color: `#${(48 + i * 24).toString(16)}${(64 + j * 64).toString(16)}20`, x: 60 + j * 150, y: 90 + i * 17 })));
-const drawing = ['<path id="rail" d="M60 220 L700 220" fill="none" stroke="#ff0000"/>', '<circle id="sun" cx="600" cy="90" r="40" fill="none" stroke="#0000ff"/>', '<text id="label" x="60" y="60" font-size="32">Tokyo</text>',
-  ...lines.map((l) => `<path d="M${l.x} ${l.y} L${l.x + 120} ${l.y}" fill="none" stroke="${l.color}" ink="${l.ink}" weight="${l.weight}"/>`),
-  `<text id="long" x="60" y="292" font-size="16">${LONG}</text>`].join("\n");
-/** The strokes of a drawing as read, those of one color, and the box their points span. A path's points are absolute pairs. */
-const strokes = (svg: string) => svg.match(/<path\b[^>]*>/g) ?? [];
-const inked = (svg: string, color: string) => strokes(svg).filter((p) => p.toLowerCase().includes(color));
+// A thin, a medium and a thick line of each ink, each in a color of its own.
+const WIDTHS = { pencil: [1.2, 2.5, 4], pen: [1.6, 4, 8], fountain: [2.5, 3.2, 4], marker: [6, 20, 40], monoline: [1, 6, 20], crayon: [2, 6, 20], watercolor: [12, 20, 40] };
+const lines = Object.entries(WIDTHS).flatMap(([ink, widths], i) => widths.map((width, j) => ({ ink, width, color: `#${(48 + i * 24).toString(16)}${(64 + j * 64).toString(16)}20`, x: 60 + j * 150, y: 90 + i * 17 })));
+const drawing = ['<path d="M60 220 L700 220" fill="none" stroke="#ff0000"/>', '<circle cx="600" cy="90" r="40" fill="none" stroke="#0000ff"/>', '<text x="60" y="60" font-size="32">Tokyo</text>',
+  ...lines.map((l) => `<path d="M${l.x} ${l.y} L${l.x + 120} ${l.y}" fill="none" stroke="${l.color}" ink="${l.ink}" stroke-width="${l.width}"/>`),
+  `<text x="60" y="292" font-size="16">${LONG}</text>`].join("\n");
+/** The elements of a drawing as read, one a line, those of one color, and the box they span. */
+const elements = (svg: string) => svg.split("\n").filter((l) => /^<(path|rect|ellipse|text|g)\b/.test(l));
+const inked = (svg: string, color: string) => elements(svg).filter((p) => p.toLowerCase().includes(color));
 const spans = (svg: string, color: string, want: number[]) => {
-  const at = inked(svg, color).flatMap((p) => /\sd="([^"]*)"/.exec(p)?.[1]?.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+  const at = inked(svg, color).flatMap((p) => {
+    const [cx, cy, rx, ry] = ["cx", "cy", "rx", "ry"].map((name) => Number(new RegExp(` ${name}="([^"]*)"`).exec(p)?.[1]));
+    return p.startsWith("<ellipse") ? [cx! - rx!, cy! - ry!, cx! + rx!, cy! + ry!] : (/\sd="([^"]*)"/.exec(p)?.[1]?.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+  });
   const [x, y] = [0, 1].map((odd) => at.filter((_, i) => i % 2 === odd)) as [number[], number[]];
-  return [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)].every((v, i) => Math.abs(v - want[i]!) <= 15);
+  return [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)].every((v, i) => Math.abs(v - want[i]!) <= 1);
 };
 const EVERYTHING = `# ${TRIP}
 Route: Tokyo, then Kanazawa. Pack from [[${BAGS}]]. #coretrip #café #cafe
@@ -239,7 +242,7 @@ hotels = 7 × 38,000 = 266,000
 [Terms](https://peaam.com/terms.html)
 ![Gone.jpg](https://peaam.com/this-file-is-not-there.jpg)
 ## Sketch
-<svg guide="kohaku" viewBox="0 0 768 300" ink="pen">
+<svg viewBox="0 0 768 300">
 ${drawing}
 </svg>`;
 const READ = EVERYTHING.replace("```ts", "```").replace(/<svg[^]*<\/svg>/, "![Drawing](attachment:*)").replace(`[[${BAGS}]]`, `[[${BAGS}|note:*]]`).replace(`(${PAGE} "photo small")`, '(attachment:* "small")').replace(`(${PDF})`, "(attachment:*)").replace(`(${SOUND})`, "(attachment:*)").replace(`(${WORDFILE})`, "(attachment:*)").replace("![Gone.jpg]", "[Gone.jpg]").replace("`code`", "code");
@@ -288,7 +291,7 @@ try {
     check("rich: every kind of content, edited, undone, redone and rewritten while the phone types (9.2, 11.1, 19.4, 29.1, 29.2, 29.3, 31.3, 35.2, 36.4, 76.3)", async (expect) => {
       const same = (got: string, want: string, what: string) => expect(got === want, `${what}:${differs(got, want)}`);
       const [trip] = await both();
-      // The phone never wrote the note, so it reads what Apple holds, the drawing as strokes.
+      // The phone never wrote the note, so it reads what Apple holds, the drawing from its file.
       const whole = async () => { const [note, svg] = await Promise.all([read(phone, trip), must(phone, "read", { reference: trip, svg: true })]); return { note, svg: /<svg[^]*<\/svg>/.exec(svg)?.[0] ?? "no drawing" }; };
       const before = await whole(), opening = call(phone, "read", { reference: trip, attachments: [...before.note.matchAll(/\(attachment:([0-9A-F-]{36})/g)].map((m) => m[1]!) });
       same(masked(before.note), masked(READ), "it reads differently from the one sent");
@@ -306,14 +309,14 @@ try {
         ["- [ ] Power bank", "- [x] Power bank\n- [ ] Sunscreen"], ["| 2 | Asakusa | 58,000 | ==busy== |", "| 2 | Asakusa, Skytree | 61,000 | ==busy== |\n| 2b | Ueno | 0 | slow |"], ["| 3 | Shibuya | 60,000 | loud |\n", ""],
         ["```\nconst days = 28;", "```js\nconst days = 14;"], ["hotels = 7 × 38,000 = 266,000", "hotels = 7 × 40,000 = 280,000"], [cover, cover.replace('"small"', '"large"')], [paper, paper.replace(/( "\w+")?\)$/, ' "medium")')], ["[Terms](https://peaam.com/terms.html)", '![Terms](https://peaam.com/terms.html "large")'],
       ];
-      const edit = { reference: trip, edits: [...changes.map(([old, fresh]) => ({ old, new: fresh })), { old: '<circle id="sun" cx="600"', new: '<circle id="sun" cx="500"' }] };
+      const edit = { reference: trip, edits: [...changes.map(([old, fresh]) => ({ old, new: fresh })), { old: 'cx="600"', new: 'cx="500"' }] };
       const edited = await must(ai, "edit", edit);
       await must(ai, "edit", edit);
       const after = await whole();
       same(masked(after.note), masked(changes.reduce((note, [old, fresh]) => note.replace(old, () => fresh.replace("```js", "```").replace(`(${ICON})`, "(attachment:*)")), before.note)), "sent twice, more or less than asked changed");
       expect(/!\[Paper\.pdf\]\(attachment:[^)]* "medium"\)/.test(after.note), "the PDF didn't take the medium size");
-      // Only the circle's strokes differ, and they moved.
-      const others = (svg: string) => strokes(svg).filter((p) => !p.toLowerCase().includes("#0000ff")).map((p) => p.replace(/\sid="[^"]*"/, "")).sort().join("\n");
+      // Only the circle differs, and it moved.
+      const others = (svg: string) => elements(svg).filter((p) => !p.toLowerCase().includes("#0000ff")).join("\n");
       expect(others(after.svg) === others(before.svg), `more than the circle changed in the drawing: ${after.svg.slice(-900)}`);
       expect(spans(after.svg, "#0000ff", [460, 50, 540, 130]), `the drawing didn't follow: ${inked(after.svg, "#0000ff").join("").slice(0, 600)}`);
       const files = await opening;
@@ -486,18 +489,17 @@ try {
   });
   // After the others, as it changes the rich note's drawing. The phone's service stands in for the user's pencil.
   await Promise.all([check("rich: the user draws while the AI edits that drawing (41.3)", async (expect) => {
-    const [trip] = await both(), line = '<path id="mine" d="M80 260 L420 260" fill="none" stroke="#222222"/>';
+    const [trip] = await both(), line = '<path d="M80 260 L420 260" fill="none" stroke="#222222"/>';
     const svgOf = async (to: Client) => /<svg[^]*<\/svg>/.exec(await must(to, "read", { reference: trip, svg: true }))?.[0] ?? "no drawing";
     const seen = await svgOf(ai);
     await must(phone, "edit", { reference: trip, edits: [{ old: "</svg>", new: `${line}\n</svg>` }] });
     // The AI changes the drawing as it read it, without the user's line.
     const recolored = seen.replace(/#0000ff/gi, "#00aa00"), reply = await call(ai, "edit", { reference: trip, edits: [{ old: seen, new: recolored }] });
     expect(recolored !== seen, `the drawing has no blue to change: ${seen.slice(0, 900)}`);
-    expect(reply.error || /the note keeps them/.test(reply.text), `the reply doesn't say the AI's edit stayed out: ${reply.text.slice(0, 300)}`);
-    expect(/draw|svg/i.test(reply.text), `the reply doesn't tell the AI about the drawing: ${reply.text.slice(0, 300)}`);
+    expect(!reply.error, `the edit was refused: ${reply.text.slice(0, 300)}`);
     const now = await svgOf(phone);
-    expect(now.includes('d="M80 260 L420 260"'), `the user's line is gone: ${now.slice(-900)}`);
-    expect(!/#00aa00/i.test(now), `the refused edit landed: ${now.slice(-900)}`);
+    expect(now.includes('d="M80,260L420,260"'), `the user's line is gone: ${now.slice(-900)}`);
+    expect(/#00aa00/i.test(now) && !/#0000ff/i.test(now), `the AI's color didn't land: ${now.slice(-900)}`);
   }), check("together: its folder renamed and moved, and the note found under both new names (7.8, 43.1)", async (expect) => {
     const [trip] = await both(), name = `Devices ${stamp} renamed`, folder = `Projects/Peaam test/${name}`; // beside it, since Notes nests 5 deep
     await must(ai, "move", { reference: `${HOME}/Moved`, folder: "Projects/Peaam test", name });

@@ -31,7 +31,8 @@ test("one account's heavy drawing doesn't slow down another's read (51.4)", asyn
   const reference = noteIn(await other.call("create", { folder: "Ideas", markdown: "# Shop\nMilk" }));
   await other.call("read", { reference });
   await heavy.call("search", {});
-  const shapes = Array.from({ length: 700 }, (_, i) => `<rect x="${i % 700}" y="${(i * 7) % 1900}" width="60" height="60" fill="#c33"/>`).join("");
+  // Close to the most points a drawing may hold.
+  const shapes = Array.from({ length: 900 }, (_, i) => `<path d="M${i % 700} ${i}${"l1 1 1 -1".repeat(500)}" fill="none" stroke="#c33"/>`).join("");
   let done = false;
   const drawing = heavy.call("create", { folder: "Ideas", markdown: `# Blocks\n<svg guide="kohaku" viewBox="0 0 768 2000">${shapes}</svg>` }).finally(() => { done = true; });
   let reads = 0, slowest = 0;

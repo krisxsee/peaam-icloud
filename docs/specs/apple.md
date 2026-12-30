@@ -30,7 +30,7 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - `changes/zone`: the only source of folders and placement. Pages come in sequence, 1 to 2 seconds for each 100 or so changed records, so a break with many changes takes a minute to catch up. A rejected sync token is `BAD_REQUEST` inside HTTP 200: walk again.
 - `records/query`: Note and Folder are not indexable. `SearchIndexes` with `indexName` "recents" lists notes with folders but hides empty folders.
 - `records/lookup`: 200 per call, honors `desiredKeys`. Fetches note text.
-- `records/modify`: atomic batch, `recordChangeTag` per update. `CONFLICT` means a stale tag, `ATOMIC_ERROR` another record in the batch refused, even with `atomic` off, and "try again" when every refused record has it, `TRY_AGAIN_LATER` a device syncing the record. Saves about 7 notes a second. `forceUpdate` saves over any tag. `parent` may point only at a record the batch leaves alone. A new record comes after the ones its fields point to, else `VALIDATING_REFERENCE_ERROR` refuses the batch.
+- `records/modify`: atomic batch, `recordChangeTag` per update. `CONFLICT` means a stale tag, `ATOMIC_ERROR` another record in the batch refused, even with `atomic` off, and "try again" when every refused record has it, `TRY_AGAIN_LATER` a device syncing the record. Saves about 7 notes a second. `forceUpdate` saves over any tag. `parent` may point only at a record the batch leaves alone, so a new note goes first and its files in the next request. An update without `parent` keeps the link. A new record comes after the ones its fields point to, else `VALIDATING_REFERENCE_ERROR` refuses the batch.
 - Assets: signed `cvws.icloud-content.com` URLs, no cookies.
 - HTTP 421, 450 or 401 means a dead session: renew, keys, retry once.
 - Client identity: `clientBuildNumber` and `clientMasteringNumber` from `data-cw-private-build-number` on www.icloud.com, `ckjsBuildVersion` and `ckjsVersion` from `/applications/notes3/current/en-us/index.html`. Records carry device id "2".
@@ -72,16 +72,23 @@ Base `{ckdatabasews}/database/1/com.apple.notes/production/private/{op}`, zone `
 - A Mac quits when a change to the note it shows lands among many other notes' changes: its section outline reads the text on another thread while the merge changes it, and it quits on every launch until those changes are in. Each change alone merges fine. 5 notes per `records/modify` keeps it open. Seen on macOS 15.
 ## Drawings
 - `MinimumSupportedNotesVersion` follows the newest ink in `MetadataData`: 9 enhanced canvas only, 10 `hasNewInksKey`, 13 `hasNewInks2023Key`, 14 `hasNewInksSpring2024Key`, 15 `hasMathKey`. Fountain, monoline, crayon and watercolor are the 2023 inks.
-- A text box names its font as `Helvetica`.
+- A text box names its font as `Helvetica`. Its words start 5 points inside the left and right. A line is 1.149 of the text size high with its baseline 0.92 of it down, and the box is its lines high plus 0.5. The canvas lays the words from the box's top; a thumbnail centers them in its height and sets them 2.5 points lower. With `resizeBehavior` 4 the box keeps its width, wraps, and aligns left, center and right in the drawing and its thumbnail. With 6 a thumbnail centers the words whatever the alignment.
 - Canvas: its record id is 0x02 plus the attachment's id. With another id, a device starts an empty canvas and keeps only the text boxes.
 - Root: the record `ff` names the drawing record in field 3, `default` or an id of its own.
-- Photos and shapes sit in the drawing's `subelements` list beside text boxes, each with a `frame`. A photo's file is not in the database: `PaperAssets` on the attachment lists it.
-- Only the drawing's listed children are on the page. An erased stroke keeps its record but leaves the list, or stays with retain count 0.
+- Photos, shapes and text boxes sit in the drawing's `subelements` list, back to front, each with a `frame`. Strokes sit in the canvas and paint over all of them. A photo's file is not in the database: `PaperAssets` on the attachment lists it.
+- A shape: `frame`, `strokeColor`, `strokeWidth`, `type`, `opacity`, `fillColor`, and as needed `rotation`, `startLineEnd`, `endLineEnd`. A color of none is an empty field 9. `type` is 0 rectangle, 1 ellipse, 2 line, 3 path. A path holds codes (0 move, 1 line, 2 quadratic, 3 cubic, 4 close) and little-endian doubles as parts of the frame. A line holds three points as big-endian parts of the frame: its start, its middle on the curve and its end. Line ends: 1 to 3 filled arrowheads, 4 an open one. The canvas colors an arrowhead only on a type 2 line; on a path it shows in thumbnails alone.
+- A path fills by the non-zero rule: a hole runs the other way round.
+- A device saves its own copy over any attachment that has no `parent` link to its note. With the link it takes the new one.
+- A device keeps a drawing file that arrives beside its own and merges them when the drawing opens, then saves the merged file.
+- Only the drawing's listed children are on the page. An erased stroke keeps its record but leaves the list, or stays with retain count 0. A listed element can hold no stroke, and an edit keeps it as it is.
 - A marker's ink also holds its color at 0.15 and 0.85, opaque, in fields 5 and 6.
-- A device's pen stores no width and its marker width 0: both keep their size as the ink's weight.
+- A stroke's field 4 is a mask of the channels stored per point, field 5 of those stored once, in field 6; field 7 holds the points. By bit, in bytes: place 8, time 4, width 4, aspect 2, edge 2, force 2, azimuth 2, altitude 2, opacity 2, second scale 4. A marker stores width 0 and keeps its size as the ink's weight.
+- A record's keys come in any order: an ink's `ink` key may follow `inherited`.
+- A marked PDF keeps its pages, with a `pdfPage` key, in the drawing's list.
 - An ink record may carry a `transform`, six big-endian doubles a, b, c, d, x, y, which moves and scales the stored points and width. Ink may sit down a chain of inherited styles.
 - Lists of strokes and text boxes: field 1 holds the elements in page order, each a value and a stamp, with a clock vector. Field 2 is the order as substrings of character ids (site, clock), chained start to end, where no timestamp means erased. Field 3 has one table entry per element. Sites index the record's uuid table.
-- Erasing drops the element and its records and keeps its character without a timestamp. Adding takes a new site, clocks after the highest, and saves the chain in page order.
+- Erasing drops the element and its records, keeps its character without a timestamp, and takes one more clock in both the element and the timestamp vector. Without that clock a merge brings the element back.
+- A changed value takes a new site and a counter one higher, and unchanged ones keep their stamp, so changes to two properties of one shape both stay. Adding takes a new site, clocks after the highest, and saves the chain in page order.
 - Each row's version and the root list clocks per replica. A record's map pairs entries with keys through its key index list, which a device reorders on save.
 - Stroke width: Notes paints a liner or pen stroke of stored width w as 2w - 4 points, so store half the wanted width plus 2.
 - Thumbnails: devices show their own from `PreviewImages` and the `Preview*` lists over a newer `FallbackImage`. Empty the lists to clear them, since null on the asset list is refused with `missing upload receipt`.

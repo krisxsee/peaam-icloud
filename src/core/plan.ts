@@ -18,13 +18,14 @@ import { cardDisplay, drawingLine, EditRefused, Fault, fileDisplay, label, LIST_
 import { asLink, standing, linkPin, linkTitle, type Draft, type DraftContext, type Use } from "./draft";
 import { INVISIBLE_RE, readLayout } from "./layout";
 import { titleKey, embedText, folderPath, noteById, refreshIndex, rememberMaps, replicaMaps, syncIndex, tagKey, wordsKey, type AccountIndex, type Embed, type NoteMeta, type ReplicaMaps } from "./index";
-import type { KeptDrawing } from "./drawing";
 import { gate, Late } from "./worker";
 import { pdfWords, placedPicture } from "./files";
+import type { Since } from "./drawing";
+import { drawingBefore } from "./versions";
 import { drawingPng } from "./preview";
-import { cardAsset, cardFields, cardRecord, copyRecords, dividerRecord, fileRecords, paperRecord, hashtagListRecord, hashtagRecord, linkRecord, newId, standardTag, tableRecord, uploadFile, type AttachmentSource, type LinkTarget, type Upload } from "./records";
+import { cardAsset, cardFields, cardRecord, copyRecords, dividerRecord, fileRecords, paperRecord, paperUpdate, hashtagListRecord, hashtagRecord, linkRecord, newId, standardTag, tableRecord, uploadFile, type AttachmentSource, type LinkTarget, type Upload } from "./records";
 import { fetchAddress, type Fetched } from "./web";
-import { APPLE_SIZE, Conflict, type Decoded, PARALLEL_FETCHES, type Peer, accountOwner, attachmentSlot, cellWithEmbeds, currentGrid, decodeField, drawn, fileIn, fileKey, fileNamed, lookupMap, partsKey, readDrawing, refName, shownSize, slotsByParagraph, storedCells, strokeFile, tableFields, tableSummary, updatedTable, visibleNote, wikilink } from "./note";
+import { APPLE_SIZE, Conflict, type Decoded, PARALLEL_FETCHES, type Peer, accountOwner, attachmentSlot, cellWithEmbeds, currentGrid, decodeField, drawn, fileIn, fileKey, fileNamed, lookupMap, readDrawing, refName, shownSize, slotsByParagraph, storedCells, strokeFile, tableFields, tableSummary, updatedTable, visibleNote, wikilink } from "./note";
 
 /** A shared note's attachment as a source for create or edit. `visible` settles once its note is known to be shared. */
 async function attachmentSource(visible: Promise<unknown>, attachmentId: string, attachment: CloudKitRecord, medias: Promise<Map<string, CloudKitRecord>>): Promise<{ name: string; uti: string; source: AttachmentSource; unnamed: boolean }> {
@@ -201,6 +202,7 @@ type Writing = Omit<Awaited<ReturnType<typeof gather>>, "warnings"> & Omit<Retur
     pictures: Promise<Uint8Array>[];
     /** Files copied from other notes, by their new ids. */
     copies: { id: string; source: AttachmentSource }[];
+    bases?: DraftContext["bases"];
     /** Files an earlier edit removed that this one brings back. */
     revived: Set<string>;
     /** Each address or file id sent, with the id of the file it became. */
@@ -419,9 +421,6 @@ async function placeFile(w: Writing, u: Use & { kind: "file" }): Promise<void> {
   const was = src.unnamed ? decodeAttachmentFilename(undefined, u.id, src.uti) : src.name, given = label(u.name ?? "");
   const renamed = given && given !== label(was) && kindOf(src.uti) !== "drawing" ? (utiOfName(given) ? given : `${given}${src.unnamed ? "" : (/\.[^.]+$/.exec(was)?.[0] ?? "")}`) : undefined;
   copies.push({ id, source: { ...src.source, ...(renamed ? { name: renamed } : {}) } });
-  // A copied drawing reads by its shapes, as the one it came from.
-  const parts = src.uti === PAPER_UTI && kept.get<KeptDrawing>(client.accountId, partsKey(u.id));
-  if (parts) keep.push([partsKey(id), parts]);
   const words = kept.get<string>(client.accountId, wordsKey(u.id));
   if (words) keep.push([wordsKey(id), words]);
   slots.push(attachmentSlot(id, src.uti));
@@ -432,9 +431,8 @@ async function placeFile(w: Writing, u: Use & { kind: "file" }): Promise<void> {
 
 // An svg.
 async function placeDrawing(w: Writing, u: Use & { kind: "drawing" }): Promise<void> {
-  const { client, noteId, replica, old, oldSlots, now, versionMap, slots, displays, ops, uploading, pictures, revived, downloaded, keep, warnings, claimed, drawingClaims, foreign } = w;
-  // An edited drawing keeps every untouched stroke but lands as a new drawing in the same spot: a device saves its old
-  // copy over an edit in place. Any other svg is a new drawing.
+  const { client, noteId, replica, old, oldSlots, now, versionMap, slots, displays, ops, uploading, pictures, revived, keep, warnings, drawingClaims, foreign } = w;
+  // An svg of the note's own drawing edits it in its record, which devices merge with what is drawn there meanwhile. Any other svg is a new drawing.
   const own = drawingClaims.get(u), slot = own === undefined ? undefined : oldSlots[own];
   // A drawing removed by an earlier edit and sent back as it read comes back as itself, ink included.
   const sid = svgId(u.svg), gone = own === undefined && sid ? foreign.get(sid) : undefined;
@@ -447,26 +445,28 @@ async function placeDrawing(w: Writing, u: Use & { kind: "drawing" }): Promise<v
     return;
   }
   const att = slot?.kind === "attachment" ? old!.attachmentRecords.get(slot.ref.attachmentIdentifier) : undefined;
-  const id = newId();
-  if (att) downloaded.push([att.recordName, id]);
+  const id = att?.recordName ?? newId();
+  const { op, svg, left, png, ready } = await drawing(client, noteId, id, { svg: u.svg, replica, base: w.bases?.get(id), earlier: att && drawingBefore(client.accountId, noteId, att) }, now, versionMap, att);
+  if (left.length) warnings.push(`The drawing leaves out what Notes can't draw: ${left.join(", ")}.`);
+  pictures.push(png);
+  ops.push(op);
+  uploading(ready.then((kept) => { keep.push(...kept); }));
+  slots.push(slot ?? attachmentSlot(id, PAPER_UTI));
+  displays.push(drawingLine(svg));
+}
+type Drawing = { op: RecordUpdate | RecordCreate; svg: string; left: string[]; png: Promise<Uint8Array>; /** What to keep once its files are at Apple. */ ready: Promise<[string, unknown][]> };
+/** A drawing made from an svg, or `att` edited by it. */
+export async function drawing(client: AppleClient, noteId: string, id: string, job: { svg: string; replica: Uint8Array } & Since, now: number, versionMap: ReplicaMaps["attachments"], att?: CloudKitRecord): Promise<Drawing> {
   const bytes = att && (await strokeFile(client, att));
   if (att && !bytes) throw new Conflict("A drawing in this note did not load. Read the note again.");
-  // The old drawing goes to the note's trash once its successor holds the spot.
-  if (own !== undefined) claimed.delete(own);
-  const reply = await drawn(client.accountId, { id, svg: u.svg, bytes, replica, kept: att ? kept.get<KeptDrawing>(client.accountId, partsKey(att.recordName)) : null }).catch((e) => { throw e instanceof Late ? new EditRefused("The drawing takes too long to draw. Use fewer or simpler shapes.") : e; });
+  const reply = await drawn(client.accountId, { id, bytes, ...job }).catch((e) => { throw e instanceof Late ? new EditRefused("The drawing takes too long to draw. Use fewer or simpler shapes.") : e; });
   if ("refused" in reply) throw new EditRefused(reply.refused);
   if (!("made" in reply)) throw new Fault("The drawing did not draw.");
-  const { paper, kept: parts, svg, left } = reply.made;
-  if (left.length) warnings.push(`The drawing leaves out what ink can't draw: ${left.join(", ")}.`);
+  const { paper, svg, left } = reply.made;
   // Photos and shapes show in the picture until a device draws its own; without Apple's picture they are only missing there.
   const png = paper.placed.length && att ? fileIn(client, att, "FallbackImage").then((before) => (before ? placedPicture(paper, before) : drawingPng(paper.picture))).catch((e) => { console.warn(`[paper] ${id} picture without its photos:`, e instanceof Error ? e.message : e); return drawingPng(paper.picture); }) : drawingPng(paper.picture);
-  pictures.push(png);
-  const { records, ready } = paperRecord(client, id, paper, png, noteId, now, versionMap, att);
-  ops.push(...records);
-  keep.push([partsKey(id), parts]);
-  uploading(ready.then(() => { const file = fileKey(records[0]!.fields); if (file) keep.push([file, Buffer.from(paper.bytes).toString("base64")]); }));
-  slots.push(attachmentSlot(id, PAPER_UTI));
-  displays.push(drawingLine(svg));
+  const made = att ? paperUpdate(client, att, paper, png, noteId, now) : undefined, fresh = made ? undefined : paperRecord(client, id, paper, png, noteId, now, versionMap), op = made?.record ?? fresh!.records[0]!;
+  return { op, svg, left, png, ready: (made ?? fresh!).ready.then(() => { const file = fileKey(op.fields as Record<string, unknown>); return file ? [[file, Buffer.from(paper.bytes).toString("base64")]] : []; }) };
 }
 
 // A web address: a file or a card.
@@ -523,7 +523,7 @@ export async function planWrite(client: AppleClient, index: AccountIndex, noteId
   };
   // A plan refused halfway leaves its uploads to end unheard.
   const uploads: Promise<unknown>[] = [], uploading: Writing["uploading"] = (...work) => { for (const p of work) { p.catch(() => {}); uploads.push(p); } };
-  const w: Writing = { client, noteId, replica, old, oldSlots, now, versionMap, ...taken, ...gathered, ...sizing(old, sizes), ...tags, slots: [], displays: [], ops, sizes, keep: [], uploading, copies: [], pictures: [], revived: new Set(), downloaded: [], attached: [], fileId, showing: gate(PARALLEL_FETCHES) };
+  const w: Writing = { client, noteId, replica, old, oldSlots, now, versionMap, bases: ctx.bases, ...taken, ...gathered, ...sizing(old, sizes), ...tags, slots: [], displays: [], ops, sizes, keep: [], uploading, copies: [], pictures: [], revived: new Set(), downloaded: [], attached: [], fileId, showing: gate(PARALLEL_FETCHES) };
   const { slots, displays, warnings, resize } = w, { newTag } = tags;
   const unknownLeft = oldSlots.map((s, i) => (s.kind === "unknown" && !claimed.has(i) ? i : -1)).filter((i) => i >= 0);
   const unknownType = (i: number) => { const s = oldSlots[i]; return s?.kind === "unknown" ? (s.typeUti ?? "unknown") : ""; };

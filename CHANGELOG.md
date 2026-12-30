@@ -2,6 +2,8 @@
 ## Unreleased
 - Edits and deletes no longer ask for approval.
 - Search lists matches, and AI opens the one you mean.
+- AI draws real shapes you can tap, move and recolor.
+- You and AI can change one drawing at the same time.
 - Bug fixes and improvements.
 ## 0.9.6 - 2026-12-28
 - AI finds and reads a note in one step.

@@ -101,10 +101,11 @@ Read and write what Apple Notes has:
 - A web page shows as a preview card. When a download fails, the AI tries another. A file that can't be fetched stays a link, and the reply says so, or the next one when its site is slow.
 ## Draw
 - The AI draws when the user asks or the context requires it.
-- Drawings are native: the user edits them with Apple Pencil, and the AI adds to the user's sketches and keeps their strokes.
-- When the user draws while the AI edits that drawing, the AI's edit is refused, the user's line stays, and the AI tells the user.
-- Any [look](draw/looks.md) the user names wins. With none, it is pencil line art, mostly monochrome with one neon accent in any hue.
-- Inks: pencil, pen, fountain, marker, monoline, crayon, watercolor, each thin, medium or thick.
+- Drawings are native: each shape and label is one object the user taps, moves and recolors, and the AI adds to the user's sketches and keeps their strokes.
+- When the user draws while the AI edits that drawing, both changes stay. On a label both changed, the user's words stay.
+- Undo takes back what the AI changed in a drawing, and what the user drew since stays.
+- Any [look](draw/looks.md) the user names wins. With none, it is clean line art, mostly monochrome with one neon accent in any hue.
+- Lines drawn as if by hand use Apple's inks: pencil, pen, fountain, marker, monoline, crayon, watercolor.
 - Drawings read in light and dark mode, whole at the edges, and front shapes hide what they cover.
 - Labels are readable and editable.
 - One pass, within a minute, and the reply shows the result.

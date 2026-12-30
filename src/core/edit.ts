@@ -69,6 +69,36 @@ export function withSvgs(text: string, note: string): string {
   const svgs = new Map(drawingsOf(note).map((svg) => [svgId(svg), svg]));
   return unfenced(text, (line) => svgOf(line) ?? svgs.get(DRAWN_FILE.exec(line)?.[1]) ?? line);
 }
+/** Drawings that changed both here and in the edit since the edit's text was read: that text with each as it is now, and what the edit was made on, by id. */
+export function drawingsMet(base: string, now: string, ai: string): { base: string; bases: Map<string, string> } {
+  const [here, sent] = [now, ai].map((text) => new Map(drawingsOf(text).map((svg) => [svgId(svg)!, svg]))), bases = new Map<string, string>();
+  for (const svg of drawingsOf(base)) { const id = svgId(svg)!, is = here!.get(id), wants = sent!.get(id); if (is && wants && is !== svg && wants !== svg) bases.set(id, svg); }
+  return { base: unfenced(base, (line) => { const id = svgId(svgOf(line) ?? ""); return id && bases.has(id) ? drawingLine(here!.get(id)!) : line; }), bases };
+}
+// An element with nothing inside, and the attribute that gives each kind its shape.
+const EMPTY = /<([a-z]+)((?:\s+[\w:-]+\s*=\s*(?:"[^"]*"|'[^']*'))+)\s*(?:\/>|>\s*<\/\1>)/gi, ATTRIBUTE = /\s+([\w:-]+)\s*=\s*("[^"]*"|'[^']*')/g;
+const SHAPED: Record<string, string> = { path: "d", polyline: "points", polygon: "points", circle: "r", ellipse: "rx", rect: "width", line: "x2", image: "width", g: "", text: "" };
+/** Text with each drawn element that is named by its id, without its shape, written out: <path id="1a2b3c4d" transform="…"/> is that path, moved. An agent can so change one without repeating its path. `pen` also writes the pen its group gives it, for one placed outside that group. */
+export function withElements(text: string, note: string, pen = false): string {
+  if (!text.includes("<")) return text;
+  let held = "";
+  const pens = new Map<string, string>(), lines = drawingsOf(note).flatMap((svg) => svg.split("\n").slice(1));
+  for (const l of lines) { if (l.startsWith("<g fill")) held = l.slice(2, -1); else if (l === "</g>") held = ""; else pens.set(l, held); }
+  return text.replace(EMPTY, (stub, tag: string, given: string) => {
+    const said = new Map([...given.matchAll(ATTRIBUTE)].map((m) => [m[1]!, m[2]!])), id = said.get("id")?.slice(1, -1), shape = SHAPED[tag];
+    const line = id === undefined || shape === undefined || said.has(shape) ? undefined : lines.find((l) => l.startsWith(`<${tag} `) && l.slice(0, l.indexOf(">")).includes(` id="${id}"`));
+    if (!line) return stub;
+    const open = line.slice(0, line.indexOf(">")).replace(/\/$/, ""), rest = line.slice(open.length);
+    said.delete("id");
+    const kept = open.replace(ATTRIBUTE, (all, name: string, was: string) => {
+      const now = said.get(name);
+      said.delete(name);
+      // A move comes on top of a turn the element already has.
+      return now === undefined ? all : name === "transform" ? ` transform="${now.slice(1, -1)} ${was.slice(1, -1)}"` : ` ${name}=${now}`;
+    });
+    return (pen ? kept.replace(`<${tag}`, `<${tag}${pens.get(line) ?? ""}`) : kept) + [...said].map(([name, value]) => ` ${name}=${value}`).join("") + rest;
+  });
+}
 const DRAWN_FILE = new RegExp(`^\\s*!\\[${LABEL}\\]\\(attachment:([A-Za-z0-9-]+)\\)\\s*$`);
 const SVG_END = /<\/svg>/gi;
 /**

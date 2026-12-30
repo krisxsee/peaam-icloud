@@ -52,7 +52,7 @@ Per address, the connect page takes 30 requests a minute. A refusal says how lon
 - One read brings every file. The more there are, the smaller the photos; drawings keep full quality. Text, pictures and documents share about 40,000 characters, a picture counting as 6,000. Documents take what is left, each at least its first page, and name the page to read on from.
 - A read waits up to 45 seconds for files. A file that comes later is named, and the note still arrives.
 - `attachments` with ids returns those files alone. With one id, `cursor` is the page to go on from. `false` leaves files out.
-- `svg` returns drawings as code, with the drawing guide after them.
+- `svg` returns drawings as code, each with its picture, and the drawing guide after them. A drawing with a person's strokes brings the guide for going on in their hand.
 - `history: true` lists the note's versions, with time and change. `history` with a time reads that version as any note, with the files the note no longer has. Files still in the note are named, and load by id.
 - When a device changed a note since the AI's last write, the read lists those lines until a read has shown the note whole with them, so the AI keeps them and parts texts that ran together. A line whose numbers only changed format, as a device writes its math answers, is not listed.
 - A long note comes in parts of about 40,000 characters, each with the cursor for the next.
@@ -125,15 +125,21 @@ A note is one markdown document, and each line break is a paragraph. Beyond stan
 ## Drawing
 The guide in `src/mcp.ts` teaches the AI to draw. This is the contract:
 - Any svg on its own lines is saved as a drawing, read the guide or not. Svg code in a code block stays code.
-- An svg becomes a native drawing: one unit a point, 768 wide, as tall as written, growing down to fit. A wider svg shrinks to fit. A drawing with shapes past the page's edge moves and shrinks to fit, and the user's strokes stay.
-- A label stays inside the page and wraps when wider than it.
-- A label smaller than 14 points on the page is drawn at 14.
-- `ink`, `weight`, `stroke-width` and `sway` work on the svg or any element. A fill is colored in with the shape's ink.
+- One svg unit is one point, 768 wide, as tall as written, growing down to fit. A wider svg shrinks to fit. New elements past the page's edge move and shrink together until they fit.
+- Each path, line, polyline, polygon, rect, circle and ellipse becomes one Apple shape with its fill, line color, width, opacity and arrowheads. Later ones lie in front.
+- `ink` on the svg, a group or an element draws its lines as strokes of that ink instead, over all shapes and text. `ink="none"` ends it. `stroke-width` stays within what the ink can draw.
+- Each `<text>`, and each line of one that starts at its own place, becomes one text box where the svg puts it. One that would pass the page's edge moves inside, and wraps when wider than the page. `inline-size` wraps at a width.
+- Text smaller than 14 points on the page is drawn at 14.
+- Groups, transforms, `<use>` copies and dashes draw, and a gradient paints as its first color. A hole by `fill-rule="evenodd"` is an outline of its own. A text box takes the look of its first words. The reply names anything else left out: masks, clip paths, patterns, filters, style blocks, images, words on a path.
 - `mode="dark"` means colors as seen on dark.
-- Shapes, gradients as their first color, patterns, clip paths, masks, markers and `<use>` copies draw. Filters, style blocks, images and text in a mask draw nothing, and the reply names them. A shape with no fill and no line color draws a black outline.
-- Over 100,000 points, a drawing lands coarser.
-- Create and edit reply with a picture of each new drawing, and ask the AI to redraw anything a person wouldn't recognize.
-- It reads as a file, with its picture, as code with `svg`. The AI's own shapes read as written until a device changes them, a person's strokes as paths.
-- An edit lands in the same spot under a new id, and unchanged elements keep their strokes. A person's stroke stays whole under a shape drawn over it.
-- Photos and shapes placed on a device read as `<image id alt="photo|shape">` with their place. An edit keeps each one whole or, when left out, removes it. Moving one is refused.
-- A drawing with strokes the service can't place, or a PDF or scan marked up on a device, reads as a file and stays untouched.
+- A shape with no fill and no line color draws a black outline.
+- An svg over 1,000,000 points is refused with the fix.
+- Create and edit reply with a picture of each new drawing, and ask the AI to fix anything a person wouldn't recognize.
+- It reads as a file, with its picture, as code with `svg`: every shape, text box and stroke from the drawing's own file, back to front, each with an id.
+- An edit keeps the drawing's id. An unchanged element keeps its record byte for byte, a changed shape keeps its record and what else a device stored in it. An svg without the drawing's id is a new drawing.
+- When the drawing changed since the AI read it, what only one side changed lands. A label or stroke both changed stays as the user has it, and one the user erased stays erased.
+- `restore` takes a drawing back too, each erased stroke and photo as it was. A photo or hand-drawn stroke the user has moved since stays where it is. The reply names a drawing whose earlier file is not kept.
+- An element named by its id alone, as `<path id="1a2b3c4d"/>`, stands for the whole element, in `old`, `new` and `markdown`. Attributes beside the id change it, as `transform` or `stroke`.
+- A stroke drawn with pressure, as by hand, stays or is left out. Changing one is refused, and the reply says to draw a new one.
+- Photos, and shapes only a device makes, read as `<image id alt="photo|shape">` with their place. An edit keeps each one whole or, when left out, removes it. Moving one is refused.
+- A stroke the service can't read stays in the drawing through every edit, and the svg says how many there are. A PDF or scan marked up on a device reads as a file and stays untouched. `svg` says when a drawing's file can't be read, and that a new svg would replace it whole.

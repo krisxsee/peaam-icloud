@@ -24,6 +24,8 @@ export interface CloudKitRecord {
   deleted?: boolean | undefined;
   /** For notes, the containing folder; echoed back on updates. */
   parentRecordName?: string | undefined;
+  /** The link as Apple returns it. */
+  parent?: { recordName: string } | undefined;
   created?: CloudKitRecordStamp | undefined;
   modified?: CloudKitRecordStamp | undefined;
 }

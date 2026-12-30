@@ -623,7 +623,7 @@ describe("changing", () => {
   test("undo brings a removed drawing and file back (31.3)", async () => {
     const site = served({ "https://peaam.com/list.txt": { name: "List.txt" } });
     try {
-      const app = fresh(), reference = await app.make('# Map\n<svg guide="kohaku" viewBox="0 0 768 300" ink="pen">\n<circle id="sun" cx="600" cy="90" r="40" fill="none" stroke="#222222"/>\n</svg>\n![List.txt](https://peaam.com/list.txt)');
+      const app = fresh(), reference = await app.make('# Map\n<svg guide="kohaku" viewBox="0 0 768 300">\n<circle id="sun" cx="600" cy="90" r="40" fill="none" stroke="#222222"/>\n</svg>\n![List.txt](https://peaam.com/list.txt)');
       const was = await app.text(reference, { svg: true }), { reference: own } = await app.reads(reference), gone = await app.call("edit", { reference: own, markdown: "# Map\nNothing" });
       expect([gone.failed, was.includes('cx="600"'), await app.text(reference)]).toEqual([false, true, "# Map\nNothing"]);
       expect((await app.call("edit", { reference, restore: times(gone.text)[1] })).failed).toBe(false);

@@ -1,6 +1,6 @@
 import type { AppleClient, RecordCreate } from "../apple/client";
 import { CARD_PICTURE_MS } from "../config";
-import { recordRef, type CloudKitRecord } from "../apple/codec/cloudkit";
+import { recordRef, type CloudKitRecord, type RecordUpdate } from "../apple/codec/cloudkit";
 import { b64 } from "../apple/codec/encodeNoteRecord";
 import { DIVIDER, DIVIDER_UTI, HASHTAG_UTI, LINK_UTI, PAPER_UTI, TABLE_UTI, URL_PREVIEW_UTI } from "../apple/codec/uti";
 import type { Paper } from "./drawing";
@@ -119,18 +119,19 @@ export function cardFields({ url, title, summary, cover }: Card, picture: unknow
 }
 
 // A drawing keeps its stroke file and picture on the Attachment itself, with no Media record. Reads see the picture until a device opens the note and renders its own.
-export function paperRecord(client: AppleClient, id: string, paper: Paper, png: Promise<Uint8Array>, noteId: string, now: number, versionMap: VersionMap, before?: CloudKitRecord): Pending {
-  // The photos on an edited drawing are files Apple already stores, listed on its record.
-  const photos = ((before?.fields.PaperAssets?.value as unknown[] | undefined) ?? []).map((_, listIndex) => ({ recordName: before!.recordName, fieldName: "PaperAssets", listIndex }));
-  const { newerInks, ...fields } = paperFields(paper, before);
-  // The version follows the newest ink its metadata names (apple.md); what a device drew before may need a later one.
-  const version = Math.max(newerInks ? 13 : 10, Number(before?.fields.MinimumSupportedNotesVersion?.value ?? 0));
-  const record = attachment(id, noteId, PAPER_UTI, now, { ...fields, MinimumSupportedNotesVersion: { value: version } }, versionMap);
-  const upload = (fieldName: string, bytes: Uint8Array | Promise<Uint8Array>) => client.uploadAsset({ recordName: id, recordType: "Attachment", fieldName, bytes });
-  const ready = Promise.all([upload("PaperDatabase", paper.bytes), upload("FallbackImage", png), photos.length ? client.reuseAssets(photos) : []])
-    .then(([database, fallback, assets]) => Object.assign(record.fields, { PaperDatabase: { value: database }, FallbackImage: { value: fallback }, PaperAssets: { value: assets } }));
-  return { records: [record], ready };
+export function paperRecord(client: AppleClient, id: string, paper: Paper, png: Promise<Uint8Array>, noteId: string, now: number, versionMap: VersionMap): Pending {
+  const record = attachment(id, noteId, PAPER_UTI, now, { ...paperFields(paper), PaperAssets: { value: [] } }, versionMap);
+  return { records: [record], ready: paperFiles(client, record, paper, png) };
 }
+/** An edited drawing in its own record, which keeps the photos and all else a device stored. */
+export function paperUpdate(client: AppleClient, att: CloudKitRecord, paper: Paper, png: Promise<Uint8Array>, noteId: string, now: number): { record: RecordUpdate; ready: Promise<unknown> } {
+  const record = { recordName: att.recordName, recordType: "Attachment", recordChangeTag: att.recordChangeTag!, fields: { ...paperFields(paper, att), LastModificationDate: { value: now } }, parentRecordName: noteId };
+  return { record, ready: paperFiles(client, record, paper, png) };
+}
+const paperFiles = (client: AppleClient, record: RecordCreate | RecordUpdate, paper: Paper, png: Promise<Uint8Array>): Promise<unknown> => {
+  const upload = (fieldName: string, bytes: Uint8Array | Promise<Uint8Array>) => client.uploadAsset({ recordName: record.recordName, recordType: "Attachment", fieldName, bytes });
+  return Promise.all([upload("PaperDatabase", paper.bytes), upload("FallbackImage", png)]).then(([database, fallback]) => Object.assign(record.fields, { PaperDatabase: { value: database }, FallbackImage: { value: fallback } }));
+};
 // A drawing's size and the canvas metadata a device writes. Devices draw the thumbnails on open.
 function paperFields(paper: Paper, before?: CloudKitRecord) {
   const b = paper.bounds;
@@ -138,7 +139,9 @@ function paperFields(paper: Paper, before?: CloudKitRecord) {
   const was = before?.fields.MetadataData ? JSON.parse(Buffer.from(before.fields.MetadataData.value as string, "base64").toString()) : {};
   const newerInks: boolean = paper.newerInks || !!was.hasNewInks2023Key;
   const metadata = { ...(newerInks && { hasNewInks2023Key: true }), ...(was.hasNewInksSpring2024Key && { hasNewInksSpring2024Key: true }), paperContentBoundsOriginXKey: b.x, paperContentBoundsOriginYKey: b.y, paperContentBoundsWidthKey: b.width, paperContentBoundsHeightKey: b.height, hasNewInksKey: true, hasEnhancedCanvasKey: true };
-  return { newerInks, Width: { value: paper.width }, Height: { value: paper.height }, MetadataData: { value: b64(JSON.stringify(metadata)) } };
+  // The version follows the newest ink its metadata names (apple.md); what a device drew before may need a later one.
+  const version = Math.max(newerInks ? 13 : 10, Number(before?.fields.MinimumSupportedNotesVersion?.value ?? 0));
+  return { MinimumSupportedNotesVersion: { value: version }, Width: { value: paper.width }, Height: { value: paper.height }, MetadataData: { value: b64(JSON.stringify(metadata)) } };
 }
 
 export function uploadFile(client: AppleClient, { bytes, width, height }: WebFile): Upload {

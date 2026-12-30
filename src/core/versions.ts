@@ -1,11 +1,12 @@
 import type { AppleClient } from "../apple/client";
+import type { CloudKitRecord } from "../apple/codec/cloudkit";
 import type { ViewSize } from "../apple/codec/attachmentViewSize";
-import { TABLE_UTI } from "../apple/codec/uti";
+import { PAPER_UTI, TABLE_UTI } from "../apple/codec/uti";
 import { kept } from "../store";
 import { CARD_LINES, EditRefused, SEPARATOR, toMarkdown } from "./edit";
 import { unnumbered } from "./layout";
 import type { AccountIndex, Seen } from "./index";
-import { DAY, type ReadNote, parseViewSizeRecords, visibleNote } from "./note";
+import { DAY, fileKey, type ReadNote, parseViewSizeRecords, visibleNote } from "./note";
 
 // The markdown last handed out, kept a day: the next edit merges from it. Several copies are kept, newest first, so each chat edits from the one it read.
 const COPIES = 10;
@@ -13,8 +14,8 @@ const copiesKey = (noteId: string) => `copies:${noteId}`;
 export const handedOut = (accountId: string, noteId: string) => kept.get<string[]>(accountId, copiesKey(noteId)) ?? [];
 export const handOut = (accountId: string, noteId: string, markdown: string) => kept.put(accountId, copiesKey(noteId), [markdown, ...handedOut(accountId, noteId).filter((m) => m !== markdown)].slice(0, COPIES), DAY);
 // A note's versions, each under its time to the second: after every edit, and before one when the note had changed elsewhere.
-// Each keeps the note as Apple stores it: its text, its tables and its preview sizes. Files keep their own records.
-export type Stored = { text: string; tables: Record<string, string>; sizes: Record<string, ViewSize> };
+// Each keeps the note as Apple stores it: its text, its tables, its preview sizes and where each drawing's file is kept. Other files keep their own records.
+export type Stored = { text: string; tables: Record<string, string>; sizes: Record<string, ViewSize>; drawings?: Record<string, string> };
 type Version = Stored & { note: string; made: string };
 const storedAs = ({ record, related }: Seen): Stored => {
   const all = [...related.values()].flatMap((r) => r ?? []);
@@ -22,6 +23,7 @@ const storedAs = ({ record, related }: Seen): Stored => {
     text: record.fields.TextDataEncrypted!.value as string,
     tables: Object.fromEntries(all.flatMap((r) => (r.fields.UTI?.value === TABLE_UTI && typeof r.fields.MergeableDataEncrypted?.value === "string" ? [[r.recordName, r.fields.MergeableDataEncrypted.value]] : []))),
     sizes: Object.fromEntries(parseViewSizeRecords(all)),
+    drawings: Object.fromEntries(all.flatMap((r) => { const file = r.fields.UTI?.value === PAPER_UTI && fileKey(r.fields); return file ? [[r.recordName, file]] : []; })),
   };
 };
 export const OUTSIDE = "changed outside this service";
@@ -41,6 +43,17 @@ export function keepVersion(accountId: string, noteId: string, markdown: string,
   kept.put(accountId, versionKey(noteId) + at, { ...now, made } satisfies Version, VERSION_DAYS * DAY);
   return at;
 }
+const drawingFile = (accountId: string, file: string | undefined) => { const bytes = file ? kept.get<string>(accountId, file) : null; return bytes ? new Uint8Array(Buffer.from(bytes, "base64")) : undefined; };
+/** A drawing's file in the version before it last changed, or in a named one. */
+export function drawingBefore(accountId: string, noteId: string, att: CloudKitRecord, version?: Stored): Uint8Array | undefined {
+  const now = fileKey(att.fields), of = (v: Stored | null) => v?.drawings?.[att.recordName];
+  if (version) return drawingFile(accountId, of(version));
+  for (const at of versionTimes(accountId, noteId).reverse()) { const file = of(versionAt(accountId, noteId, at)); if (file && file !== now) return drawingFile(accountId, file); }
+}
+/** A drawing's file as this service last left it, so what came later is the user's. */
+export const drawingLeft = (accountId: string, noteId: string, id: string): Uint8Array | undefined => {
+  for (const at of versionTimes(accountId, noteId).reverse()) { const v = versionAt(accountId, noteId, at); if (v && v.made !== OUTSIDE) return drawingFile(accountId, v.drawings?.[id]); }
+};
 // The texts agents read, newest first, kept a day, each under the number its reference carries: chats look the same, so a rewrite
 // names the text it was made from. A long one keeps how far it was shown, and only one shown to its end may be replaced whole.
 type Read = { no: string; text: string; to?: number };
@@ -146,7 +159,7 @@ export async function noteVersions(client: AppleClient, index: AccountIndex, not
 export const deletedKey = (noteId: string, at: unknown) => `deleted:${noteId}:${at}`;
 /** An agent's text with each note's id alone, without the number of a read. */
 export const unread = (text: string) => text.replace(/(\bnote:[0-9A-F]{8}-[0-9A-F-]{27})@\d+/gi, "$1");
-// Web addresses turned into files and drawings replaced by an edit, kept a day per note, so an agent can still use the old address or id.
+// Web addresses turned into files and files copied by an edit, kept a day per note, so an agent can still use the old address or id.
 const sourcesKey = (noteId: string) => `sources:${noteId}`;
 export function rememberSources(accountId: string, noteId: string, sources: [string, string][]) {
   if (sources.length) kept.put(accountId, sourcesKey(noteId), { ...kept.get<Record<string, string>>(accountId, sourcesKey(noteId)), ...Object.fromEntries(sources) }, DAY);

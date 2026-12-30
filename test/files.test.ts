@@ -413,11 +413,12 @@ describe("replies that wait for nothing", () => {
   }, 20_000);
 });
 
-const INK = ["pen", "monoline", "pencil", "marker", "fountain", "watercolor", "crayon"] as const;
-const drawing = (shapes: string, root = 'viewBox="0 0 768 400" ink="pen" sway="false"') => `<svg guide="kohaku" ${root}>\n${shapes}\n</svg>`;
+// Each ink with a thin, a medium and a thick line it can draw.
+const WIDTHS = { pencil: [1.2, 2.5, 4], pen: [1.6, 4, 8], fountain: [2.5, 3.2, 4], marker: [6, 20, 40], monoline: [1, 6, 20], crayon: [2, 6, 20], watercolor: [12, 20, 40] }, INK = Object.keys(WIDTHS) as (keyof typeof WIDTHS)[];
+const drawing = (shapes: string, root = 'viewBox="0 0 768 400"') => `<svg guide="kohaku" ${root}>\n${shapes}\n</svg>`;
 type Read = NonNullable<ReturnType<typeof readPaper>>;
-const points = (read: Read) => read.items.flatMap((i) => i.strokes.flatMap((s) => s.points));
-const span = (at: [number, number][]) => [Math.min(...at.map((p) => p[0])), Math.max(...at.map((p) => p[0])), Math.min(...at.map((p) => p[1])), Math.max(...at.map((p) => p[1]))] as const;
+const textsOf = (read: Read) => read.page.filter((e) => e.kind === "text"), shapesOf = (read: Read) => read.page.filter((e) => "tips" in e);
+const boxOf = ({ x, y, width, height }: { x: number; y: number; width: number; height: number }) => [x, x + width, y, y + height].map(Math.round);
 const lightness = ([r, g, b]: number[]) => (Math.max(r!, g!, b!) + Math.min(r!, g!, b!)) / 2;
 const draws = async (svg: string) => { const it = account(), made = await it.make(`# Sketch\n${svg}`); return { ...it, ...made, read: it.paper() }; };
 
@@ -438,91 +439,69 @@ describe("new drawings", () => {
   test("long labels are stored whole and inside the page (39.2)", async () => {
     const long = "Platform nine for the night train to Kyiv and Lviv", longer = Array.from({ length: 6 }, () => "довга назва зупинки біля річки").join(" ");
     const { read } = await draws(drawing(`<text x="600" y="60" font-size="28">${long}</text>\n<text x="384" y="140" font-size="24" text-anchor="middle">${longer}</text>\n<text x="40" y="220" font-size="24" text-anchor="end">${long}</text>`));
-    expect(read.texts.map((t) => t.text.replace(/\s+/g, " ")).join(" | ")).toBe([long, longer, long].join(" | "));
-    for (const t of read.texts) {
-      // A stored box starts at x, whatever the anchor.
-      const left = t.x;
-      expect([t.text.slice(0, 20), Math.round(left) >= 0, Math.round(left + t.width) <= 768, t.y >= 0 && t.y <= read.height]).toEqual([t.text.slice(0, 20), true, true, true]);
+    expect(textsOf(read).map((t) => t.text.replace(/\s+/g, " ")).join(" | ")).toBe([long, longer, long].join(" | "));
+    for (const t of textsOf(read)) {
+      expect([t.text.slice(0, 20), Math.round(t.x) >= 0, Math.round(t.x + t.width) <= 768, t.y >= 0 && t.y <= read.height]).toEqual([t.text.slice(0, 20), true, true, true]);
     }
   }, 30_000);
 
   test("dark mode: colors named as seen on dark are stored turned, so they read on both (39.5)", async () => {
     const lines = ["#ffffff", "#111111", "#e4007c"].map((c, i) => `<path d="M40 ${60 + i * 60} L700 ${60 + i * 60}" fill="none" stroke="${c}"/>`).join("\n");
-    const stored = async (mode: string) => (await draws(drawing(lines, `viewBox="0 0 768 300" ink="pen" sway="false"${mode}`))).read.items.map((i) => i.strokes[0]!.color);
+    const stored = async (mode: string) => shapesOf((await draws(drawing(lines, `viewBox="0 0 768 300"${mode}`))).read).map((e) => e.stroke!);
     const [white, black, pink] = await stored(' mode="dark"'), plain = await stored("");
     expect([lightness(white!) < 0.15, lightness(black!) > 0.8, Math.abs(lightness(pink!) - 0.45) < 0.15, pink![0]! > pink![1]!]).toEqual([true, true, true, true]);
     expect([lightness(plain[0]!) > 0.95, lightness(plain[1]!) < 0.1]).toEqual([true, true]);
   });
 
-  test("each of the seven inks is stored as itself, thin, medium and thick each wider than the last (39.8)", async () => {
-    const shapes = INK.flatMap((ink, i) => ["thin", "medium", "thick"].map((weight, w) => `<path d="M${40 + w * 240} ${40 + i * 60} l180 0" fill="none" stroke="#222222" ink="${ink}" weight="${weight}"/>`));
-    const { read } = await draws(drawing(shapes.join("\n"), 'viewBox="0 0 768 460" sway="false"'));
-    const strokes = read.items.map((i) => i.strokes[0]!);
-    expect(strokes.map((s): string => s.ink)).toEqual(INK.flatMap((ink) => [ink, ink, ink]));
+  test("each of the seven inks is stored as itself, each width wider than the last (39.8)", async () => {
+    const lines = INK.flatMap((ink, i) => WIDTHS[ink].map((width, w) => `<path d="M${40 + w * 240} ${40 + i * 60} l180 0" fill="none" stroke="#222222" ink="${ink}" stroke-width="${width}"/>`));
+    const { read } = await draws(drawing(lines.join("\n"), 'viewBox="0 0 768 460"')), strokes = read.items.map((i) => i.strokes[0]!);
+    expect([read.page.length, strokes.map((s): string => s.ink)]).toEqual([0, INK.flatMap((ink) => [ink, ink, ink])]);
     for (const [i, ink] of INK.entries()) {
       const [thin, medium, thick] = strokes.slice(i * 3, i * 3 + 3).map((s) => s.width);
       expect([ink, thin! < medium!, medium! < thick!]).toEqual([ink, true, true]);
     }
   });
 
-  test("a shape in front hides what it covers (39.9)", async () => {
-    const { read } = await draws(drawing('<path d="M40 150 L700 150" fill="none" stroke="#ff0000"/>\n<rect x="300" y="100" width="160" height="100" fill="#0000ff" stroke="#0000ff"/>\n<path d="M40 180 L700 180" fill="none" stroke="#00aa00"/>'));
-    const of = (rgb: number) => read.items.flatMap((i) => i.strokes).filter((s) => s.color[rgb]! > 0.5 && s.color.slice(0, 3).filter((c) => c > 0.5).length === 1);
-    const under = (at: [number, number][]) => at.filter(([x]) => x > 310 && x < 450).length;
-    const red = of(0), green = of(1), all = (s: typeof red) => s.flatMap((l) => l.points);
-    // The line behind stays on both sides and is gone under the box; the one drawn after crosses it.
-    expect([under(all(red)), span(all(red))[0] < 60, span(all(red))[1] > 680, under(all(green)) > 0, of(2).length > 0]).toEqual([0, true, true, true, true]);
+  test("each shape is one object with its fill and line, the later ones in front (39.9)", async () => {
+    const { read } = await draws(drawing('<path d="M40 150 L700 150" fill="none" stroke="#ff0000"/>\n<rect x="300" y="100" width="160" height="100" fill="#0000ff" stroke="#00ff00" stroke-width="4"/>\n<path d="M40 180 L700 180" fill="none" stroke="#00aa00"/>'));
+    expect([read.items.length, shapesOf(read).map((e) => [e.kind, e.fill, e.stroke?.slice(0, 2), e.line])]).toEqual([0, [["path", null, [1, 0], 1], ["rect", [0, 0, 1, 1], [0, 1], 4], ["path", null, [0, expect.closeTo(0.667, 2)], 1]]]);
   });
 
   test("shapes at or past the page edge, or wider than the page, are stored whole inside it (39.10)", async () => {
-    const circle = (cx: number, cy: number) => `<circle cx="${cx}" cy="${cy}" r="60" fill="none" stroke="#222222"/>`;
-    const got: unknown[][] = [];
+    const circle = (cx: number, cy: number) => `<circle cx="${cx}" cy="${cy}" r="60" fill="none" stroke="#222222"/>`, got: unknown[][] = [];
     for (const [what, svg] of [
       ["past the edges", drawing([circle(0, 200), circle(820, 200), circle(384, -30), circle(384, 460)].join("\n"))],
-      ["a wider page", drawing([circle(60, 100), circle(750, 100), circle(1440, 100), circle(1440, 500)].join("\n"), 'viewBox="0 0 1500 600" ink="pen" sway="false"')],
+      ["a wider page", drawing([circle(60, 100), circle(750, 100), circle(1440, 100), circle(1440, 500)].join("\n"), 'viewBox="0 0 1500 600"')],
     ] as const) {
-      const { read } = await draws(svg), [left, right, top, bottom] = span(points(read));
-      // A circle cut at the edge would no longer be as wide as it is tall.
-      const round = read.items.every((item) => { const [a, b, c, d] = span(item.strokes.flatMap((s) => s.points)); return b - a > 30 && Math.abs(b - a - (d - c)) < 3; });
-      got.push([what, read.items.length, round, left >= 0, right <= 768, top >= 0, bottom <= read.height]);
+      const { read } = await draws(svg), shapes = shapesOf(read);
+      const round = shapes.every((e) => e.kind === "ellipse" && e.width > 30 && Math.abs(e.width - e.height) < 0.1);
+      got.push([what, shapes.length, round, shapes.every((e) => { const [left, right, top, bottom] = boxOf(e); return left! >= 0 && right! <= 768 && top! >= 0 && bottom! <= read.height; })]);
     }
-    expect(got).toEqual([["past the edges", 4, true, true, true, true, true], ["a wider page", 4, true, true, true, true, true]]);
+    expect(got).toEqual([["past the edges", 4, true, true], ["a wider page", 4, true, true]]);
   });
 
-  test("a filter, image, style block or masked text inside draws nothing, the rest draws, and the reply names them (39.11)", async () => {
-    const circle = (more: string) => `<circle cx="600" cy="200" r="40" fill="none" stroke="#222222" ${more}/>`;
-    // Each shape's box. The circle that wears a filter or a mask still draws, the image and the mask's text don't.
-    const box = [40, 240, 40, 140], round = [560, 640, 160, 240], line = [40, 700, 300, 300];
+  test("a filter, image, style block, pattern or mask draws nothing, the rest draws, and the reply names them (39.11)", async () => {
+    const circle = (more: string) => `<circle cx="600" cy="200" r="40" fill="none" stroke="#222222" ${more}/>`, box = [40, 240, 40, 140], round = [560, 640, 160, 240], line = [40, 700, 300, 300];
     for (const [part, named, drawn] of [
       [`<filter id="f"><feGaussianBlur stdDeviation="4"/></filter>${circle('filter="url(#f)"')}`, "filter", [box, round]],
       ['<image href="https://example.test/a.png" x="10" y="10" width="90" height="90"/>', "image", [box]],
       ['<style>path { stroke: red }</style><path d="M40 300 L700 300" fill="none" stroke="#222222"/>', "style", [box, line]],
-      [`<mask id="m"><text x="10" y="20">no</text><rect x="0" y="0" width="768" height="400" fill="white"/></mask>${circle('mask="url(#m)"')}`, "text in a mask", [box, round]],
+      [`<defs><pattern id="p"><circle r="9"/></pattern></defs>${circle("").replace('"none"', '"url(#p)"')}`, "pattern", [box, round]],
+      [`<mask id="m"><text x="10" y="20">no</text><rect x="0" y="0" width="768" height="400" fill="white"/></mask>${circle('mask="url(#m)"')}`, "mask", [box, round]],
     ] as const) {
-      const { read, reply } = await draws(drawing(`<rect x="40" y="40" width="200" height="100" fill="none" stroke="#222222"/>\n${part}`));
-      const strokes = read.items.flatMap((i) => i.strokes), boxes = read.items.map((i) => span(i.strokes.flatMap((s) => s.points)).map(Math.round));
-      // Every stroke keeps its own dark color, so the style block painted nothing red.
-      expect([named, boxes, read.texts.length, strokes.every((s) => lightness(s.color) < 0.2)]).toEqual([named, [...drawn], 0, true]);
-      expect(reply).toContain(`leaves out what ink can't draw: ${named}.`);
+      const { read, reply } = await draws(drawing(`<rect x="40" y="40" width="200" height="100" fill="none" stroke="#222222"/>\n${part}`)), shapes = shapesOf(read);
+      // Every line keeps its own dark color, so the style block painted nothing red.
+      expect([named, shapes.map(boxOf), read.page.length, shapes.every((e) => lightness(e.stroke!) < 0.2)]).toEqual([named, [...drawn], drawn.length, true]);
+      expect(reply).toContain(`leaves out what Notes can't draw: ${named}.`);
     }
   });
 
-  const many = async (count: number, path: (k: number) => string) => {
-    const { read } = await draws(drawing(Array.from({ length: count }, (_, k) => `<path d="${path(k)}" fill="none" stroke="#222222"/>`).join("\n"), 'viewBox="0 0 768 650" ink="pen" sway="false"'));
-    expect(read.items.length).toBe(count);
-    for (const item of read.items) { const [a, b] = span(item.strokes.flatMap((s) => s.points)); expect(b - a).toBeGreaterThan(700); }
-    return points(read).length;
-  };
-
-  test("a huge drawing of straight lines lands, coarser (39.12)", async () => {
-    // Drawn as finely as a small one, these take about 150,000 points.
-    expect(await many(600, (k) => `M10 ${20 + k} L760 ${20 + k}`)).toBeLessThan(110_000);
-  });
-
-  test("a huge drawing of curves lands, coarser (39.12)", async () => {
-    // Drawn as finely as a small one, these take about 144,000 points.
-    expect(await many(300, (k) => `M10 ${20 + k} ${"q 23 -18 47 0 t 47 0 ".repeat(8)}`)).toBeLessThan(110_000);
-  });
+  test("a huge drawing lands whole (39.12)", async () => {
+    const at = (k: number) => 20 + k * 0.5, { read } = await draws(drawing(Array.from({ length: 1200 }, (_, k) => (k % 2 ? `<path d="M10 ${at(k)} L760 ${at(k)}" fill="none" stroke="#222222"/>` : `<path d="M10 ${at(k)} ${"q 23 -18 47 0 t 47 0 ".repeat(8)}" fill="none" stroke="#222222"${k % 8 ? "" : ' ink="pen"'}/>`)).join("\n"), 'viewBox="0 0 768 650"'));
+    expect([read.page.length, read.items.length]).toEqual([1050, 150]);
+    expect(read.page.every((e) => e.width > 700)).toBe(true);
+  }, 20_000);
 
   test("an svg that repeats its shapes without end is refused, and another account is answered meanwhile (39.13)", async () => {
     const tenfold = Array.from({ length: 9 }, (_, i) => `<g id="l${i + 1}">${`<use href="#l${i}"/>`.repeat(10)}</g>`).join("");
@@ -551,7 +530,7 @@ test("a drawing drawn again from scratch takes the old one's place, and undo bri
   expect(done.failed).toBe(false);
   const now = await it.text(reference), redrawn = await it.text(reference, { svg: true });
   expect(now.replace(FILE_LINE, "FILE")).toBe("# Plan\nBefore\nFILE\nAfter");
-  expect([ids(now).length, ids(now)[0] !== ids(was)[0], redrawn.includes('id="house"'), redrawn.includes('id="sun"'), it.paper().items.length]).toEqual([1, true, true, false, 1]);
+  expect([ids(now).length, ids(now)[0] !== ids(was)[0], redrawn.includes('<rect id="'), redrawn.includes("<ellipse"), it.paper().page.length]).toEqual([1, true, true, false, 1]);
   const [, undo] = times(done.text);
   expect((await it.call("edit", { reference, restore: undo })).failed).toBe(false);
   expect(await it.text(reference)).toBe(was);
@@ -585,16 +564,16 @@ describe.skipIf(!existsSync(DEVICE))("the user's sketch", () => {
     const it = load(), sketch = it.sketches.find((s) => s.read.items.length)!;
     expect(sketch).toBeDefined();
     const now = await addTo(it, sketch.id), after = new Map(now.items.map((i) => [i.id, i]));
-    expect(now.items.length).toBe(sketch.read.items.length + 1);
+    expect([now.items.length, now.page.length]).toEqual([sketch.read.items.length, sketch.read.page.length + 1]);
     for (const item of sketch.read.items) expect(after.get(item.id)).toEqual(item);
-    expect(now.texts).toEqual(sketch.read.texts);
+    expect(now.page.slice(0, -1)).toEqual(sketch.read.page);
   });
 
   test("a photo inside it stays at its place, with its file, when the AI adds to the sketch (41.2)", async () => {
-    const it = load(), sketch = it.sketches.find((s) => s.read.placed.some((p) => p.kind === "photo"))!;
+    const it = load(), sketch = it.sketches.find((s) => s.read.page.some((p) => p.kind === "photo"))!;
     expect(sketch).toBeDefined();
     const assets = it.zone.get(sketch.id)!.fields.PaperAssets, now = await addTo(it, sketch.id);
-    expect(now.placed).toEqual(sketch.read.placed);
+    expect(now.page.slice(0, -1)).toEqual(sketch.read.page);
     const holder = it.of("Attachment").findLast((r) => r.fields.PaperDatabase && !r.fields.Deleted?.value)!;
     expect(holder.fields.PaperAssets?.value.length).toBe(assets?.value.length);
   });

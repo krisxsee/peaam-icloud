@@ -26,6 +26,13 @@ export async function drawingPng(svg: string): Promise<Uint8Array> {
   return new Uint8Array(await sharp(Buffer.from(svg), { density: 144 }).png({ compressionLevel: 3 }).toBuffer());
 }
 
+/** How wide a line of text shows in the drawing's font, in points. */
+export async function textWidth(text: string, size: number): Promise<number> {
+  const { width = 0 } = await sharp({ text: { text: text.replace(/&/g, "&amp;").replace(/</g, "&lt;"), font: `Helvetica ${size}`, dpi: 72 } }).metadata();
+  // The server has no font for the wide letters, as in Chinese or Japanese, each as wide as its size.
+  return Math.max(width, (Bun.stringWidth(text) - [...text].length) * size);
+}
+
 // Some formats unpack whole in memory, whatever the file's size, so card pictures have a limit and open one at a time.
 const CARD_PIXELS = 50_000_000;
 const oneCard = gate(1);

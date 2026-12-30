@@ -321,22 +321,32 @@ A model in Claude Code headless gets the user's words with Peaam's tool text, on
 | 39.4 |  | Very detailed | Lands within a minute | None |
 | 39.5 |  | Dark mode | Readable | Chat, Auto, By a person |
 | 39.6 |  | The context calls for a sketch, unasked | AI draws one | Chat |
-| 39.7 |  | No look named | Pencil line art, mostly monochrome, with one neon accent | None |
-| 39.8 |  | Each ink, thin, medium and thick | Each shows as named on the device | Chat, Auto |
-| 39.9 |  | Shapes overlap | The front one hides what it covers | Chat, Auto |
+| 39.7 |  | No look named | Clean line art, mostly monochrome, with one neon accent | None |
+| 39.8 |  | A thin, a medium and a thick line in each ink | Each shows as named on the device | Chat, Auto |
+| 39.9 |  | Shapes overlap | Each is one object with its fill, and the front one covers the others | Chat, Auto |
 | 39.10 |  | Shapes at or past the page edge, or wider than the page | Nothing is cut off | Chat, Auto |
-| 39.11 |  | A drawing with a filter or an image inside | The rest draws, and the reply names what didn't | Chat, Auto |
-| 39.12 |  | A huge drawing | It lands, coarser | Chat, Auto |
+| 39.11 |  | A drawing with a filter, mask, pattern or image inside | The rest draws, and the reply names what didn't | Chat, Auto |
+| 39.12 |  | A huge drawing | It lands whole | Chat, Auto |
 | 39.13 |  | An svg that repeats its shapes without end | Refused, and other accounts go on | Chat, Auto |
 | 39.14 |  | The AI draws plain svg without reading the drawing guide | It lands on the first call | Auto |
 | 39.15 |  | A note without a drawing | The guide stays out of the tool text and the replies | Auto |
 | 39.16 |  | Text smaller than 14 points | Drawn at 14 | Auto |
+| 39.17 |  | Labels aligned left, centered and right | Each stands where the svg puts it, with room for its words | Auto, Regression |
+| 39.18 |  | A new note with drawings, and a drawing added later | The note lands first, and each drawing links to it | Auto, Regression |
+| 39.19 |  | Apple turns the drawings down after the note landed | They are sent again, and the note is taken back when they never land | Auto |
+| 39.20 |  | Holes, dashes, arrows, copies, groups and turned shapes | Each draws as in the svg | Auto |
 | 40.1 | **Change part of a drawing** | Color, size or place of one thing | Only that changes | Chat, Auto |
 | 40.2 |  | The sketch changes three times, one thing each, with text edits around it | Only the asked shape differs each time, and the sketch stays in its place | Chat |
 | 40.3 |  | Drawn again from scratch | A new drawing takes the old one's place, and undo brings the old one back | Chat, Auto |
 | 41.1 | **Add to the user's sketch** | The user's strokes | Stay exactly | Chat, Auto |
 | 41.2 |  | A photo inside the sketch | Stays | Chat, Auto |
-| 41.3 |  | The user draws at the same moment | The AI's edit is refused, the user's line stays, and the AI tells the user | Chat, Regression |
+| 41.3 |  | The user draws, recolors a shape and rewrites a label after the AI read the drawing, and the AI moves that shape and changes that label | The line, the color, the move and the user's words all stay, in the same drawing | Chat, Auto, Regression |
+| 41.4 |  | The AI removes and adds single strokes of handwriting, and tries to move one | The others stay exactly, the new ones are even, and the move is refused with the way on | Auto |
+| 41.5 |  | The user erased part of the drawing | The drawing reads, and an edit leaves the rest as it was | Auto |
+| 41.6 |  | The user moved, recolored or typed in a shape on the device, and the AI changes its color | The AI sees it as it is now, and all else the device stored stays | Auto |
+| 41.7 |  | The AI erases a hand-drawn stroke and changes a shape, the user draws a line, and the AI undoes and redoes its edit | The stroke comes back exactly and goes again, and the line stays | Auto |
+| 41.8 |  | A drawing with no link to its note | It is linked before it changes | Auto |
+| 41.9 |  | The AI erases one element and recolors another | The erase takes its own clock, and only the color is stamped anew | Auto |
 | 42.1 | **Handwriting and text** | A long or Ukrainian text | Readable and editable | Chat, Auto |
 | 42.2 |  | A handwritten page turned into a list | Every line is there as text, and the page stays | Chat |
 ### Organize

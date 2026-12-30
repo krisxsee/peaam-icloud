@@ -65,13 +65,18 @@ The choice, then why.
 - A drawing saves without the guide, and Peaam does what the guide used to ask: a refusal made the user wait for a second drawing, and a made-up key is no part of svg.
 - The drawing guide holds what AIs can't know, one default look and one quality line: more text slows them with no gain.
 - Each tool's text and the server's instructions stay within 2,048 characters: Claude apps cut the rest without a word.
-- The AI names ink and weight, Peaam sets widths and dark colors: AIs miscalculate both.
+- An svg shape becomes one Apple shape, never a set of strokes: the user moves and recolors it, and its code reads back short.
+- Ink only where the svg asks for it: strokes can't be moved as an object and always lie over shapes and text, so they are for sketches and handwriting.
+- Peaam sets dark colors: AIs miscalculate them.
 - A shape without a fill is an outline, unlike SVG: a forgotten `fill="none"` paints black.
-- A heavy drawing lands coarser, and the tool text stays silent about it: AIs that know the cost draw plainer.
-- Drawn lines are slightly uneven, and fills follow them: drawings look hand made.
-- Labels are native text boxes in Bradley Hand, pictured by the server in Pangolin: the user edits them in any language, and Pangolin is a free font near it, with Cyrillic.
+- Labels are Apple's text boxes, aligned by Notes itself in a box wider than the words: a width measured on the server misses on another device.
+- The server's pictures write labels in Arimo: a free font of Helvetica's widths, with Cyrillic.
 - A drawing reads as a file or picture, as code only when asked: code costs tokens.
-- The AI's shapes read back as it wrote them: rebuilt from strokes, one shape becomes dozens.
-- An edit lands as a new drawing in the same spot: Mac and iPad save their old copy over an edit in place.
+- A drawing reads back from its own file, with nothing kept beside it: a kept copy goes stale once the user draws.
+- The AI edits a drawing by element id: a redrawn drawing loses the user's hand, and repeating long paths costs tokens and time.
+- A stroke with the user's pressure stays or goes, never changes: the AI can't write pressure, and a redrawn stroke looks printed.
+- What can't be read is kept and the rest is shown: one odd stroke made the whole drawing unreadable, so the AI replaced it.
+- An edit changes the drawing in its own record, as a second device does: a new drawing in its place loses the line a device draws before it syncs.
+- Undo takes a drawing back by an edit: its old file beside the new one would join with it.
 ## Project
 - Contributions come under a CLA: the hosted version and any future license stay open without asking each contributor.

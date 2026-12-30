@@ -31,6 +31,8 @@ export type DraftContext = {
   slotsOf: (para: number) => number[];
   /** Every card of the note by web address, so a card moved anywhere keeps its record. */
   cardsByUrl: Map<string, number[]>;
+  /** What the edit of a drawing was made on, by its id, where the drawing has changed since. */
+  bases?: Map<string, string>;
   /** Slots already placed, outside the changes or carried in place. A card claims only a free one. */
   claimed: Set<number>;
   /** The note a [[Title]] or [[Title|note:<id>]] names; one with no shared note goes to `unlinked`. */

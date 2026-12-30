@@ -508,14 +508,15 @@ describe.skipIf(!existsSync(FILE))("written through the tools, as a device write
 
   // The device's name for each ink, as "name" or "name:variant".
   const INKS: Record<string, string> = { pencil: "pencil", pen: "pen", fountain: "fountainpen", marker: "marker:linear", monoline: "pen:fixed-width", crayon: "crayon", watercolor: "watercolor" };
-  /** A line for each weight of these inks, drawn through the tools, and what differs from the device's ink settings. */
+  const WIDTHS: Record<string, number[]> = { pencil: [1.2, 2.5, 4], pen: [1.6, 4, 8], fountain: [2.5, 3.2, 4], marker: [6, 20, 40], monoline: [1, 6, 20], crayon: [2, 6, 20], watercolor: [12, 20, 40] };
+  /** A thin, a medium and a thick line of each of these inks, drawn through the tools, and what differs from the device's ink settings. */
   const drawn = async (names: string[]) => {
     const dev = device(), it = account(dev.saved.owner), was = inks(sketch(dev).records);
-    const lines = names.flatMap((ink, i) => ["thin", "medium", "thick"].map((weight, j) => ({ ink, color: [48 + i * 24, 64 + j * 64, 32].map((v) => v.toString(16).padStart(2, "0")).join(""), weight, x: 60 + j * 150, y: 40 + i * 30 })));
-    await it.make(`# Inks\n<svg guide="kohaku" viewBox="0 0 768 300">\n${lines.map((l) => `<path d="M${l.x} ${l.y} L${l.x + 120} ${l.y}" fill="none" stroke="#${l.color}" ink="${l.ink}" weight="${l.weight}"/>`).join("\n")}\n</svg>`);
+    const lines = names.flatMap((ink, i) => WIDTHS[ink]!.map((width, j) => ({ ink, color: [48 + i * 24, 64 + j * 64, 32].map((v) => v.toString(16).padStart(2, "0")).join(""), width, x: 60 + j * 150, y: 40 + i * 30 })));
+    await it.make(`# Inks\n<svg guide="kohaku" viewBox="0 0 768 300">\n${lines.map((l) => `<path d="M${l.x} ${l.y} L${l.x + 120} ${l.y}" fill="none" stroke="#${l.color}" ink="${l.ink}" stroke-width="${l.width}"/>`).join("\n")}\n</svg>`);
     const [made] = it.of("Attachment", "com.apple.paper"), mine = inks(records(it.file(made.fields.PaperDatabase.value)));
     const wrong = lines.flatMap((line) => {
-      const own = mine.filter((s) => s.color === line.color), theirs = was.filter((s) => s.ink === INKS[line.ink]), label = `${line.ink} ${line.weight}`;
+      const own = mine.filter((s) => s.color === line.color), theirs = was.filter((s) => s.ink === INKS[line.ink]), label = `${line.ink} ${line.width}`;
       expect(theirs.length).toBeGreaterThan(0);
       if (!own.length) return [`${label}: not stored`];
       return own.filter((s) => !theirs.some((t) => t.ink === s.ink && t.where === s.where && t.shape === s.shape && t.fixed === s.fixed)).map((s) => `${label}: stored ${s.ink} ${s.shape}, the device ${theirs[0]!.ink} ${theirs[0]!.shape}`);
@@ -536,7 +537,7 @@ describe.skipIf(!existsSync(FILE))("written through the tools, as a device write
   });
   test("a drawing with the 2023 inks names the Notes version that opens it, as the device's does (39.8)", async () => {
     const dev = device(), it = account(dev.saved.owner);
-    const lines = ["fountain", "monoline", "crayon", "watercolor"].map((ink, i) => `<path d="M60 ${40 + i * 30} L300 ${40 + i * 30}" fill="none" stroke="#000000" ink="${ink}" weight="medium"/>`);
+    const lines = ["fountain", "monoline", "crayon", "watercolor"].map((ink, i) => `<path d="M60 ${40 + i * 30} L300 ${40 + i * 30}" fill="none" stroke="#000000" ink="${ink}" stroke-width="${WIDTHS[ink]![1]}"/>`);
     await it.make(`# Newer inks\n<svg guide="kohaku" viewBox="0 0 768 200">\n${lines.join("\n")}\n</svg>`);
     const [made] = it.of("Attachment", "com.apple.paper"), newer = (r: any) => JSON.parse(Buffer.from(r.fields.MetadataData.value, "base64").toString()).hasNewInks2023Key;
     expect(newer(sketch(dev).theirs)).toBe(true);

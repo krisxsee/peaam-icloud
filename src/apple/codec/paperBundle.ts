@@ -10,12 +10,20 @@ import { join } from "node:path";
 
 export const INKS = ["pen", "monoline", "pencil", "marker", "fountain", "watercolor", "crayon"] as const;
 export type Ink = (typeof INKS)[number];
-/** `width` is the stroke width in points as Notes paints it; `color` is RGBA 0-1. */
-export type StrokeInput = { points: [number, number][]; ink: Ink; color: [number, number, number, number]; width: number };
-/** A text box: frame in points from the top left, alignment, the font's PostScript and family names, size in points, color RGBA 0-1. */
-export type TextInput = { text: string; anchor: "start" | "middle" | "end"; x: number; y: number; width: number; height: number; font: string; family: string; size: number; color: [number, number, number, number] };
-/** `id` is the drawing attachment's identifier: a device finds the stroke canvas by it, and starts a new one when missing. */
-type DrawingInput = { id: string; width: number; height: number; strokes: StrokeInput[]; texts: TextInput[] };
+export type Point = [number, number];
+/** RGBA, each 0 to 1. */
+export type Color = [number, number, number, number];
+/** Moves (0), lines (1), curves with one (2) or two control points (3) and closings (4), and the points they take in turn. */
+export type Path = { codes: number[]; points: Point[] };
+/** `width` is the stroke width in points as Notes paints it. */
+export type StrokeInput = { points: Point[]; ink: Ink; color: Color; width: number };
+type Frame = { x: number; y: number; width: number; height: number };
+/** A text box: frame in points from the top left, alignment, size in points. */
+export type TextInput = Frame & { kind: "text"; text: string; anchor: "start" | "middle" | "end"; size: number; color: Color };
+/** A shape with its fill, its line and the arrowheads at the line's ends. A path's points are in page points. */
+export type ShapeInput = Frame & { fill: Color | null; stroke: Color | null; line: number; tips: [boolean, boolean] } & ({ kind: "rect" | "ellipse" } | { kind: "path"; path: Path });
+/** `id` is the drawing attachment's identifier: a device finds the stroke canvas by it, and starts a new one when missing. `page` holds shapes and text boxes back to front. */
+type DrawingInput = { id: string; width: number; height: number; strokes: StrokeInput[]; page: (TextInput | ShapeInput)[] };
 
 // ---- protobuf writing ---------------------------------------------------------
 
@@ -87,6 +95,7 @@ const INK: Record<Ink, InkSpec> = {
 // Notes paints a liner or pen stroke of stored width w as 2w - 4 points, measured from 2.5 to 30; other tools paint their stored width.
 const stored = (ink: InkSpec, width: number) => (ink.name === "pen" ? width / 2 + 2 : width);
 const shown = (ink: InkSpec, width: number) => (ink.name === "pen" ? width * 2 - 4 : width);
+const THINNEST = 0.5; // points of the thinnest line a read shows
 /** The width a tool paints when asked for `width`: pen, pencil, marker and fountain pen stay inside their measured range. */
 export const nibWidth = (ink: Ink, width: number) => {
   const spec = INK[ink], { scale, bound } = spec;
@@ -102,6 +111,18 @@ const interpolate = (scale: [number, number][], value: number, from: 0 | 1) => {
 const widthFor = (scale: [number, number][], weight: number) => interpolate(scale, weight, 0);
 const weightFor = (scale: [number, number][], width: number) => interpolate(scale, width, 1);
 export const APPLE_EPOCH = Date.UTC(2001, 0, 1);
+
+// A point's channels by mask bit, in bytes: place, time, width, aspect, edge, force, azimuth, altitude, opacity, second scale, and what later inks add.
+const CHANNELS = [8, 4, 4, 2, 2, 2, 2, 2, 2, 4, 2, 2, 2, 2, 2, 2], WIDE = 2, OPACITY = 8;
+// Where a mask's channels start, by bit; `size` is all of them together.
+function channels(mask: number): { at: Map<number, number>; size: number } {
+  const at = new Map<number, number>();
+  let size = 0;
+  CHANNELS.forEach((bytes, bit) => { if ((mask >> bit) & 1) { at.set(bit, size); size += bytes; } });
+  return { at, size };
+}
+// A stroke whose points hold only place and time presses evenly all along, as the ones written here.
+const EVEN = 3;
 
 type Row = { id: Uint8Array; version: Uint8Array; retain: number; children?: Uint8Array[]; data: Uint8Array };
 
@@ -133,7 +154,7 @@ function strokeRows(s: StrokeInput, clock: number, replica: Uint8Array, seq: num
   const stroke = record(concat(
     len(1, len(10, len(1, concat(
       len(1, concat(len(1, Uint8Array.of(0)), len(2, len(2, clocks([0, n]))))),
-      len(2, concat(len(1, uuid()), f64(2, (Date.now() - APPLE_EPOCH) / 1000 + seq), vi(3, n), vi(4, 3), vi(5, 1020), len(6, constants), len(7, pts), vi(8, 1))),
+      len(2, concat(len(1, uuid()), f64(2, (Date.now() - APPLE_EPOCH) / 1000 + seq), vi(3, n), vi(4, EVEN), vi(5, 1020), len(6, constants), len(7, pts), vi(8, 1))),
     )))),
     table([STROKE_TABLE_UUID], []),
   ));
@@ -175,12 +196,13 @@ function strokeRows(s: StrokeInput, clock: number, replica: Uint8Array, seq: num
 // Notes' alignment values: 0 left, 2 center, 4 right.
 const ALIGN = { start: 0, middle: 2, end: 4 } as const;
 
+const FONT = "Helvetica";
 // A text box as captured from Notes: one record with its frame, font, color and editable text.
 function textRow(t: TextInput): Uint8Array {
-  const keys = ["frame", "strokeColor", "strokeWidth", "type", "opacity", "color", "direction", "font", t.font, ...(t.family === t.font ? [] : [t.family]), "alignment", "text", "emptyStringAttributes", "resizeBehavior", "secondaryProperties"];
+  const keys = ["frame", "strokeColor", "strokeWidth", "type", "opacity", "color", "direction", "font", FONT, "alignment", "text", "emptyStringAttributes", "resizeBehavior", "secondaryProperties"];
   const at = (k: string) => keys.indexOf(k);
   const length = t.text.length;
-  const font = len(14, concat(len(2, vi(3, at(t.font))), len(2, f32(15, t.size)), len(2, vi(5, 0)), len(2, vi(3, at(t.family)))));
+  const font = len(14, concat(len(2, vi(3, at(FONT))), len(2, f32(15, t.size)), len(2, vi(5, 0)), len(2, vi(3, at(FONT)))));
   const color = len(4, floatsBE(4, ...t.color));
   const runs = [[at("color"), color], [at("direction"), vi(5, 1)], [at("font"), font], [at("alignment"), vi(5, ALIGN[t.anchor])]] as const;
   const text = len(5, concat(
@@ -199,7 +221,7 @@ function textRow(t: TextInput): Uint8Array {
       len(1, Uint8Array.of(0, 1, 2, 3, 4, at("secondaryProperties"))),
       entry(vi(2, 1), len(4, rect(t.x, t.y, t.width, t.height))),
       entry(vi(1, 1), len(9, len(1, len(4, new Uint8Array(16))))),
-      entry(concat(vi(1, 2), vi(2, 1)), f64(2, 0)),
+      entry(concat(vi(1, 2), vi(2, 1)), f64(2, 5)),
       entry(vi(1, 3), len(12, len(2, len(14, new Uint8Array())))),
       entry(vi(1, 4), f64(2, 1)),
       secondary,
@@ -208,8 +230,31 @@ function textRow(t: TextInput): Uint8Array {
   ));
 }
 
-/** The drawing's SQLite database bytes, with the record ids of its elements and text boxes in page order. */
-function buildPaperDatabase(input: DrawingInput): { bytes: Uint8Array; items: string[]; texts: string[] } {
+const doublesLE = (values: number[]) => { const b = new Uint8Array(values.length * 8), v = new DataView(b.buffer); values.forEach((n, i) => v.setFloat64(i * 8, n, true)); return b; };
+const doublesBE = (values: number[]) => doublesLE(values.toReversed()).reverse();
+const KINDS = { rect: 0, ellipse: 1, path: 3 } as const, LINE = 2;
+/** Whether a path is what Notes calls a line: one segment, straight or with a single bend. */
+export const isLine = ({ codes }: Path) => codes.length === 2 && (codes[1] === 1 || codes[1] === 2);
+const HAIR = 0.001; // the least side of a frame, so a level line still has one
+// A shape's values by key, as a device names them. Points are parts of the frame: a path's as written, a line's its start, its middle on the curve and its end.
+function shapeValues(s: ShapeInput): Map<string, Uint8Array> {
+  const paint = (c: Color | null) => len(9, c ? len(1, len(4, floatsBE(4, ...c))) : new Uint8Array()), [w, h] = [Math.max(HAIR, s.width), Math.max(HAIR, s.height)], line = s.kind === "path" && !s.fill && isLine(s.path), kind = line ? LINE : KINDS[s.kind];
+  const at = ([x, y]: Point): Point => [(x - s.x) / w, (y - s.y) / h], middle = ([a, b, c = b]: Point[]): Point => (c === b ? [(a![0] + b![0]) / 2, (a![1] + b![1]) / 2] : [(a![0] + 2 * b![0] + c![0]) / 4, (a![1] + 2 * b![1] + c![1]) / 4]);
+  const outline = s.kind === "path" && line ? len(14, concat(...[s.path.points[0]!, middle(s.path.points), s.path.points.at(-1)!].map((p) => len(2, len(4, doublesBE(at(p))))))) : s.kind === "path" ? len(4, concat(len(1, Uint8Array.from(s.path.codes)), len(4, doublesLE(s.path.points.flatMap(at))))) : len(14, new Uint8Array());
+  return new Map([
+    ["frame", len(4, rect(s.x, s.y, w, h))], ["strokeColor", paint(s.stroke)], ["strokeWidth", f64(2, s.line)], ["type", len(12, concat(...(kind ? [vi(1, kind)] : []), len(2, outline)))], ["opacity", f64(2, 1)], ["fillColor", paint(s.fill)],
+    ...s.tips.flatMap((tip, i) => (tip ? [[TIPS[i]!, vi(5, 1)] as const] : [])),
+  ]);
+}
+const TIPS = ["startLineEnd", "endLineEnd"];
+function shapeRow(s: ShapeInput): Uint8Array {
+  const all = [...shapeValues(s)];
+  return record(concat(len(1, len(4, concat(len(1, keyIndexes(all.length)), ...all.map(([, v], i) => entry(concat(...(i ? [vi(1, i)] : []), vi(2, 1)), v))))), table(all.map(uuid), all.map(([key]) => key))));
+}
+const pageRow = (e: TextInput | ShapeInput) => (e.kind === "text" ? textRow(e) : shapeRow(e));
+
+/** The drawing's SQLite database bytes, with the record ids of its strokes and of the page's shapes and text boxes. */
+function buildPaperDatabase(input: DrawingInput): { bytes: Uint8Array; items: string[]; page: string[] } {
   const replica = uuid();
   const canvasId = objectId(Uint8Array.from(Buffer.from(input.id.replace(/-/g, ""), "hex")));
   const n = input.strokes.length;
@@ -235,14 +280,14 @@ function buildPaperDatabase(input: DrawingInput): { bytes: Uint8Array; items: st
     table([uuid(), new Uint8Array(16), uuid(), uuid(), uuid(), uuid(), ...strokes.map(uuid)], ["canvasBounds", "strokes"]),
   ));
 
-  // The drawing's text box list has the shape of the canvas's stroke list, its sites two places on for the drawing's extra keys.
-  const t = input.texts.length;
-  const texts = input.texts.map((box) => ({ id: objectId(uuid()), data: textRow(box) }));
+  // The drawing's list of shapes and text boxes has the shape of the canvas's stroke list, its sites two places on for the drawing's extra keys.
+  const t = input.page.length;
+  const page = input.page.map((e) => ({ id: objectId(uuid()), data: pageRow(e) }));
   const elements = len(9, concat(
     len(1, concat(
       vi(1, 4),
       len(2, stamp(7, clocks([0, t]))),
-      ...texts.map((box, i) => len(4, concat(len(1, len(12, concat(vi(1, 5), len(2, ref(box.id))))), len(3, stamp(7, clocks([i, 1])))))),
+      ...page.map((box, i) => len(4, concat(len(1, len(12, concat(vi(1, 5), len(2, ref(box.id))))), len(3, stamp(7, clocks([i, 1])))))),
     )),
     len(2, concat(
       len(3, concat(len(1, vi(1, 3)), len(4, Uint8Array.of(1)))),
@@ -251,23 +296,23 @@ function buildPaperDatabase(input: DrawingInput): { bytes: Uint8Array; items: st
       len(4, stamp(4, clocks([0, t]))),
       len(5, stamp(5, clocks([0, t]))),
     )),
-    ...texts.map((_, i) => len(3, vi(1, 8 + i))),
+    ...page.map((_, i) => len(3, vi(1, 8 + i))),
   ));
 
   const bounds = rect(0, 0, input.width, input.height);
   const drawing = record(concat(
     len(1, len(4, concat(len(1, keyIndexes(t ? 4 : 3)), entry(vi(2, 12), len(4, bounds)), entry(concat(vi(1, 1), vi(2, 1)), len(4, bounds)), entry(concat(vi(1, 2), vi(2, 1)), len(9, len(1, ref(canvasId)))), ...(t ? [len(2, elements)] : [])))),
-    t ? table([uuid(), uuid(), uuid(), new Uint8Array(16), uuid(), uuid(), uuid(), uuid(), ...texts.map(uuid)], ["bounds", "frame", "drawing", "subelements"]) : table([uuid(), uuid(), uuid()], ["bounds", "frame", "drawing"]),
+    t ? table([uuid(), uuid(), uuid(), new Uint8Array(16), uuid(), uuid(), uuid(), uuid(), ...page.map(uuid)], ["bounds", "frame", "drawing", "subelements"]) : table([uuid(), uuid(), uuid()], ["bounds", "frame", "drawing"]),
   ));
 
   const total = 3 + n + t;
   const root = concat(len(3, len(5, len(2, DEFAULT_ID))), len(5, concat(len(1, Uint8Array.of(0)), len(2, len(2, clocks([0, total]))))), len(6, len(1, replica)), len(8, uuid()));
 
   const rows: Row[] = [
-    { id: DEFAULT_ID, version: version(t ? clocks([0, 3], [n, t]) : clocks([0, 3]), replica), retain: 0, children: [...texts.map((box) => box.id), canvasId], data: drawing },
+    { id: DEFAULT_ID, version: version(t ? clocks([0, 3], [n, t]) : clocks([0, 3]), replica), retain: 0, children: [...page.map((box) => box.id), canvasId], data: drawing },
     { id: canvasId, version: version(clocks([1, 1], [1, n]), replica), retain: 1, children: strokes.map((s) => s.node), data: canvas },
     ...strokes.flatMap((s) => s.rows),
-    ...texts.map((box, i) => ({ id: box.id, version: version(clocks([3 + n + i, 1]), replica), retain: 1, data: box.data })),
+    ...page.map((box, i) => ({ id: box.id, version: version(clocks([3 + n + i, 1]), replica), retain: 1, data: box.data })),
   ];
 
   const db = new Database(":memory:");
@@ -279,13 +324,13 @@ function buildPaperDatabase(input: DrawingInput): { bytes: Uint8Array; items: st
   for (const r of rows) insert.run(r.id, r.version, r.retain, r.children ? childCounts(r.children) : null, r.data);
   const bytes = db.serialize();
   db.close();
-  return { bytes: new Uint8Array(bytes), items: strokes.map((s) => hex(s.node)), texts: texts.map((box) => hex(box.id)) };
+  return { bytes: new Uint8Array(bytes), items: strokes.map((s) => hex(s.node)), page: page.map((box) => hex(box.id)) };
 }
 
 // ---- zip -------------------------------------------------------------------------
 
 /** A deflated zip, as devices write it: under half the bytes to upload. */
-function zip(files: { name: string; bytes: Uint8Array }[]): Uint8Array {
+export function zip(files: { name: string; bytes: Uint8Array }[]): Uint8Array {
   const local: Uint8Array[] = [];
   const central: Uint8Array[] = [];
   let offset = 0;
@@ -312,8 +357,8 @@ function zip(files: { name: string; bytes: Uint8Array }[]): Uint8Array {
   return concat(...local, centralBytes, end);
 }
 
-/** The bytes Notes expects in the attachment's `PaperDatabase` asset, with the record ids of its elements and text boxes. */
-export function buildPaperAsset(input: DrawingInput): { bytes: Uint8Array; items: string[]; texts: string[] } {
+/** The bytes Notes expects in the attachment's `PaperDatabase` asset, with the record ids of its strokes, shapes and text boxes. */
+export function buildPaperAsset(input: DrawingInput): { bytes: Uint8Array; items: string[]; page: string[] } {
   const built = buildPaperDatabase(input);
   return { ...built, bytes: zip([{ name: "data.sqlite3", bytes: built.bytes }, { name: "data.sqlite3-wal", bytes: new Uint8Array() }]) };
 }
@@ -338,7 +383,7 @@ const strokeOf = (body: Uint8Array | undefined) => field(field(field(field(body,
 // The most bytes a drawing may unpack to.
 const UNPACKED = { maxOutputLength: 50 * 1024 * 1024 };
 /** The database a drawing's zip holds, stored as ours or deflated as a device's, with any changes still in its write log applied. */
-function readPaperDatabase(zip: Uint8Array): Uint8Array | undefined {
+export function readPaperDatabase(zip: Uint8Array): Uint8Array | undefined {
   const v = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
   let end = zip.length - 22;
   while (end > 0 && v.getUint32(end, true) !== 0x06054b50) end--;
@@ -476,14 +521,14 @@ function decodeList(list: Uint8Array) {
 
 /**
  * A list after an edit, as a device writes one: kept elements keep their characters, an erased one keeps its character
- * without a timestamp, new ones take new sites and the next clocks, placed after the element they follow. Returns the
- * elements' values in page order.
+ * without a timestamp and takes a clock of its own, new ones take new sites and the next clocks, placed after the element
+ * they follow. Returns the elements' values in page order.
  */
 function editList(list: Uint8Array, uuids: Uint8Array[], keep: Set<number>, adds: Map<number, Uint8Array[]>): { list: Uint8Array; values: Uint8Array[] } {
   const l = decodeList(list);
   const site = () => uuids.push(new Uint8Array(randomBytes(16))) - 1;
   const total = [...adds.values()].reduce((n, a) => n + a.length, 0);
-  const [charSite, tsSite, elementSite] = total ? [site(), site(), site()] : [0, 0, 0];
+  const ticks = total + l.entries.length - keep.size, charSite = total ? site() : 0, [tsSite, elementSite] = ticks ? [site(), site()] : [0, 0];
   const first = Math.max(-1, ...l.chars.map((c) => c.clock)) + 1;
   let clock = first, made = 0;
   const chars: Char[] = [], entries: Uint8Array[] = [], positions: Uint8Array[] = [], out: Uint8Array[] = [];
@@ -505,7 +550,8 @@ function editList(list: Uint8Array, uuids: Uint8Array[], keep: Set<number>, adds
     else chars.push({ site: c.site, clock: c.clock });
     add(adds.get(v));
   }
-  if (total) { addClocks(l.charClocks, charSite, first, total); addClocks(l.tsClocks, tsSite, 0, total); addClocks(l.elementClocks, elementSite, 0, total); }
+  if (total) addClocks(l.charClocks, charSite, first, total);
+  if (ticks) { addClocks(l.tsClocks, tsSite, 0, ticks); addClocks(l.elementClocks, elementSite, 0, ticks); }
   // Runs of characters that follow on in site, clock and timestamp, chained start to end.
   const runs: (Char & { length: number })[] = [];
   for (const c of chars) {
@@ -582,21 +628,39 @@ const heightOf = (drawing: Ref) => {
   return r ? new DataView(r.buffer, r.byteOffset, 32).getFloat64(24, false) : 0;
 };
 
-// Where a shape shows: its frame and its points, stored as parts of the frame, as a bubble's tail lies outside it. A line shows at its points alone.
+const rgbaIn = (value: Uint8Array | undefined): Color | null => { const c = field(value, 4); if (c?.length !== 16) return null; const v = new DataView(c.buffer, c.byteOffset, 16), color = [0, 4, 8, 12].map((o) => v.getFloat32(o, false)) as Color; return color[3] > 0 ? color : null; };
+// A shape this service draws too; none for one with parts only a device makes, as a bubble or a star.
+function shapeIn(type: Uint8Array | undefined, { x, y, width, height }: Frame): { kind: "rect" | "ellipse" } | { kind: "path"; path: Path } | undefined {
+  const kind = values(type, 1)[0] ?? 0, value = field(type, 2), at = field(field(value, 4), 4), codes = [...(field(field(value, 4), 1) ?? [])];
+  if (type && kind < 2 && !field(value, 14)?.length) return { kind: kind ? "ellipse" : "rect" };
+  if (kind === LINE) {
+    const [a, m, b] = fields(field(value, 14), 2).flatMap((p): Point[] => { const f = field(p, 4); if (f?.length !== 16) return []; const v = new DataView(f.buffer, f.byteOffset, 16); return [[x + v.getFloat64(0) * width, y + v.getFloat64(8) * height]]; });
+    if (!a || !m || !b) return;
+    // A middle that stands on the straight line between the ends bends nothing.
+    const bend: Point = [2 * m[0] - (a[0] + b[0]) / 2, 2 * m[1] - (a[1] + b[1]) / 2], off = Math.abs((b[0] - a[0]) * (bend[1] - a[1]) - (b[1] - a[1]) * (bend[0] - a[0])) / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 1);
+    return { kind: "path", path: off < 0.01 ? { codes: [0, 1], points: [a, b] } : { codes: [0, 2], points: [a, bend, b] } };
+  }
+  if (kind !== 3 || !at || codes[0] !== 0 || codes.some((c) => c > 4) || at.length !== codes.reduce((n, c) => n + [1, 1, 2, 3, 0][c]!, 0) * 16) return;
+  const v = new DataView(at.buffer, at.byteOffset, at.length);
+  return { kind: "path", path: { codes, points: Array.from({ length: at.length / 16 }, (_, i): Point => [x + v.getFloat64(i * 16, true) * width, y + v.getFloat64(i * 16 + 8, true) * height]) } };
+}
+// Where a shape shows: its frame and its points, stored as parts of the frame, as a bubble's tail lies outside it.
 const reach = (type: Uint8Array | undefined, x: number, y: number, width: number, height: number) => {
-  const kind = field(type, 12), points = fields(field(field(kind, 2), 14), 2).flatMap((p): [number, number][] => { const at = field(p, 4); if (at?.length !== 16) return []; const v = new DataView(at.buffer, at.byteOffset, 16); return [[x + v.getFloat64(0, false) * width, y + v.getFloat64(8, false) * height]]; });
-  // A bent line's middle point lies on its curve, which can pass beyond all three.
-  const [from, mid, to] = points, bent = points.length === 3 ? Array.from({ length: 17 }, (_, i): [number, number] => { const t = i / 16, at = (k: 0 | 1) => (1 - t) * (1 - 2 * t) * from![k] + 4 * t * (1 - t) * mid![k] + t * (2 * t - 1) * to![k]; return [at(0), at(1)]; }) : points;
-  const all = values(kind, 1)[0] === 2 && points.length > 1 ? bent : [[x, y], [x + width, y + height], ...points], [xs, ys] = [all.map((p) => p[0]!), all.map((p) => p[1]!)], left = Math.min(...xs), top = Math.min(...ys);
+  const points = fields(field(field(field(type, 12), 2), 14), 2).flatMap((p): [number, number][] => { const at = field(p, 4); if (at?.length !== 16) return []; const v = new DataView(at.buffer, at.byteOffset, 16); return [[x + v.getFloat64(0, false) * width, y + v.getFloat64(8, false) * height]]; });
+  const all = [[x, y], [x + width, y + height], ...points], [xs, ys] = [all.map((p) => p[0]!), all.map((p) => p[1]!)], left = Math.min(...xs), top = Math.min(...ys);
   return { x: left, y: top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
 };
 
-export type ReadText = { id: string; text: string; anchor: "start" | "middle" | "end"; x: number; y: number; width: number; size: number; color: [number, number, number, number] };
-/** A photo or shape placed on a device, which an edit keeps or removes whole. */
-export type Placed = { id: string; kind: "photo" | "shape"; x: number; y: number; width: number; height: number };
-/** A drawing back to front, by record id: canvas elements (a stroke, or strokes moved together), text boxes, and placed photos and shapes. */
-export type PaperRead = { items: { id: string; strokes: StrokeInput[] }[]; texts: ReadText[]; placed: Placed[]; height: number };
-/** A drawing's elements and text boxes in page order; none when its file holds no readable drawing. */
+/** `fixed` is a box whose width the user or service set, where the words wrap. */
+export type ReadText = Omit<TextInput, "height"> & { id: string; fixed: boolean };
+export type ReadShape = ShapeInput & { id: string; opacity: number; /** Radians, about its middle. */ rotation: number };
+/** A photo, or a shape only a device makes, which an edit keeps or removes whole. */
+export type Placed = Frame & { id: string; kind: "photo" | "other" };
+/** A stroke as read. `dark` is how dark it shows, up to 1: a pencil that barely touched the page leaves almost nothing. `even` is one that presses the same all along, so it can be drawn again. */
+export type ReadStroke = StrokeInput & { dark: number; even: boolean };
+/** A drawing by record id: canvas elements (a stroke, or strokes moved together), and over the page, back to front, its shapes, text boxes and photos. */
+export type PaperRead = { items: { id: string; strokes: ReadStroke[] }[]; page: (ReadText | ReadShape | Placed)[]; /** Listed elements this service can't show, as ones an eraser emptied; every edit keeps them. */ held: string[]; /** Strokes among those. */ unseen: number; height: number };
+/** A drawing's strokes, and its page's elements in order; none when its file holds no drawing. */
 export function readPaper(asset: Uint8Array): PaperRead | undefined {
   try {
     const bytes = readPaperDatabase(asset);
@@ -607,15 +671,13 @@ export function readPaper(asset: Uint8Array): PaperRead | undefined {
     if (!drawing) { console.warn("[paper] unreadable drawing: no drawing record"); return; }
     const rows = new Map([...refs].map(([id, r]) => { const body = bodyOf(r); return [id, { children: childIds(r), body, keys: keysOf(body) }]; }));
     const row = (id: Uint8Array | undefined) => (id ? rows.get(hex(id)) : undefined);
-    // A record's entries: each one's value, in the order its keys list them.
-    const entries = (body: Uint8Array) => fields(field(field(body, 1), 4), 2).map((e) => field(field(e, 1), 2));
     const pointsOf = (body: Uint8Array) => field(strokeOf(body), 7);
-    const inks = [...rows.entries()].filter(([, r]) => r.keys[0] === "ink").map(([id, r]) => ({ ...r, id: Buffer.from(id, "hex") }));
+    const inks = [...rows.entries()].filter(([, r]) => r.keys.includes("ink")).map(([id, r]) => ({ ...r, id: Buffer.from(id, "hex") }));
     // Only listed items are on the page: an erased stroke or text box may keep its record.
     const listed = (r: { body: Uint8Array } | undefined) => { const list = r && listOf(r.body); return list ? decodeList(list).entries.map((e) => pointee(field(e, 1)!)!) : []; };
-    // An element is a stroke's holder, or a group of elements, as a lasso move or paste makes. A drawing reads only when
-    // every stroke decodes, since writing it back would lose the rest.
-    const strokesOf = (id: Uint8Array): StrokeInput[] | undefined => {
+    // An element is a stroke's holder, or a group of elements, as a lasso move or paste makes. One that
+    // doesn't decode whole is held as it is, and the rest of the drawing reads.
+    const strokesOf = (id: Uint8Array): ReadStroke[] | undefined => {
       const holders: NonNullable<ReturnType<typeof row>>[] = [];
       const walk = (at: Uint8Array, seen: Set<string>) => {
         const r = row(at);
@@ -625,95 +687,129 @@ export function readPaper(asset: Uint8Array): PaperRead | undefined {
         else for (const c of r.children) walk(c, seen);
       };
       walk(id, new Set());
-      const strokes: StrokeInput[] = [];
+      const strokes: ReadStroke[] = [];
       for (const holder of holders) {
         // The ink is a child, or down a chain of inherited styles, or a record pointed at by id; strokes may share it.
         const parts = holder.children.map(row);
         const below: NonNullable<ReturnType<typeof row>>[] = [];
         for (const queue = [...holder.children]; queue.length && below.length < 64; ) { const r = row(queue.shift()); if (r) { below.push(r); queue.push(...r.children); } }
         const near = [holder.body, ...below.map((p) => p.body)].map((b) => Buffer.from(b));
-        const inkRow = below.find((p) => p.keys[0] === "ink") ?? inks.find((ink) => near.some((b) => b.includes(ink.id)));
+        const messageOf = (p: { body: Uint8Array } | undefined) => field(field(field(field(field(p && keyed(p.body).find((k) => k.key === "ink")?.e, 1), 2), 9), 1), 4);
+        const inkRow = below.find(messageOf) ?? inks.find((ink) => messageOf(ink) && near.some((b) => b.includes(ink.id)));
         if (!inkRow) { console.warn("[paper] listed stroke without its ink record"); return; }
-        const m = field(field(field(entries(inkRow.body)[0], 9), 1), 4);
+        const m = messageOf(inkRow);
         // A stroke moved or resized on a device keeps its points and carries where they show.
         const [a, b, c, d, x, y] = below.map((p) => matrixOf(p.body)).find(Boolean) ?? [1, 0, 0, 1, 0, 0], scale = Math.sqrt(Math.abs(a! * d! - b! * c!));
         const name = text(field(m, 2)).replace("com.apple.ink.", ""), variant = text(field(m, 4));
         const ink = INKS.find((k) => INK[k].name === name && (INK[k].variant ?? "") === variant) ?? INKS.find((k) => INK[k].name === name);
         for (const strokeRow of parts) {
           if (!strokeRow || strokeRow === inkRow || !pointsOf(strokeRow.body)) continue;
-          const st = strokeOf(strokeRow.body), pts = pointsOf(strokeRow.body), constants = field(st, 6);
-          const n = values(st, 3)[0] ?? 0, stride = pts && n ? pts.length / n : 0;
-          if (!ink || !pts || !constants || !n || stride < 8 || !Number.isInteger(stride)) {
+          const st = strokeOf(strokeRow.body), pts = pointsOf(strokeRow.body), constants = field(st, 6) ?? new Uint8Array();
+          const n = values(st, 3)[0] ?? 0, mask = values(st, 4)[0] ?? 0, fixed = values(st, 5)[0] ?? 0, each = channels(mask), once = channels(fixed), stride = each.size;
+          if (!ink || !m || !pts || !n || !(mask & 1) || pts.length !== n * stride || constants.length !== once.size) {
             console.warn(`[paper] stroke the reader cannot read: ink ${name}${variant ? `/${variant}` : ""}, ${n} points, ${pts?.length ?? 0} point bytes, stroke fields ${layout(st)}, record fields ${layout(field(field(strokeRow.body, 1), 10))}`);
             return;
           }
           const rgba = field(m, 1), color = [1, 2, 3, 4].map((k) => values(rgba, k)[0]);
-          // Our strokes start their constants with the width; a device's pen omits it and its marker stores 0, keeping the size in the ink's weight.
-          const stored = constants.length >= 20 ? new DataView(constants.buffer, constants.byteOffset, 4).getFloat32(0, true) : 0, weight = values(m, 8)[0];
-          const width = shown(INK[ink], stored > 0 ? stored : weight !== undefined ? widthFor(INK[ink].scale, weight) : 0);
+          const v = new DataView(pts.buffer, pts.byteOffset, pts.byteLength), wide = each.at.get(WIDE), wideOnce = once.at.get(WIDE);
+          // The width is stored per point or once, the average standing for the stroke; a marker stores 0 and keeps its size in the ink's weight.
+          const size = wide !== undefined ? Array.from({ length: n }, (_, i) => v.getFloat32(i * stride + wide, true)).reduce((sum, w) => sum + w, 0) / n : wideOnce !== undefined ? new DataView(constants.buffer, constants.byteOffset, constants.byteLength).getFloat32(wideOnce, true) : 0, weight = values(m, 8)[0];
+          const faint = each.at.get(OPACITY), faintOnce = once.at.get(OPACITY);
+          const opacity = faint !== undefined ? Array.from({ length: n }, (_, i) => v.getUint16(i * stride + faint, true)).reduce((sum, o) => sum + o, 0) / n : faintOnce !== undefined ? new DataView(constants.buffer, constants.byteOffset, constants.byteLength).getUint16(faintOnce, true) : INK[ink].opacity;
+          const known = size > 0 ? size : weight !== undefined ? widthFor(INK[ink].scale, weight) : 0, width = known > 0 ? Math.max(THINNEST, shown(INK[ink], known)) * scale : 0;
           if (!(width > 0) || color.some((c) => c === undefined)) {
             console.warn(`[paper] stroke without a readable color or width: ink ${name}${variant ? `/${variant}` : ""}, ink fields ${layout(m)}, color fields ${layout(rgba)}, constants ${Buffer.from(constants).toString("hex")}`);
             return;
           }
-          const v = new DataView(pts.buffer, pts.byteOffset, pts.byteLength);
-          const points = Array.from({ length: n }, (_, i): [number, number] => { const px = v.getFloat32(i * stride, true), py = v.getFloat32(i * stride + 4, true); return [a! * px + c! * py + x!, b! * px + d! * py + y!]; });
-          strokes.push({ points, ink, color: color as [number, number, number, number], width: width * scale });
+          const points = Array.from({ length: n }, (_, i): Point => { const px = v.getFloat32(i * stride, true), py = v.getFloat32(i * stride + 4, true); return [a! * px + c! * py + x!, b! * px + d! * py + y!]; });
+          strokes.push({ points, ink, color: color as Color, width, even: mask === EVEN, dark: Math.min(1, opacity / INK[ink].opacity) });
         }
       }
       return strokes;
     };
-    const items: PaperRead["items"] = [];
+    const items: PaperRead["items"] = [], held: string[] = [];
+    let unseen = 0;
+    const strokesIn = (id: Uint8Array, seen = new Set<string>()): number => { const r = row(id); if (!r || seen.has(hex(id))) return 0; seen.add(hex(id)); return (pointsOf(r.body) ? 1 : 0) + r.children.reduce((sum, c) => sum + strokesIn(c, seen), 0); };
     for (const id of listed(canvas && rows.get(hex(canvas.Id)))) {
       const strokes = strokesOf(id);
-      if (!strokes) return;
-      // Writing the drawing back would lose an element without a readable stroke.
-      if (!strokes.length) { console.warn("[paper] unreadable drawing: a listed element holds no readable stroke"); return; }
+      if (!strokes?.length) { held.push(hex(id)); unseen += strokesIn(id); continue; }
       items.push({ id: hex(id), strokes });
     }
-    const texts: ReadText[] = [], placed: Placed[] = [];
+    const page: PaperRead["page"] = [];
     for (const id of listed(rows.get(hex(drawing.Id)))) {
-      // Text box parts are found by key, since a device may reorder them. An unreadable part makes the whole drawing unreadable, so an edit never drops it.
-      const box = row(id), byKey = new Map(box ? keyed(box.body).map(({ key, e }) => [key, e]) : []);
-      const frame = field(field(field(byKey.get("frame"), 1), 2), 4);
-      const inner = field(byKey.get("secondaryProperties"), 4), names = box ? box.keys : [];
-      const body = field(fields(inner, 2)[packed(field(inner, 1)).findIndex((k) => names[k] === "text")], 5);
-      const words = field(body, 1);
-      if (!box || !frame || frame.length < 32) { console.warn("[paper] unreadable drawing: a listed element without a place"); return; }
-      const f = new DataView(frame.buffer, frame.byteOffset, 32), [x, y, width, height] = [0, 8, 16, 24].map((o) => f.getFloat64(o, false)) as [number, number, number, number];
-      if (!words?.length) { placed.push({ id: hex(id), ...(byKey.has("image") ? { kind: "photo", x, y, width, height } : { kind: "shape", ...reach(field(field(byKey.get("type"), 1), 2), x, y, width, height) }) }); continue; }
-      let size = 18, anchor: ReadText["anchor"] = "start", color: ReadText["color"] = [0, 0, 0, 1];
-      const runs = fields(field(body, 6), 2);
-      for (const run of runs) {
-        const key = box.keys[values(run, 1)[0] ?? -1], value = field(run, 2);
-        if (key === "font") for (const sub of fields(field(value, 14), 2)) size = values(sub, 15)[0] ?? size;
-        if (key === "color") { const c = field(value, 4); if (c?.length === 16) { const d = new DataView(c.buffer, c.byteOffset, 16); color = [0, 4, 8, 12].map((o) => d.getFloat32(o, false)) as ReadText["color"]; } }
-        if (key === "alignment") anchor = ({ 2: "middle", 4: "end" } as const)[values(value, 5)[0] as 2 | 4] ?? "start";
+      // An element's parts are found by key, since a device may reorder them.
+      const box = row(id), names = box?.keys ?? [], parts = new Map(box ? keyed(box.body).map(({ key, e }) => [key, e]) : []), byKey = new Map([...parts].map(([key, e]) => [key, field(field(e, 1), 2)])), inner = field(parts.get("secondaryProperties"), 4);
+      const second = (key: string) => fields(inner, 2)[packed(field(inner, 1)).findIndex((k) => names[k] === key)];
+      const frame = field(byKey.get("frame"), 4), body = field(second("text"), 5), words = field(body, 1);
+      // A marked PDF keeps its pages in the same list, and is no drawing.
+      if (names.includes("pdfPage")) return;
+      if (!box || !frame || frame.length < 32) { held.push(hex(id)); continue; }
+      const v = new DataView(frame.buffer, frame.byteOffset, 32), [x, y, width, height] = [0, 8, 16, 24].map((o) => v.getFloat64(o, false)) as [number, number, number, number], at = { id: hex(id), x, y, width, height };
+      const colorOf = (key: string) => rgbaIn(field(field(byKey.get(key), 9), 1)), fill = colorOf("fillColor"), stroke = colorOf("strokeColor");
+      if (words?.length && !fill && !stroke) {
+        let size = 18, anchor: ReadText["anchor"] = "start", color: Color = [0, 0, 0, 1];
+        for (const run of fields(field(body, 6), 2)) {
+          const key = names[values(run, 1)[0] ?? -1], value = field(run, 2);
+          if (key === "font") for (const sub of fields(field(value, 14), 2)) size = values(sub, 15)[0] ?? size;
+          if (key === "color") color = rgbaIn(value) ?? color;
+          if (key === "alignment") anchor = ({ 2: "middle", 4: "end" } as const)[values(value, 5)[0] as 2 | 4] ?? "start";
+        }
+        page.push({ kind: "text", id: at.id, text: text(words), anchor, x, y, width, size, color, fixed: values(field(field(second("resizeBehavior"), 1), 2), 5)[0] === 4 });
+        continue;
       }
-      texts.push({ id: hex(id), text: text(words), anchor, x, y, width, size, color });
+      const shape = byKey.has("image") || words?.length ? undefined : shapeIn(field(byKey.get("type"), 12), at), one = (key: string, no: number, missing: number) => values(byKey.get(key), no)[0] ?? missing;
+      if (!shape) { page.push(byKey.has("image") ? { ...at, kind: "photo" } : { ...at, kind: "other", ...reach(byKey.get("type"), x, y, width, height) }); continue; }
+      page.push({ ...at, ...shape, fill, stroke, line: stroke ? one("strokeWidth", 2, 0) : 0, opacity: one("opacity", 2, 1), rotation: one("rotation", 2, 0), tips: TIPS.map((key) => one(key, 5, 0) > 0) as [boolean, boolean] });
     }
-    if (!items.length && !texts.length && !placed.length) console.warn(`[paper] nothing on the page among ${rows.size} records`);
+    if (!items.length && !page.length) console.warn(`[paper] nothing on the page among ${rows.size} records`);
     // A file with strokes but none found on the page is unreadable, so an edit never loses them.
     const filed = [...rows.values()].filter((r) => pointsOf(r.body)).length;
-    if (filed && !items.length) { console.warn(`[paper] unreadable drawing: ${filed} strokes in the file, none on the page, canvas ${canvas ? "list empty" : "missing"}`); return; }
-    return { items, texts, placed, height: heightOf(drawing) };
+    if (filed && !items.length && !held.length) { console.warn(`[paper] unreadable drawing: ${filed} strokes in the file, none on the page, canvas ${canvas ? "list empty" : "missing"}`); return; }
+    return { items, page, held, unseen, height: heightOf(drawing) };
   } catch (e) {
     console.warn("[paper] unreadable drawing:", e instanceof Error ? e.message : e);
     return undefined;
   }
 }
 
-/** A drawing after an edit, back to front: elements and text boxes kept by record id, or new ones, and the placed photos and shapes that stay. The page grows to `height`. */
-export type PaperEdit = { items: (string | StrokeInput)[]; texts: (string | TextInput)[]; placed: string[]; height: number };
+/** An element taken as it stands in an earlier file of the drawing. */
+type Back = { back: string };
+/** A drawing after an edit, back to front: strokes and page elements kept by record id, shapes changed in their own record, ones brought back, and new ones. The ones `held` always stay. The page grows to `height`. */
+export type PaperEdit = { items: (string | Back | StrokeInput)[]; page: (string | Back | { id: string; from: ShapeInput; to: ShapeInput } | TextInput | ShapeInput)[]; held: string[]; height: number };
+
+/** How far a replica's changes reach in a drawing's file. */
+export function paperWrittenTo(asset: Uint8Array, replica: Uint8Array): number {
+  const database = readPaperDatabase(asset);
+  if (!database) return 0;
+  const db = openPaper(database);
+  try {
+    const root = references(db).rows.get("ff")?.Data, at = chunks(field(field(root, 6), 1)).findIndex((r) => same(r, replica)), { sites, sets } = readVector(field(root, 5));
+    return at < 0 ? 0 : setTop(sets[sites.indexOf(at)]) + 1;
+  } finally {
+    db.close();
+  }
+}
+
+// A map entry with a new value under a later stamp: a site of this edit's own, the counter one on, so two edits at once rank alike on every device.
+const later = (e: Uint8Array, value: Uint8Array, site: number) => len(1, concat(len(1, concat(vi(1, site), vi(2, (values(field(field(e, 1), 1), 2)[0] ?? 0) + 1))), len(2, value)));
+// A record with the values of some keys changed, and keys it lacks added. All else a device stored in it stays.
+function withValues(body: Uint8Array, change: Map<string, Uint8Array>): Uint8Array {
+  const was = keyed(body).map((k) => k.key!), uuids = uuidsOf(body), keys = keysOf(body), added = [...change].filter(([key]) => !was.includes(key));
+  let i = 0;
+  const entries = added.map(([, value]) => entry(concat(vi(1, uuids.push(uuid()) - 1), vi(2, 1)), value)), at = added.map(([key]) => { const k = keys.indexOf(key); return k < 0 ? keys.push(key) - 1 : k; });
+  body = rewrite(body, 1, (m) => rewrite(m, 4, (map) => concat(rewrite(rewrite(map, 2, (e) => { const value = change.get(was[i++]!); return value ? later(e, value, uuids.push(uuid()) - 1) : e; }, -1), 1, (ks) => concat(ks, pack(at))), ...entries)));
+  return rewrite(body, 6, () => concat(len(1, concat(...uuids)), ...keys.map((k) => len(2, k))));
+}
 
 /**
  * Edits the drawing in place, as a device does: kept records stay byte for byte, a dropped element leaves its list and
  * its records go, new ones join after the element they follow, all stamped with `replica`'s next clocks. Returns the
- * stroke file and the record id of each element and text box, in the edit's order.
+ * stroke file. `earlier` is the file that elements come back from.
  */
-export function editPaper(asset: Uint8Array, edit: PaperEdit, replica: Uint8Array, id: string): { bytes: Uint8Array; items: string[]; texts: string[] } {
-  const database = readPaperDatabase(asset);
-  if (!database) throw new Error("drawing file holds no database");
-  const db = openPaper(database);
+export function editPaper(asset: Uint8Array, edit: PaperEdit, replica: Uint8Array, id: string, earlier?: Uint8Array): Uint8Array {
+  const opened = (file: Uint8Array) => { const database = readPaperDatabase(file); if (!database) throw new Error("drawing file holds no database"); return openPaper(database); };
+  const past = earlier && (() => { const db = opened(earlier); try { return references(db); } finally { db.close(); } })();
+  const db = opened(asset);
   try {
     const { rows, drawing, canvas } = references(db);
     const root = rows.get("ff");
@@ -742,18 +838,33 @@ export function editPaper(asset: Uint8Array, edit: PaperEdit, replica: Uint8Arra
       doomed.add(hex(id));
       for (const c of childIds(r)) doom(c);
     };
+    const changed: Ref[] = [];
+    const inks = [...(past?.rows ?? [])].flatMap(([key, r]) => (keysOf(bodyOf(r)).includes("ink") ? [[key, Buffer.from(r.Id)] as const] : []));
+    // An element comes back with all its records and the value its list held. Strokes can share an ink they only point at.
+    const bring = (key: string) => {
+      const here = rows.get(key), r = here ?? past?.rows.get(key);
+      if (!r) return;
+      if (here) { if (!here.RetainCount) { here.RetainCount = 1; changed.push(here); } } else { rows.set(key, r); fresh.push(r); }
+      for (const c of childIds(r)) bring(hex(c));
+      for (const [ink, id] of inks) if (!rows.has(ink) && Buffer.from(r.Data).includes(id)) bring(ink);
+    };
+    const listed = new Map([past?.canvas, past?.drawing].flatMap((r) => { const list = r && listOf(bodyOf(r)); return list ? decodeList(list).entries.map((e) => { const value = field(e, 1)!; return [hex(pointee(value)!), value] as const; }) : []; }));
+    const broughtBack = ({ back }: Back) => { bring(back); return listed.get(back)!; };
     // One list's edit: ids kept, new values placed after the element before them.
     const apply = (r: Ref, key: string, want: (string | Uint8Array)[]) => {
       let body = ensureList(bodyOf(r), key);
       const uuids = uuidsOf(body), list = listOf(body)!;
-      const old = decodeList(list).entries.map((e) => hex(pointee(field(e, 1)!)!));
+      const { entries } = decodeList(list), old = entries.map((e) => hex(pointee(field(e, 1)!)!));
       const keep = new Set<number>(), adds = new Map<number, Uint8Array[]>();
       let after = -1;
       for (const w of want) {
-        if (typeof w === "string") { const i = old.indexOf(w); if (i >= 0) { keep.add(i); after = i; } }
-        else adds.set(after, [...(adds.get(after) ?? []), w]);
+        if (typeof w !== "string") { adds.set(after, [...(adds.get(after) ?? []), w]); continue; }
+        const i = old.indexOf(w);
+        // One brought in front or sent back takes a new place in the order.
+        if (i > after) { keep.add(i); after = i; } else if (i >= 0) adds.set(after, [...(adds.get(after) ?? []), field(entries[i], 1)!]);
       }
-      old.forEach((id, i) => { if (!keep.has(i)) doom(Buffer.from(id, "hex")); });
+      old.forEach((id, i) => { if (edit.held.includes(id)) keep.add(i); });
+      old.forEach((id, i) => { if (!keep.has(i) && !want.includes(id)) doom(Buffer.from(id, "hex")); });
       const edited = editList(list, uuids, keep, adds);
       body = withUuids(withList(body, edited.list), uuids);
       r.Data = concat(CRDT_HEADER, body);
@@ -761,42 +872,53 @@ export function editPaper(asset: Uint8Array, edit: PaperEdit, replica: Uint8Arra
       return edited.values.map((v) => pointee(v)!);
     };
 
-    const itemIds: string[] = [];
+    const add = (id: Uint8Array, version: Uint8Array, data: Uint8Array, retain = 1, children?: Uint8Array[]) => fresh.push({ Id: id, Version: version, RetainCount: retain, ChildRetainCounts: children ? childCounts(children) : null, Data: data });
     const items = apply(canvas, "strokes", edit.items.map((it, seq) => {
-      if (typeof it === "string") return itemIds.push(it), it;
+      if (typeof it === "string") return it;
+      if ("back" in it) return broughtBack(it);
       const made = strokeRows(it, clock++, replica, seq);
-      fresh.push(...made.rows.map((row) => ({ Id: row.id, Version: row.version, RetainCount: row.retain, ChildRetainCounts: row.children ? childCounts(row.children) : null, Data: row.data })));
-      itemIds.push(hex(made.node));
+      for (const r of made.rows) add(r.id, r.version, r.data, r.retain, r.children);
       return ref(made.node);
     }));
-    canvas.ChildRetainCounts = items.length ? childCounts(items) : null;
+    // An element whose record is gone or uncounted stays uncounted.
+    const counted = new Set(childIds(canvas).map(hex)), count = items.filter((id) => !edit.held.includes(hex(id)) || counted.has(hex(id)));
+    canvas.ChildRetainCounts = count.length ? childCounts(count) : null;
 
-    const oldTexts = childIds(drawing).filter((id) => !same(id, canvas.Id));
-    // A drawing with no text boxes gets its list only when one is added.
-    const textIds: string[] = [];
-    const texts = !edit.texts.length && !listOf(bodyOf(drawing)) ? [] : apply(drawing, "subelements", [...edit.placed, ...edit.texts.map((t) => {
-      if (typeof t === "string") return textIds.push(t), t;
+    const before = childIds(drawing).filter((id) => !same(id, canvas.Id));
+    // A drawing with nothing on its page gets its list only when something is added.
+    const page = !edit.page.length && !listOf(bodyOf(drawing)) ? [] : apply(drawing, "subelements", edit.page.map((e) => {
+      if (typeof e === "string") return e;
+      if ("back" in e) return broughtBack(e);
+      const was = "to" in e && rows.get(e.id);
+      if (was) {
+        // Only what the edit changed takes a new stamp, so a change a device made to the rest at the same time stays.
+        const body = bodyOf(was), keys = keyed(body).map((k) => k.key), from = shapeValues(e.from), to = shapeValues(e.to);
+        const values = new Map([...to].filter(([key, value]) => !from.has(key) || !same(from.get(key)!, value)));
+        // An outline's points are parts of its frame, so both go together. A turned shape's new outline is already turned.
+        if (values.has("frame") || values.has("type")) { for (const key of ["frame", "type"]) values.set(key, to.get(key)!); if (keys.includes("rotation")) values.set("rotation", f64(2, 0)); }
+        for (const key of TIPS) if (from.has(key) && !to.has(key)) values.set(key, vi(5, 0));
+        was.Data = concat(CRDT_HEADER, withValues(body, values));
+        stamp(was);
+        changed.push(was);
+        return e.id;
+      }
       const id = objectId(uuid());
-      textIds.push(hex(id));
-      fresh.push({ Id: id, Version: version(clocks([clock++, 1]), replica), RetainCount: 1, ChildRetainCounts: null, Data: textRow(t) });
+      add(id, version(clocks([clock++, 1]), replica), pageRow("to" in e ? e.to : e));
       return len(12, concat(vi(1, 5), len(2, ref(id))));
-    })]);
-    // The drawing lists its text boxes and canvas as before, without the erased and with the new at the end.
-    const kids = childIds(drawing).filter((id) => same(id, canvas.Id) || texts.some((t) => same(t, id)));
-    drawing.ChildRetainCounts = childCounts([...kids, ...texts.filter((t) => !oldTexts.some((o) => same(o, t)))]);
+    }));
+    // The drawing counts its canvas and page elements as before, without the erased and with the new at the end.
+    const kids = childIds(drawing).filter((id) => same(id, canvas.Id) || page.some((t) => same(t, id)));
+    drawing.ChildRetainCounts = childCounts([...kids, ...page.filter((t) => !before.some((o) => same(o, t)))]);
     // The page grows to fit: bounds and frame take the new height under the next stamp.
     if (edit.height > heightOf(drawing)) {
-      const body = bodyOf(drawing), keys = keyed(body).map((k) => k.key);
-      let i = 0;
-      drawing.Data = concat(CRDT_HEADER, rewrite(body, 1, (m) => rewrite(m, 4, (map) => rewrite(map, 2, (e) => {
-        const key = keys[i++], inner = field(e, 1), head = field(inner, 1) ?? new Uint8Array(), box = rectOf(e);
-        if ((key !== "bounds" && key !== "frame") || !inner || !box || !known(inner, [1, 2]) || !known(head, [1, 2])) return e;
-        const taller = box.slice();
-        new DataView(taller.buffer).setFloat64(24, Math.ceil(edit.height), false);
-        // A later stamp wins: the same site, its counter one on.
-        const site = values(head, 1)[0];
-        return len(1, concat(len(1, concat(site ? vi(1, site) : new Uint8Array(), vi(2, (values(head, 2)[0] ?? 0) + 1))), len(2, len(4, taller))));
-      }, -1))));
+      const body = bodyOf(drawing), taller = new Map<string, Uint8Array>();
+      for (const { key, e } of keyed(body)) {
+        const box = rectOf(e)?.slice();
+        if ((key !== "bounds" && key !== "frame") || !box || !known(field(e, 1)!, [1, 2]) || !known(field(field(e, 1), 1) ?? new Uint8Array(), [1, 2])) continue;
+        new DataView(box.buffer).setFloat64(24, Math.ceil(edit.height), false);
+        taller.set(key, len(4, box));
+      }
+      drawing.Data = concat(CRDT_HEADER, withValues(body, taller));
     }
 
     // A dropped record stays while a kept one points at it, as strokes can share ink.
@@ -813,8 +935,8 @@ export function editPaper(asset: Uint8Array, edit: PaperEdit, replica: Uint8Arra
 
     const drop = db.prepare("DELETE FROM Reference WHERE Id = ?");
     for (const id of doomed) drop.run(Buffer.from(id, "hex"));
-    const save = db.prepare("UPDATE Reference SET Version = ?, ChildRetainCounts = ?, Data = ? WHERE Id = ?");
-    for (const r of [root, canvas, drawing]) save.run(r.Version, r.ChildRetainCounts, r.Data, r.Id);
+    const save = db.prepare("UPDATE Reference SET Version = ?, RetainCount = ?, ChildRetainCounts = ?, Data = ? WHERE Id = ?");
+    for (const r of [root, canvas, drawing, ...changed]) save.run(r.Version, r.RetainCount, r.ChildRetainCounts, r.Data, r.Id);
     const insert = db.prepare("INSERT INTO Reference VALUES (?, ?, ?, ?, ?)");
     for (const r of fresh) insert.run(r.Id, r.Version, r.RetainCount, r.ChildRetainCounts, r.Data);
     // A device finds the canvas by the drawing's id and starts an empty one when missing, so the canvas takes the new drawing's id everywhere it is named.
@@ -831,7 +953,7 @@ export function editPaper(asset: Uint8Array, edit: PaperEdit, replica: Uint8Arra
       for (const r of db.query<{ Id: Uint8Array; ChildRetainCounts: Uint8Array | null; Data: Uint8Array }, []>("SELECT Id, ChildRetainCounts, Data FROM Reference").all()) rename.run(swap(r.ChildRetainCounts), swap(r.Data), r.Id);
     }
     const bytes = new Uint8Array(db.serialize());
-    return { bytes: zip([{ name: "data.sqlite3", bytes }, { name: "data.sqlite3-wal", bytes: new Uint8Array() }]), items: itemIds, texts: textIds };
+    return zip([{ name: "data.sqlite3", bytes }, { name: "data.sqlite3-wal", bytes: new Uint8Array() }]);
   } finally {
     db.close();
   }

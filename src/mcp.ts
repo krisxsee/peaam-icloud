@@ -10,7 +10,7 @@ import { SECURITY, signInAgain } from "./oauth";
 import { isReadable, kindOf } from "./apple/codec/uti";
 import { codeScanner } from "./apple/codec/parseNoteMarkdown";
 import { drawingsOf, EditRefused, EditsSchema, Fault, svgId } from "./core/edit";
-import { CANVAS } from "./core/drawing";
+import { CANVAS } from "./core/svg";
 import { BEHIND, DEFAULT_FOLDER, NOT_YET, changed, folderPath, titleKey, foldersIndex, loadIndex, noteById, refreshFolders, refreshIndex, stillReading, textPending, withRoom, type AccountIndex, type NoteMeta } from "./core/index";
 import { findFolder, namedBy, rank, relatedNotes, scopeOf, sharedTags, skimNote } from "./core/search";
 import { keepZone, startOf, timeOf, zoneOf } from "./core/zone";
@@ -216,20 +216,28 @@ const PIXELS = 12_000_000;
 const ANSWER_TIME = 45_000, WRITE_TIME = 5_000;
 // Notes loaded at a time in a read of several.
 const BATCH = 8;
+// What svg says of a drawing whose strokes can't be read.
+const UNREAD_DRAWING = "This is a drawing the user edits in Notes, but Peaam can't read its strokes, so no part of it can be changed from here. A new <svg> in place of its line replaces it whole, the user's handwriting too: ask the user first. Pass its id in attachments to see it.";
 // The drawing guide: an AI that draws reads it, and one that doesn't spends no tokens on it.
 const GUIDE = "guide:drawing";
 const NOTE_FORMAT = `A note's first line is its title. Write a well-structured note, using headings from # to ###, markup, highlights, lists, checklists, tables to compare things, math, not tables, for costs and anything calculated, and quotes wherever they help the reader. Empty lines only before headings and to break up long text, none after a heading to keep the note clean and tidy. #word tags the note; add a new one only when asked or for a topic the user keeps returning to. + starts a dashed list. [[Title|note:id]] links a note, its id from search or read; [[Title]] links one made in the same call. On its own line, ![name](url "photo") attaches the main photo of the web page at that url, so a page about the subject is enough; a size may follow, as in "photo small". ![name](address) attaches a file of any type, up to 25 MB, from its own address, the one that downloads it; a smaller version saves faster. A file dropped into the chat doesn't reach the notes: ask the user to add it in Notes. A dead address stays a link, and the rest of the note lands. ![name](url "small|large") shows a page as a preview card; ![name](attachment:id "small|large") shows an attachment in a preview size, copies it into another note or brings a removed one back; PDFs and scans also take "medium". ==text== highlights in orange what must stand out; <mark color="purple|pink|orange|mint|blue"> picks a color. Draw when the user asks or the context requires it: read "${GUIDE}" for how. The reply shows the drawing as a picture. Math replaces a table, with only one = per line: use one-word variables, as name = value with its currency, percentages with % and no thousand separators, then calculate with them, never repeating their numbers. Each calculated answer goes in bold on the line right below its math, as name = result. Written this way the math is live: the user changes one price and Notes recalculates every answer below it.`
-const DRAWING_GUIDE = `Draw as a master illustrator who has studied the subject: before the first line, know how it is built and what makes it unmistakable, and compose the whole picture. Then draw it bold, expressive and finished, with the richest detail where the eye should land.
-- An <svg> on its own lines becomes a drawing the user edits, ${CANVAS} wide.
-- Default look until specified: pencil line art, mostly monochrome with one neon accent, in any hue, on what matters most; clean lines of one weight; objects with volume as 3D or isometric wireframes, each at its own unusual product-showcase angle; flat only what is flat itself, as a map, a plan, a diagram or a screen's frame.
+const DRAWING_RULES = `- An <svg> on its own lines becomes a drawing the user edits, ${CANVAS} wide. Each shape and <text> becomes an object they can tap, move and recolor, so draw one thing as one shape.
 - Leave the background empty unless the picture needs one, so the note shows through in light and dark modes.
-- Inside a single-color shape or when needed to preserve transparency, erase details with a <mask> so the background shows through for contrast.
-- Inks: pencil (grainy, the default), pen, fountain, marker (see-through), monoline (one even width), crayon, watercolor (see-through washes, drawn as wide strokes). ink="..." and weight="thin|medium|thick" on the svg or any element set the tool and width.
-- Lines sway like a hand; sway="false" straightens them.
-- A gradient paints as its first color; a <pattern> fill repeats its tile inside the shape; filters, style blocks and images draw nothing.
+- Later elements lie in front. A hole in a shape is a second outline in the same path with fill-rule="evenodd".
+- ink="pencil|pen|fountain|marker|monoline|crayon|watercolor" on the svg, a group or an element draws its lines by hand in that tool, always on top of shapes and words. Without it lines are clean shapes.
+- A gradient paints as its first color. Masks, clip paths, patterns, filters, style blocks and images draw nothing.
 - An <image> that a drawing reads with is the user's own photo or shape: keep it as it is, or leave it out to remove it.
-- Center words on a point with text-anchor="middle", never by a guessed width. Notes paints text under all ink and a <mask> can't cut letters, so leave a shape that holds words, as a button, an outline.
+- Center words on a point with text-anchor="middle", never by a guessed width. inline-size="200" on a <text> wraps it at that width.
 - Notes inverts lightness in dark mode, so vivid colors near 50% lightness stay put, and light or dark ones swap ends. When colors must stay as drawn, ask the user's theme; for dark put mode="dark" on the svg.`;
+const DRAWING_GUIDE = `Draw as a master illustrator who has studied the subject: before the first line, know how it is built and what makes it unmistakable, and compose the whole picture. Then draw it bold, expressive and finished, with the richest detail where the eye should land.
+- Default look until specified: clean line art, mostly monochrome with one neon accent, in any hue, on what matters most; clean lines of one weight; objects with volume as 3D or isometric wireframes, each at its own unusual product-showcase angle; flat only what is flat itself, as a map, a plan, a diagram or a screen's frame.
+${DRAWING_RULES}`;
+// What comes with a drawing that holds the user's own strokes: the AI goes on in their hand and leaves the rest.
+const HAND_GUIDE = `The user drew this by hand. Each path with an id is one stroke of theirs, in the order they drew it, and the picture shows it. Go on in their hand: remove only the strokes that must go, add only what is missing, and leave the rest.
+- Change it with edits, naming a stroke by its id alone: {"old":"<path id=\\"1a2b3c4d\\"/>","new":""} removes it, new strokes in "new" take its place, and {"old":"</svg>","new":"<path d=\\"…\\"/></svg>"} adds on top. A stroke of theirs stays or goes, it can't be moved or changed.
+- Write words as strokes, one <path> for each line of the pen, never as <text>: the slant, height, spacing and letter shapes of the words beside them, on the same baseline.
+- Give each new path the fill, stroke, stroke-width and ink of the group their strokes are in.
+- Check the picture in the reply, and fix what doesn't look written by them.`;
 
 // Per account: 120 calls at once, refilling at 60 a minute, at most 1,000 an hour, and a 5 minute pause after the same call fails the same way 5 times in a row.
 const BURST = 120, PER_SECOND = 1, HOURLY = 1_000, REPEATS = 5, PAUSE = 5 * 60_000;
@@ -304,7 +312,7 @@ const needsOf = (tool: string, input: Record<string, unknown>): Needs => {
 };
 const FOR_CALLS = "The times are for your calls, not for the user.";
 const ON_ITS_WAY = "Apple is saving this now. If it fails, the reply to your next call says so.";
-const LOOK = "Look at the picture: redraw anything a person wouldn't recognize.";
+const LOOK = "Look at the picture: fix anything a person wouldn't recognize.";
 
 /** Without an account the tools are listed and each asks to sign in. Without room in memory each asks to try again. */
 function buildServer(account: string | null, fits = true): McpServer {
@@ -538,9 +546,9 @@ function buildServer(account: string | null, fits = true): McpServer {
     if (part.unfit.length && !svg) head.push(`section: no heading fits ${part.unfit.map((s) => `"${s}"`).join(", ")}${part.text === note.markdown ? ", so this is the whole note" : ""}.`);
     const gone = svg && attachments ? attachments.filter((id) => !note.attachments.some((a) => a.id === id)) : [];
     if (gone.length) head.push(missingFiles(gone));
-    const body = svg ? drawn.join("\n\n") || (gone.length && gone.length === (attachments || []).length ? "" : "No drawing here reads as svg. Pass its id in attachments to see its picture.") : part.text;
+    const body = svg ? drawn.join("\n\n") || (gone.length && gone.length === (attachments || []).length ? "" : (note.attachments.some((a) => kindOf(a.type) === "drawing" && (!attachments || attachments.includes(a.id))) ? UNREAD_DRAWING : "No drawing here.")) : part.text;
     // The files shown are those in the text shown, so a part or section brings its own.
-    const filesIn = (text: string) => (svg ? [] : note.attachments.filter((a) => (isReadable(a.type) || ["audio", "video", "file"].includes(kindOf(a.type))) && text.includes(`attachment:${a.id}`) && !note.still?.has(a.id)).map((a) => a.id));
+    const filesIn = (text: string) => (svg ? note.attachments.filter((a) => kindOf(a.type) === "drawing" && text.includes(`<svg `) && text.includes(` id="${a.id}"`)).map((a) => a.id) : note.attachments.filter((a) => (isReadable(a.type) || ["audio", "video", "file"].includes(kindOf(a.type))) && text.includes(`attachment:${a.id}`) && !note.still?.has(a.id)).map((a) => a.id));
     // A file that opens only in Apple Notes is named, and takes no room.
     const cost = (ids: string[]) => note.attachments.filter((a) => ids.includes(a.id) && isReadable(a.type)).length * picture;
     const still = note.attachments.filter((a) => note.still?.has(a.id) && body.includes(`attachment:${a.id}`));
@@ -647,7 +655,7 @@ function buildServer(account: string | null, fits = true): McpServer {
         if (left.length) content.push({ type: "text", text: `\n\n---\n\nThis reply is full. Not shown, read next: ${left.join(", ")}.` });
         await synced;
         // Drawings are read as code to be changed, so the guide comes along.
-        if (svg && content.some((c) => c.text?.includes("<svg"))) content.push({ type: "text", text: `\n\n---\n\n${DRAWING_GUIDE}` });
+        if (svg && content.some((c) => c.text?.includes("<svg"))) content.push({ type: "text", text: `\n\n---\n\n${content.some((c) => c.text && /<(path|g)[^>]* ink="/.test(c.text)) ? `${HAND_GUIDE}\n${DRAWING_RULES}` : DRAWING_GUIDE}` });
         return { content };
       })();
   };

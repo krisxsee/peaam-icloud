@@ -5,13 +5,16 @@ import { readPaper } from "../apple/codec/paperBundle";
 // Runs as a worker of note.ts, which ends it when a drawing takes too long.
 declare const self: Worker;
 self.onmessage = ({ data: job }: MessageEvent<DrawJob>) => {
-  let reply: DrawReply;
+  // A fault ends the worker, as one outside a promise does.
+  void reply(job).then((r) => postMessage(r), reportError);
+};
+async function reply(job: DrawJob): Promise<DrawReply> {
   try {
-    if (job.svg === undefined) { const read = readPaper(job.bytes); reply = { svg: read ? drawingSvg(job.id, read, job.kept).svg : null }; }
-    else reply = { made: job.bytes ? redraw(job.bytes, job.id, job.svg, job.kept, job.replica) : newDrawing(job.svg, job.id) };
+    if (job.svg !== undefined) return { made: await (job.bytes ? redraw(job.bytes, job.id, job.svg, job.replica, job) : newDrawing(job.svg, job.id)) };
+    const read = readPaper(job.bytes);
+    return { svg: read ? drawingSvg(job.id, read) : null };
   } catch (e) {
     if (!(e instanceof EditRefused)) throw e;
-    reply = { refused: e.message };
+    return { refused: e.message };
   }
-  postMessage(reply);
-};
+}

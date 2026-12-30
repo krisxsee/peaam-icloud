@@ -2,6 +2,7 @@ import { busyAnswer, CloudKitError, Unsure, type AppleClient, type ModifyResult,
 import type { CloudKitRecord, RecordDelete, RecordUpdate } from "../apple/codec/cloudkit";
 import { encodeViewSize, userSpecificRecordName, type ViewSize } from "../apple/codec/attachmentViewSize";
 import { supportCode } from "../crypto";
+import { kept } from "../store";
 import { EditRefused } from "./edit";
 import { Conflict, Gone, withLock } from "./note";
 
@@ -26,11 +27,10 @@ function dedupe(ops: (RecordUpdate | RecordCreate | RecordDelete)[]): (RecordUpd
   return [...once.values()];
 }
 
-// CloudKit refuses a new record's parent link when the same batch touches the parent. Devices add the link on their next
-// rewrite, as Apple's client does. The op drops it, so remembered records match what Apple stored.
+// CloudKit refuses a parent link when the same batch touches the parent. The op leaves it out, which keeps the link a record has.
 function modify(client: AppleClient, ops: (RecordUpdate | RecordCreate | RecordDelete)[], atomic: boolean): Promise<ModifyResult[]> {
   const touched = new Set(ops.map((o) => o.recordName));
-  for (const o of ops) if (!("recordChangeTag" in o) && o.parentRecordName && touched.has(o.parentRecordName)) o.parentRecordName = undefined;
+  for (const o of ops) if (!("delete" in o) && o.parentRecordName && touched.has(o.parentRecordName)) o.parentRecordName = undefined;
   return client.modify(ops, atomic);
 }
 
@@ -96,10 +96,56 @@ export async function commit(client: AppleClient, ops: (RecordUpdate | RecordCre
 export const recheck = <T>(e: unknown, look: () => Promise<T>): Promise<T> => look().catch((x) => { throw e instanceof Unsure && !(x instanceof Conflict || x instanceof EditRefused || x instanceof Gone) ? e : x; });
 
 // Apple can save a new record yet answer "busy" or too late, so one that landed is a success. One it didn't save goes once more, under the same id.
-export const commitNew = (client: AppleClient, recordName: string, ops: (RecordUpdate | RecordCreate)[], again = true): Promise<Map<string, CloudKitRecord>> =>
+const commitOne = (client: AppleClient, recordName: string, ops: (RecordUpdate | RecordCreate)[], again = true): Promise<Map<string, CloudKitRecord>> =>
   commit(client, ops).catch((e) => recheck(e, async () => {
     const [landed] = await client.lookup([recordName]);
     if (landed) return new Map([[recordName, landed]]);
-    if (again && (e instanceof Unsure || e instanceof Conflict)) return commitNew(client, recordName, ops, false);
+    if (again && (e instanceof Unsure || e instanceof Conflict)) return commitOne(client, recordName, ops, false);
     throw e;
   }));
+
+const filesKey = (noteId: string) => `files:${noteId}`;
+const TRIES = 4;
+/** Saves the files a new note still waits for, those Apple already has left as they are. When they can't be saved, the note goes too, so none stands without its files. */
+export async function landFiles(client: AppleClient, noteId: string): Promise<Map<string, CloudKitRecord>> {
+  const files = kept.get<RecordCreate[]>(client.accountId, filesKey(noteId)) ?? [], saved = new Map<string, CloudKitRecord>();
+  for (let tried = 1; files.length; tried++) {
+    try {
+      if (tried > 1) for (const r of await client.lookup(files.map((f) => f.recordName))) saved.set(r.recordName, r);
+      const left = files.filter((f) => !saved.has(f.recordName));
+      if (left.length) for (const [name, r] of await commit(client, left)) saved.set(name, r);
+      break;
+    } catch (e) {
+      if (tried < TRIES) { await Bun.sleep(1000 * tried); continue; }
+      const [note] = await client.lookup([noteId]);
+      if (note) await commit(client, [{ recordName: noteId, recordType: "Note", recordChangeTag: note.recordChangeTag ?? "", delete: true }]);
+      kept.delete(client.accountId, filesKey(noteId));
+      throw e;
+    }
+  }
+  kept.delete(client.accountId, filesKey(noteId));
+  return saved;
+}
+
+/** Saves a new record. A note lands before its files, and each file links to it, as a device sends them. */
+export async function commitNew(client: AppleClient, recordName: string, ops: (RecordUpdate | RecordCreate)[]): Promise<Map<string, CloudKitRecord>> {
+  const files = ops.filter((o) => o.parentRecordName === recordName);
+  // Kept until they land, so a restart in between sends them.
+  if (files.length) kept.put(client.accountId, filesKey(recordName), files);
+  const saved = await commitOne(client, recordName, ops.filter((o) => !files.includes(o))).catch((e) => { if (!(e instanceof Unsure)) kept.delete(client.accountId, filesKey(recordName)); throw e; });
+  return new Map([...saved, ...(await landFiles(client, recordName))]);
+}
+
+/** Links files that landed with a note's change to that note, as a device would on its next save. Without the link the note still holds them. */
+export async function linkFiles(client: AppleClient, noteId: string, ops: (RecordUpdate | RecordCreate | RecordDelete)[], saved: Map<string, CloudKitRecord>) {
+  const links = ops.flatMap((o) => { const r = saved.get(o.recordName); return "recordChangeTag" in o || !r?.recordChangeTag || !FILES.has(o.recordType) ? [] : [{ recordName: o.recordName, recordType: o.recordType, recordChangeTag: r.recordChangeTag, fields: {}, parentRecordName: noteId }]; });
+  if (links.length) for (const [name, r] of await commit(client, links).catch((e) => { console.warn(`[apple] ${supportCode(client.accountId)} files stay without a link to their note:`, e instanceof Error ? e.message : e); return []; })) saved.set(name, r);
+}
+/** Links drawings about to change to their note, those that have no link yet: over a drawing without one a device saves its own copy. */
+export async function linkDrawings(client: AppleClient, noteId: string, ops: (RecordUpdate | RecordCreate | RecordDelete)[], records: ReadonlyMap<string, CloudKitRecord | null>) {
+  const bare = ops.filter((o): o is RecordUpdate => "recordChangeTag" in o && !("delete" in o) && !!o.fields.PaperDatabase && !records.get(o.recordName)?.parent);
+  if (!bare.length) return;
+  const saved = await commit(client, bare.map((o) => ({ recordName: o.recordName, recordType: o.recordType, recordChangeTag: o.recordChangeTag, fields: {}, parentRecordName: noteId })));
+  for (const o of bare) o.recordChangeTag = saved.get(o.recordName)?.recordChangeTag ?? o.recordChangeTag;
+}
+const FILES = new Set(["Attachment", "InlineAttachment", "Media"]);

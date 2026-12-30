@@ -1,7 +1,7 @@
 FROM oven/bun:1.5.0@sha256:01967713f1169462f5d7a800801b3371a1061262bb44b9425a9049cee5d8eed8
 WORKDIR /app
-# Pangolin, the server's only font, writes the text in drawing pictures.
-ADD --chmod=644 https://raw.githubusercontent.com/google/fonts/ae709f65e8f86678a2517308b2ef2cf621595793/ofl/pangolin/Pangolin-Regular.ttf /usr/share/fonts/
+# Arimo, the server's only font, as wide as Helvetica, writes the text in drawing pictures.
+ADD --chmod=644 https://raw.githubusercontent.com/googlefonts/Arimo/22e482e2ce0ebb2e6f88ba49d029d60f558d5d67/fonts/ttf/Arimo-Regular.ttf /usr/share/fonts/
 RUN mkdir -p /etc/fonts && echo '<fontconfig><dir>/usr/share/fonts</dir><cachedir>/tmp/fontconfig</cachedir></fontconfig>' > /etc/fonts/fonts.conf
 COPY package.json bun.lock ./
 # Development and the server run the same Bun, or the build stops.
